@@ -11,6 +11,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
 import type {
   AdminUserRecord,
   GradingConfig,
@@ -255,17 +256,17 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   return (
     <div className="space-y-5">
       {/* Bagian 1: Kelola Akun Guru & Tanggung Jawab Mapel (1 Sekolah) */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <AnimatedSection delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-sky-800 text-white flex items-center justify-center shrink-0 mt-0.5">
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
                 Panel Admin — Kelola Guru &amp; Tanggung Jawab Mapel ({schoolName})
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
                 Login sebagai Admin ({currentUserEmail}). Setiap guru yang login otomatis sinkron dengan {students.length} siswa sekolah. Tetapkan mata pelajaran tanggung jawab masing-masing guru di bawah ini.
               </p>
             </div>
@@ -275,29 +276,29 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             type="button"
             onClick={onRefreshMembers}
             disabled={isRefreshingMembers}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingMembers ? 'animate-spin' : ''}`} aria-hidden="true" />
             Muat Ulang Daftar Guru
           </button>
         </div>
 
-        {memberStatus && (
+        <AnimatedBanner show={Boolean(memberStatus)} bannerKey="admin-member-status">
           <div
             role="status"
             className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-3.5 py-2 rounded-lg text-xs font-medium"
           >
             {memberStatus}
           </div>
-        )}
-        {memberError && (
+        </AnimatedBanner>
+        <AnimatedBanner show={Boolean(memberError)} bannerKey="admin-member-error">
           <div
             role="alert"
             className="bg-rose-50 border border-rose-200 text-rose-900 px-3.5 py-2 rounded-lg text-xs font-medium"
           >
             {memberError}
           </div>
-        )}
+        </AnimatedBanner>
 
         {subjects.length === 0 ? (
           <div className="p-4 border border-dashed border-amber-300 bg-amber-50/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -480,26 +481,26 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             })}
           </div>
         )}
-      </section>
+      </AnimatedSection>
 
       {/* Bagian 2: Leger & Editor Semua Nilai (Lintas Mapel) */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <AnimatedSection delay={0.08} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
               Leger Semua Nilai Lintas Mata Pelajaran
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
               Sekolah: <span className="font-medium text-slate-800">{schoolName}</span> · Klik sel nilai mana pun untuk melihat atau mengedit seluruh komponen nilai (Absensi, Keaktifan, Sikap, TP, SLM, dan SAS).
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
             <select
               aria-label="Filter Rombel Admin"
               value={rombelFilter}
               onChange={(e) => setRombelFilter(e.target.value as RombelId | 'ALL')}
-              className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+              className="w-full sm:w-auto h-10 sm:h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
             >
               <option value="ALL">Semua Rombel ({allRombels.length})</option>
               {allRombels.map((r) => (
@@ -513,13 +514,13 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
               aria-label="Semester Admin"
               value={selectedSemester}
               onChange={(e) => onChangeSemester(e.target.value as Semester)}
-              className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+              className="w-full sm:w-auto h-10 sm:h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
             >
               <option value="1">Semester 1</option>
               <option value="2">Semester 2</option>
             </select>
 
-            <div className="relative w-52">
+            <div className="relative col-span-2 sm:w-52">
               <Search
                 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
@@ -530,7 +531,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari murid / NIS / kelas..."
                 aria-label="Cari murid di panel admin"
-                className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="w-full h-10 sm:h-9 pl-8 pr-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               />
             </div>
           </div>
@@ -565,18 +566,23 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
         </div>
 
         {/* Inline Quick Grade Editor */}
-        {activeEditBundle && (
-          <AdminInlineGradeEditor
-            student={activeEditBundle.student}
-            cell={activeEditBundle.cell}
-            config={config}
-            onChange={onUpdateGrade}
-            onClose={() => setEditingTarget(null)}
-            onOpenFullSheet={() =>
-              onOpenInGradebook(activeEditBundle.student.rombel, activeEditBundle.cell.subject.id)
-            }
-          />
-        )}
+        <AnimatedBanner
+          show={Boolean(activeEditBundle)}
+          bannerKey={`inline-editor-${activeEditBundle?.student.id || 'none'}-${activeEditBundle?.cell.subject.id || 'none'}`}
+        >
+          {activeEditBundle && (
+            <AdminInlineGradeEditor
+              student={activeEditBundle.student}
+              cell={activeEditBundle.cell}
+              config={config}
+              onChange={onUpdateGrade}
+              onClose={() => setEditingTarget(null)}
+              onOpenFullSheet={() =>
+                onOpenInGradebook(activeEditBundle.student.rombel, activeEditBundle.cell.subject.id)
+              }
+            />
+          )}
+        </AnimatedBanner>
 
         {students.length === 0 || subjects.length === 0 ? (
           <div className="py-10 px-6 text-center border border-dashed border-slate-300 rounded-xl bg-slate-50/50 space-y-3">
@@ -594,7 +600,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                 onClick={onOpenSettings}
                 className="px-3.5 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
               >
-                Kelola Siswa &amp; Pengaturan
+                Kelola Data Siswa
               </button>
               <button
                 type="button"
@@ -712,19 +718,19 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             </table>
           </div>
         )}
-      </section>
+      </AnimatedSection>
 
       {/* Bagian 3: Daftar & Pengaturan Akses Admin Tambahan */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <AnimatedSection delay={0.14} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex items-start gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
             <Users className="w-4 h-4" aria-hidden="true" />
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
               Kelola Akun Admin
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
               Akun Admin dapat melihat dan mengedit seluruh nilai pada semua ruang kerja sekolah yang tersinkron di Firestore.
             </p>
           </div>
@@ -857,14 +863,14 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             <button
               type="submit"
               disabled={isSavingAdmin}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50"
             >
               <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
               {isSavingAdmin ? 'Menyimpan...' : 'Simpan Akses Admin'}
             </button>
           </form>
         </div>
-      </section>
+      </AnimatedSection>
     </div>
   );
 };

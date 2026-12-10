@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Printer, Save, Search } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Download, FileSpreadsheet, Printer, Save, Search } from 'lucide-react';
+import { AnimatedBanner, AnimatedCard, AnimatedSection, EASE_SMOOTH } from './MotionPrimitives';
 import type {
   GradingConfig,
   RombelId,
@@ -21,6 +23,7 @@ import {
   sortStudentsAlphabetically,
 } from '../utils/grading';
 import { downloadClassRaporPdf, downloadStudentRaporPdf } from '../utils/pdfGenerator';
+import { downloadAllStudentsRecapXlsx } from '../utils/xlsxExport';
 
 interface RaporPreviewViewProps {
   students: Student[];
@@ -207,14 +210,35 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
     setPdfFeedback(`Berhasil mengunduh PDF gabungan kelas ${filename}`);
   };
 
+  const handleExportAllRecapExcel = () => {
+    if (students.length === 0) return;
+    const result = downloadAllStudentsRecapXlsx({
+      students,
+      subjects: allSubjects,
+      grades,
+      notes,
+      config,
+      school,
+      semester: selectedSemester,
+    });
+    setPdfFeedback(
+      `Berhasil mengekspor rekapitulasi nilai seluruh siswa (${result.studentCount} siswa · ${result.rombelCount} rombel) ke ${result.filename}`,
+    );
+  };
+
   const handlePrint = () => {
     window.print();
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
       {/* Sidebar Daftar Murid Rombel */}
-      <aside className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+      <motion.aside
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, delay: 0.02, ease: EASE_SMOOTH }}
+        className="app-card no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+      >
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label
@@ -227,13 +251,18 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               id="rapor-rombel"
               value={selectedRombel}
               onChange={(e) => onChangeRombel(e.target.value as RombelId)}
-              className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700"
+              disabled={assignedRombels.length === 0}
+              className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700 disabled:bg-slate-50 disabled:text-slate-500"
             >
-              {assignedRombels.map((r) => (
-                <option key={r} value={r}>
-                  Kelas {r}
-                </option>
-              ))}
+              {assignedRombels.length === 0 ? (
+                <option value="">Belum ada rombel</option>
+              ) : (
+                assignedRombels.map((r) => (
+                  <option key={r} value={r}>
+                    Kelas {r}
+                  </option>
+                ))
+              )}
             </select>
           </div>
           <div>
@@ -270,101 +299,119 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
           />
         </div>
 
-        <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto border border-slate-200 rounded-lg">
-          {filteredStudents.map((student, idx) => {
-            const gradedCount = subjects.filter((sub) => {
-              const g = grades[`${selectedSemester}_${selectedRombel}_${sub.id}_${student.id}`];
-              if (!g) return false;
-              const resolvedSub = resolveSubjectForRombel(sub, selectedRombel);
-              return computeGradeSummary(student.name, resolvedSub, g, config).nilaiRapor !== null;
-            }).length;
+        {filteredStudents.length === 0 ? (
+          <div className="border border-slate-200 rounded-lg bg-slate-50/50 px-4 py-5 text-center text-xs text-slate-500 leading-relaxed">
+            {searchQuery.trim()
+              ? `Tidak ada siswa yang cocok dengan "${searchQuery.trim()}".`
+              : 'Belum ada data siswa di rombel ini.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 max-h-[280px] sm:max-h-[340px] lg:max-h-[460px] overflow-y-auto border border-slate-200 rounded-lg">
+            {filteredStudents.map((student, idx) => {
+              const gradedCount = subjects.filter((sub) => {
+                const g = grades[`${selectedSemester}_${selectedRombel}_${sub.id}_${student.id}`];
+                if (!g) return false;
+                const resolvedSub = resolveSubjectForRombel(sub, selectedRombel);
+                return computeGradeSummary(student.name, resolvedSub, g, config).nilaiRapor !== null;
+              }).length;
 
-            const isSelected = activeStudent?.id === student.id;
+              const isSelected = activeStudent?.id === student.id;
 
-            return (
-              <button
-                key={student.id}
-                type="button"
-                onClick={() => onSelectStudent(student.id)}
-                className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
-                  isSelected
-                    ? 'bg-sky-50 text-sky-950'
-                    : 'bg-white text-slate-800 hover:bg-slate-50'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate">
-                    {idx + 1}. {student.name}
+              return (
+                <button
+                  key={student.id}
+                  type="button"
+                  onClick={() => onSelectStudent(student.id)}
+                  className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
+                    isSelected
+                      ? 'bg-sky-50 text-sky-950'
+                      : 'bg-white text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">
+                      {idx + 1}. {student.name}
+                    </div>
+                    <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                      {student.nis} · {student.gender}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
-                    {student.nis} · {student.gender}
+                  <div className="text-xs font-mono tabular-nums text-slate-600 shrink-0">
+                    {gradedCount}/{subjects.length} mapel
                   </div>
-                </div>
-                <div className="text-xs font-mono tabular-nums text-slate-600 shrink-0">
-                  {gradedCount}/{subjects.length} mapel
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </aside>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </motion.aside>
 
       {/* Main Rapor Preview & PDF Actions */}
       <div className="lg:col-span-8 space-y-5">
-        <div className="no-print bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <AnimatedCard delay={0.07} className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col gap-3.5">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Pratinjau & Cetak Rapor PDF
+            <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
+              Pratinjau &amp; Cetak Rapor PDF
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
               Format A4 Kurikulum Merdeka · {activeStudent ? activeStudent.name : 'Pilih siswa'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-2 w-full">
             <button
               type="button"
               onClick={handlePrint}
               disabled={!activeStudent}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 text-center"
             >
-              <Printer className="w-4 h-4" aria-hidden="true" />
-              Cetak / Print
+              <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Cetak / Print</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportAllRecapExcel}
+              disabled={students.length === 0}
+              title="Ekspor Rekapitulasi Nilai Seluruh Siswa (Excel .xlsx)"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 text-center"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Rekap Excel</span>
             </button>
             <button
               type="button"
               onClick={handleDownloadClassPdf}
               disabled={classStudents.length === 0}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 text-center"
             >
-              <Download className="w-4 h-4" aria-hidden="true" />
-              Unduh PDF Kelas {selectedRombel}
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">PDF Kelas {selectedRombel}</span>
             </button>
             <button
               type="button"
               onClick={handleDownloadStudentPdf}
               disabled={!activeStudent}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50 text-center"
             >
-              <Download className="w-4 h-4" aria-hidden="true" />
-              Unduh Rapor PDF
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Unduh Rapor PDF</span>
             </button>
           </div>
-        </div>
+        </AnimatedCard>
 
-        {pdfFeedback && (
+        <AnimatedBanner show={Boolean(pdfFeedback)} bannerKey="rapor-pdf-feedback">
           <div
             role="status"
             className="no-print bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-lg text-xs font-medium"
           >
             {pdfFeedback}
           </div>
-        )}
+        </AnimatedBanner>
 
         {/* Inline Editor untuk Catatan Wali Kelas & Ekstrakurikuler */}
         {activeStudent && activeNote && (
-          <section className="no-print bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Catatan Wali Kelas & Ekstrakurikuler ({activeStudent.name})
+          <AnimatedSection delay={0.12} className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+            <h3 className="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug">
+              Catatan Wali Kelas &amp; Ekstrakurikuler ({activeStudent.name})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
@@ -384,7 +431,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setNoteError(null);
                     setNoteDraft({ ...activeNote, ekstrakurikuler: e.target.value });
                   }}
-                  className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
               <div>
@@ -402,7 +449,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setNoteError(null);
                     setNoteDraft({ ...activeNote, predikatEkskul: e.target.value });
                   }}
-                  className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   <option value="">Belum dipilih</option>
                   <option value="Sangat Baik">Sangat Baik</option>
@@ -446,22 +493,28 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                 type="button"
                 disabled={!isNoteDirty}
                 onClick={handleSaveNoteClick}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 min-h-[40px] sm:min-h-0 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
               >
                 <Save className="w-3.5 h-3.5" aria-hidden="true" />
                 Simpan Catatan Rapor
               </button>
             </div>
-          </section>
+          </AnimatedSection>
         )}
 
         {/* Lembar Rapor A4 */}
         {activeStudent ? (
-          <article className="print-only-sheet bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 text-slate-900">
+          <motion.article
+            key={`${activeStudent.id}-${selectedSemester}`}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: EASE_SMOOTH }}
+            className="app-card print-only-sheet bg-white border border-slate-200 rounded-xl p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 text-slate-900"
+          >
             <header className="text-center border-b-2 border-sky-900 pb-4 space-y-1">
-              <h1 className="text-base sm:text-lg font-bold tracking-tight uppercase">
+              <h2 className="text-base sm:text-lg font-bold tracking-tight uppercase text-balance">
                 Laporan Hasil Belajar (Rapor) Peserta Didik
-              </h1>
+              </h2>
               <div className="text-sm font-semibold text-slate-800 uppercase">
                 {school.schoolName || 'SEKOLAH DASAR'}
               </div>
@@ -477,38 +530,38 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs">
               <div className="flex justify-between sm:justify-start gap-2">
                 <span className="w-28 text-slate-500 shrink-0">Nama Murid</span>
-                <span className="font-semibold text-slate-900">: {activeStudent.name}</span>
+                <span className="font-semibold text-slate-900 text-right sm:text-left">: {activeStudent.name}</span>
               </div>
               <div className="flex justify-between sm:justify-start gap-2">
                 <span className="w-28 text-slate-500 shrink-0">Kelas / Rombel</span>
-                <span className="font-semibold text-slate-900">: Kelas {activeStudent.rombel}</span>
+                <span className="font-semibold text-slate-900 text-right sm:text-left">: Kelas {activeStudent.rombel}</span>
               </div>
               <div className="flex justify-between sm:justify-start gap-2">
                 <span className="w-28 text-slate-500 shrink-0">Nomor Induk</span>
-                <span className="font-mono font-semibold tabular-nums text-slate-900">
+                <span className="font-mono font-semibold tabular-nums text-slate-900 text-right sm:text-left">
                   : {activeStudent.nis}
                 </span>
               </div>
               <div className="flex justify-between sm:justify-start gap-2">
                 <span className="w-28 text-slate-500 shrink-0">Semester</span>
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 text-right sm:text-left">
                   : {selectedSemester === '1' ? '1 (Ganjil)' : '2 (Genap)'}
                 </span>
               </div>
               <div className="flex justify-between sm:justify-start gap-2">
                 <span className="w-28 text-slate-500 shrink-0">Jenis Kelamin</span>
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 text-right sm:text-left">
                   : {activeStudent.gender === 'L' ? 'Laki-laki' : 'Perempuan'}
                 </span>
               </div>
               <div className="flex justify-between sm:justify-start gap-2">
                 <span className="w-28 text-slate-500 shrink-0">Tahun Ajaran</span>
-                <span className="font-semibold text-slate-900">: {school.academicYear}</span>
+                <span className="font-semibold text-slate-900 text-right sm:text-left">: {school.academicYear}</span>
               </div>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse border border-slate-300 text-xs">
+              <table className="w-full min-w-[620px] border-collapse border border-slate-300 text-xs">
                 <thead>
                   <tr className="bg-sky-900 text-white">
                     <th className="border border-slate-300 px-2 py-2 text-center w-9">No</th>
@@ -633,38 +686,44 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               </table>
             </div>
 
-            <footer className="pt-4 grid grid-cols-3 gap-4 text-center text-xs">
+            <footer className="pt-4 grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-6 sm:gap-4 text-center text-xs">
               <div>
                 <p>Mengetahui,</p>
                 <p>Orang Tua / Wali Murid</p>
-                <div className="h-14" />
+                <div className="h-12 sm:h-14" />
                 <p className="font-medium">( ...................................... )</p>
               </div>
               <div>
                 <p>Mengetahui,</p>
                 <p>Kepala Sekolah</p>
-                <div className="h-14" />
+                <div className="h-12 sm:h-14" />
                 <p className="font-semibold underline">
                   {school.headmasterName || '( ...................................... )'}
                 </p>
                 {school.headmasterNip && (
-                  <p className="text-[11px] text-slate-500 font-mono">NIP. {school.headmasterNip}</p>
+                  <p className="text-xs text-slate-500 font-mono mt-0.5">NIP. {school.headmasterNip}</p>
                 )}
               </div>
               <div>
                 <p>{school.reportDate || '....................'}</p>
                 <p>Wali Kelas {activeStudent.rombel}</p>
-                <div className="h-14" />
+                <div className="h-12 sm:h-14" />
                 <p className="font-semibold underline">
                   {school.homeroomTeachers[activeStudent.rombel] || `Wali Kelas ${activeStudent.rombel}`}
                 </p>
               </div>
             </footer>
-          </article>
+          </motion.article>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600">
+          <motion.div
+            key="rapor-empty"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+            className="app-card bg-white border border-slate-200 rounded-xl px-5 py-8 sm:p-10 text-center text-sm text-slate-600 leading-relaxed"
+          >
             Pilih kelas yang memiliki daftar murid untuk melihat pratinjau rapor.
-          </div>
+          </motion.div>
         )}
       </div>
     </div>

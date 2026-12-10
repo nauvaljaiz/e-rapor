@@ -1,12 +1,33 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Menu, X } from 'lucide-react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider, testConnection } from './firebase';
 import { AdminGradesPanel } from './components/AdminGradesPanel';
+import { AnalyticsView } from './components/AnalyticsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradebookSheet } from './components/GradebookSheet';
+import { LoginLoadingScreen, LoginPage } from './components/LoginPage';
+import { EASE_SMOOTH, pageVariants, TAB_INDICATOR_SPRING } from './components/MotionPrimitives';
 import { RaporPreviewView } from './components/RaporPreviewView';
-import { StudentsAndSettingsView } from './components/StudentsAndSettingsView';
-import { SubjectSetupModal } from './components/SubjectSetupModal';
+import { SettingsView } from './components/SettingsView';
+import { StudentsView } from './components/StudentsView';
+import { SubjectSetupPage } from './components/SubjectSetupPage';
+import {
+  mapFirebaseAuthError,
+  resolveAuthGateState,
+  resolveAuthRedirectPath,
+} from './utils/authHelpers';
 import {
   addCloudAdmin,
   checkIsAdminUser,
@@ -69,7 +90,7 @@ import {
   type ParsedCsvRow,
 } from './utils/grading';
 
-type ActiveTab = 'gradebook' | 'rapor' | 'settings' | 'admin';
+type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'admin';
 
 function persistLocalWorkspaceForSession(
   next: RaporWorkspaceState,
@@ -124,12 +145,13 @@ function AppShell() {
   );
   const [selectedSemester, setSelectedSemester] = useState<Semester>('1');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const [user, setUser] = useState<User | null>(null);
+  const [emailVerifiedState, setEmailVerifiedState] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
-  const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
 
   const [isAdmin, setIsAdmin] = useState(false);
   const [activeSchoolId, setActiveSchoolId] = useState<string>('');
@@ -140,8 +162,14 @@ function AppShell() {
   const [schoolMembers, setSchoolMembers] = useState<SchoolMemberRecord[]>([]);
   const [isRefreshingMembers, setIsRefreshingMembers] = useState(false);
 
-  const verifiedAdmin = Boolean(isAdmin && user && user.emailVerified);
-  const isSignedIn = Boolean(user && user.emailVerified);
+  const isEmailVerified = Boolean(user && (emailVerifiedState || user.emailVerified));
+  const verifiedAdmin = Boolean(isAdmin && isEmailVerified);
+  const isSignedIn = isEmailVerified;
+  const authGateState = resolveAuthGateState({
+    authReady,
+    hasUser: Boolean(user),
+    emailVerified: isEmailVerified,
+  });
 
   const visibleSubjects = isSignedIn
     ? filterSubjectsForTeacher(workspace.subjects, verifiedAdmin, currentMember, schoolRombels, user?.uid)
@@ -154,6 +182,7 @@ function AppShell() {
     void testConnection();
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      setEmailVerifiedState(Boolean(currentUser?.emailVerified));
       setAuthReady(true);
       if (!currentUser) {
         setIsAdmin(false);
@@ -163,11 +192,35 @@ function AppShell() {
         setAdminUsers([]);
         setSchoolMembers([]);
         setIsRefreshingMembers(false);
+        setCloudNotice(null);
         setActiveTab((prev) => (prev === 'admin' ? 'gradebook' : prev));
       }
     });
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    const syncAuthRoute = () => {
+      const targetPath = resolveAuthRedirectPath(authGateState, window.location.pathname);
+      if (targetPath) {
+        window.history.replaceState(null, '', targetPath);
+      }
+    };
+    syncAuthRoute();
+    window.addEventListener('popstate', syncAuthRoute);
+    return () => window.removeEventListener('popstate', syncAuthRoute);
+  }, [authGateState]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isMobileMenuOpen]);
 
   const loadSingleSchoolWorkspace = async (
     currentUser: User,
@@ -291,7 +344,8 @@ function AppShell() {
         overrides.subjects.length === 0 &&
         !localStorage.getItem(getTeacherSetupFlagKey(currentUser.uid))
       ) {
-        setIsSubjectModalOpen(true);
+        localStorage.setItem(getTeacherSetupFlagKey(currentUser.uid), '1');
+        setActiveTab('subjects');
       }
     }
 
@@ -305,7 +359,7 @@ function AppShell() {
   };
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) return;
+    if (!authReady || !user || !isEmailVerified) return;
     let cancelled = false;
     const isCancelled = () =>
       cancelled || !auth.currentUser || auth.currentUser.uid !== user.uid;
@@ -332,12 +386,12 @@ function AppShell() {
     return () => {
       cancelled = true;
     };
-    // Run only when authenticated user changes
+    // Run when authenticated & verified user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, user?.uid]);
+  }, [authReady, user?.uid, isEmailVerified]);
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !activeSchoolId || !cloudSyncedReady) {
+    if (!authReady || !user || !isEmailVerified || !activeSchoolId || !cloudSyncedReady) {
       return;
     }
     const unsubStudents = subscribeCloudStudents(
@@ -384,10 +438,10 @@ function AppShell() {
       unsubStudents();
       unsubSubjects();
     };
-  }, [authReady, user, activeSchoolId, cloudSyncedReady, verifiedAdmin]);
+  }, [authReady, user, isEmailVerified, activeSchoolId, cloudSyncedReady, verifiedAdmin]);
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !activeSchoolId || !cloudSyncedReady || verifiedAdmin) {
+    if (!authReady || !user || !isEmailVerified || !activeSchoolId || !cloudSyncedReady || verifiedAdmin) {
       return;
     }
     let lastSig = currentMember
@@ -428,7 +482,7 @@ function AppShell() {
     );
     return () => unsubMember();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, user?.uid, activeSchoolId, cloudSyncedReady, verifiedAdmin]);
+  }, [authReady, user?.uid, isEmailVerified, activeSchoolId, cloudSyncedReady, verifiedAdmin]);
 
   useEffect(() => {
     if (!isSignedIn) return;
@@ -640,14 +694,6 @@ function AppShell() {
         throw err;
       }
     }
-    setIsSubjectModalOpen(false);
-  };
-
-  const handleCloseSubjectModal = () => {
-    if (user && user.emailVerified && (!activeSchoolId || activeSchoolId === user.uid)) {
-      localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
-    }
-    setIsSubjectModalOpen(false);
   };
 
   const handleUpdateGrade = (updated: StudentSubjectGrade) => {
@@ -1012,45 +1058,165 @@ function AppShell() {
     setSelectedStudentId(null);
   };
 
-  const handleGoogleAuth = async () => {
+  const handleSignOutOnly = async () => {
     if (isAuthenticating) return;
     setIsAuthenticating(true);
     try {
-      if (user) {
-        await signOut(auth);
-        const fresh = resetLocalWorkspace();
-        setWorkspace(fresh);
-        setSelectedRombel('');
-        setSelectedSubjectId('');
-        setSelectedStudentId(null);
-        setCloudNotice(null);
-        return;
-      }
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/cancelled-popup-request') {
-        return;
-      }
-      if (code === 'auth/popup-closed-by-user') {
-        setCloudNotice('Login Google dibatalkan.');
-        return;
-      }
-      if (code === 'auth/popup-blocked') {
-        setCloudNotice('Pop-up login terblokir browser. Izinkan pop-up lalu coba lagi.');
-        return;
-      }
-      console.warn('Login Google tidak selesai:', err);
-      setCloudNotice('Tidak dapat membuka jendela login Google.');
+      await signOut(auth);
+      const fresh = resetLocalWorkspace();
+      setWorkspace(fresh);
+      setSelectedRombel('');
+      setSelectedSubjectId('');
+      setSelectedStudentId(null);
+      setCloudNotice(null);
     } finally {
       setIsAuthenticating(false);
     }
   };
 
+  const handleGoogleSignInForLogin = async (): Promise<string | null> => {
+    if (isAuthenticating) return null;
+    setIsAuthenticating(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setCloudNotice(null);
+      return null;
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      if (msg) console.warn('Login Google tidak selesai:', err);
+      return msg || null;
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleEmailSignIn = async (
+    emailInput: string,
+    passwordInput: string,
+  ): Promise<string | null> => {
+    if (isAuthenticating) return null;
+    setIsAuthenticating(true);
+    try {
+      await signInWithEmailAndPassword(auth, emailInput, passwordInput);
+      setCloudNotice(null);
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err) || null;
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleEmailSignUp = async (
+    displayNameInput: string,
+    emailInput: string,
+    passwordInput: string,
+  ): Promise<string | null> => {
+    if (isAuthenticating) return null;
+    setIsAuthenticating(true);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, emailInput, passwordInput);
+      if (displayNameInput.trim()) {
+        await updateProfile(cred.user, { displayName: displayNameInput.trim() });
+      }
+      await sendEmailVerification(cred.user);
+      setUser(cred.user);
+      setEmailVerifiedState(Boolean(cred.user.emailVerified));
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err) || null;
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handlePasswordReset = async (emailInput: string): Promise<string | null> => {
+    try {
+      await sendPasswordResetEmail(auth, emailInput);
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err) || null;
+    }
+  };
+
+  const handleResendVerification = async (): Promise<string | null> => {
+    if (!auth.currentUser) return 'Sesi akun tidak ditemukan. Silakan masuk kembali.';
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err) || null;
+    }
+  };
+
+  const handleCheckVerification = async (): Promise<string | null> => {
+    if (!auth.currentUser) return 'Sesi akun tidak ditemukan. Silakan masuk kembali.';
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setUser(refreshed);
+      setEmailVerifiedState(Boolean(refreshed?.emailVerified));
+      if (!refreshed?.emailVerified) {
+        return 'Email Anda belum terverifikasi. Klik tautan verifikasi pada kotak masuk email Anda terlebih dahulu.';
+      }
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err) || null;
+    }
+  };
+
+  const handleGoogleAuth = async () => {
+    if (user) {
+      await handleSignOutOnly();
+      return;
+    }
+    const err = await handleGoogleSignInForLogin();
+    if (err) setCloudNotice(err);
+  };
+
+  const navTabs: Array<{ id: ActiveTab; label: string }> = [
+    { id: 'gradebook', label: 'Input Nilai' },
+    { id: 'analytics', label: 'Analisis Nilai' },
+    { id: 'subjects', label: 'Atur Mapel' },
+    { id: 'rapor', label: 'Rapor PDF' },
+    { id: 'students', label: 'Siswa' },
+    { id: 'settings', label: 'Pengaturan' },
+    ...(verifiedAdmin ? [{ id: 'admin' as const, label: 'Panel Admin' }] : []),
+  ];
+
+  const authButtonLabel =
+    isAuthenticating && !user
+      ? 'Menghubungkan...'
+      : user
+        ? `Keluar (${user.displayName?.split(' ')[0] || 'Guru'})`
+        : 'Masuk Akun Guru';
+
+  if (authGateState === 'loading') {
+    return <LoginLoadingScreen />;
+  }
+
+  if (authGateState === 'login' || authGateState === 'verify-email') {
+    return (
+      <LoginPage
+        modeGate={authGateState}
+        pendingEmail={user?.email}
+        isAuthenticating={isAuthenticating}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+        onGoogleSignIn={handleGoogleSignInForLogin}
+        onResendVerification={handleResendVerification}
+        onCheckVerification={handleCheckVerification}
+        onSignOutPending={handleSignOutOnly}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract (md+) with clean mobile nav strip (<md) */}
-      <header className="no-print bg-white border-b border-slate-200">
+      {/* Desktop 3-Zone Top Bar (lg+) with Hamburger Menu for Tablet & Mobile (<lg) */}
+      <header className="no-print relative z-40 bg-white border-b border-slate-200">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Single-element brand wordmark */}
           <a
@@ -1058,143 +1224,157 @@ function AppShell() {
             onClick={(e) => {
               e.preventDefault();
               setActiveTab('gradebook');
+              setIsMobileMenuOpen(false);
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             e-Rapor SD
           </a>
 
-          {/* Zone 2: Clean single-line text nav tabs (desktop) */}
+          {/* Zone 2: Clean single-line text nav tabs (desktop lg+) */}
           <nav
             aria-label="Navigasi Utama"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
+            className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium"
           >
-            <button
-              type="button"
-              onClick={() => setActiveTab('gradebook')}
-              className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'gradebook'
-                  ? 'border-sky-800 text-sky-900 font-semibold'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Input Nilai
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('rapor')}
-              className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'rapor'
-                  ? 'border-sky-800 text-sky-900 font-semibold'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Rapor PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'settings'
-                  ? 'border-sky-800 text-sky-900 font-semibold'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Siswa & Pengaturan
-            </button>
-            {verifiedAdmin && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('admin')}
-                className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === 'admin'
-                    ? 'border-sky-800 text-sky-900 font-semibold'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Panel Admin
-              </button>
-            )}
+            {navTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative py-5 transition-colors whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'text-sky-900 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                  {isActive && (
+                    <motion.span
+                      layoutId="desktop-nav-indicator"
+                      transition={TAB_INDICATOR_SPRING}
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-sky-800 rounded-full"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: 1 primary action (desktop lg+) */}
+          <div className="hidden lg:flex items-center shrink-0">
             <button
               type="button"
               onClick={handleGoogleAuth}
               disabled={isAuthenticating}
               className="px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
-              {isAuthenticating && !user
-                ? 'Menghubungkan...'
-                : user
-                  ? `Keluar (${user.displayName?.split(' ')[0] || 'Guru'})`
-                  : 'Masuk Akun Guru'}
+              {authButtonLabel}
             </button>
           </div>
+
+          {/* Hamburger Menu Trigger (khusus tablet & HP: < lg) */}
+          <button
+            type="button"
+            aria-label={isMobileMenuOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi'}
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="mobile-hamburger-menu"
+            data-testid="hamburger-menu-button"
+            onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+            className="lg:hidden inline-flex items-center justify-center w-11 h-11 -mr-1.5 rounded-lg text-slate-700 hover:text-slate-900 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700"
+          >
+            {isMobileMenuOpen ? (
+              <X className="w-5 h-5" aria-hidden="true" />
+            ) : (
+              <Menu className="w-5 h-5" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
-        {/* Mobile navigation row (< md) */}
-        <nav
-          aria-label="Navigasi Mobile"
-          className="md:hidden border-t border-slate-100 px-4 flex items-center justify-between gap-2 text-xs font-medium overflow-x-auto"
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab('gradebook')}
-            className={`flex-1 py-2.5 text-center border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'gradebook'
-                ? 'border-sky-800 text-sky-900 font-semibold'
-                : 'border-transparent text-slate-600'
-            }`}
-          >
-            Input Nilai
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('rapor')}
-            className={`flex-1 py-2.5 text-center border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'rapor'
-                ? 'border-sky-800 text-sky-900 font-semibold'
-                : 'border-transparent text-slate-600'
-            }`}
-          >
-            Rapor PDF
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className={`flex-1 py-2.5 text-center border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'settings'
-                ? 'border-sky-800 text-sky-900 font-semibold'
-                : 'border-transparent text-slate-600'
-            }`}
-          >
-            Siswa & Pengaturan
-          </button>
-          {verifiedAdmin && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('admin')}
-              className={`flex-1 py-2.5 text-center border-b-2 transition-colors whitespace-nowrap ${
-                activeTab === 'admin'
-                  ? 'border-sky-800 text-sky-900 font-semibold'
-                  : 'border-transparent text-slate-600'
-              }`}
-            >
-              Panel Admin
-            </button>
+        {/* Hamburger Menu Drawer & Backdrop (khusus tablet & HP: < lg) */}
+        <AnimatePresence>
+          {isMobileMenuOpen && (
+            <>
+              <motion.div
+                key="mobile-menu-backdrop"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18, ease: EASE_SMOOTH }}
+                onClick={() => setIsMobileMenuOpen(false)}
+                aria-hidden="true"
+                className="lg:hidden fixed inset-x-0 top-14 sm:top-16 bottom-0 bg-slate-900/30 backdrop-blur-[1px] z-30"
+              />
+              <motion.div
+                key="mobile-menu-panel"
+                id="mobile-hamburger-menu"
+                data-testid="mobile-hamburger-menu"
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+                className="lg:hidden absolute inset-x-0 top-full bg-white border-b border-slate-200 shadow-lg z-40"
+              >
+                <div className="px-4 sm:px-6 py-3.5 space-y-3">
+                  <nav aria-label="Navigasi Mobile" className="flex flex-col gap-1">
+                    {navTabs.map((tab) => {
+                      const isActive = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(tab.id);
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-left text-sm flex items-center justify-between transition-colors ${
+                            isActive
+                              ? 'bg-sky-50 text-sky-900 font-semibold'
+                              : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 font-medium'
+                          }`}
+                        >
+                          <span>{tab.label}</span>
+                          {isActive && (
+                            <span className="text-xs font-medium text-sky-700">Aktif</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="pt-3 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileMenuOpen(false);
+                        void handleGoogleAuth();
+                      }}
+                      disabled={isAuthenticating}
+                      className="w-full min-h-[44px] px-4 py-2.5 text-sm font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-60 transition-colors"
+                    >
+                      {authButtonLabel}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </>
           )}
-        </nav>
+        </AnimatePresence>
       </header>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        <div className="no-print flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5 sm:space-y-6">
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: EASE_SMOOTH }}
+          className="no-print flex flex-col sm:flex-row sm:items-baseline justify-between gap-2.5"
+        >
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-tight text-balance">
               {workspace.school.schoolName}
             </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
               Tahun Ajaran {workspace.school.academicYear} · Semester {selectedSemester} · {formatRombelRangeLabel(schoolRombels)}
               {cloudNotice ? ` · ${cloudNotice}` : ''}
             </p>
@@ -1204,154 +1384,210 @@ function AppShell() {
               type="button"
               onClick={() => void handleManualCloudSync()}
               disabled={isSyncingCloud}
-              className="self-start sm:self-auto px-3 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+              className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
               {isSyncingCloud ? 'Menyinkronkan...' : 'Sinkronkan Cloud'}
             </button>
           )}
-        </div>
+        </motion.div>
 
-        {verifiedAdmin && (
-          <div
-            data-testid="admin-mode-bar"
-            className="no-print bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
-          >
-            <div className="flex flex-wrap items-center gap-2 text-sky-950">
-              <span className="font-semibold">Mode Admin</span>
-              <span className="text-sky-700" aria-hidden="true">·</span>
-              <span className="text-slate-700">
-                1 Sekolah ({workspace.school.schoolName}) · {workspace.students.length} Siswa · {schoolMembers.length} Akun Guru
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveTab(activeTab === 'admin' ? 'gradebook' : 'admin')}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
-              >
-                {activeTab === 'admin' ? 'Kembali ke Input Nilai' : 'Kelola Guru & Panel Admin'}
-              </button>
-            </div>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {verifiedAdmin && (
+            <motion.div
+              key="admin-mode-bar"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+              data-testid="admin-mode-bar"
+              className="no-print bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 sm:py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs sm:text-[13px]"
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sky-950 leading-relaxed">
+                <span className="font-semibold">Mode Admin</span>
+                <span className="text-sky-700" aria-hidden="true">·</span>
+                <span className="text-slate-700">
+                  1 Sekolah ({workspace.school.schoolName}) · {workspace.students.length} Siswa · {schoolMembers.length} Akun Guru
+                </span>
+              </div>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(activeTab === 'admin' ? 'gradebook' : 'admin')}
+                  className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
+                >
+                  {activeTab === 'admin' ? 'Kembali ke Input Nilai' : 'Kelola Guru & Panel Admin'}
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {activeTab === 'gradebook' && (
-          <GradebookSheet
-            students={workspace.students}
-            subjects={visibleSubjects}
-            grades={visibleGrades}
-            config={workspace.config}
-            school={workspace.school}
-            selectedRombel={selectedRombel}
-            selectedSubjectId={selectedSubjectId}
-            selectedSemester={selectedSemester}
-            onChangeRombel={handleChangeRombel}
-            onChangeSubject={setSelectedSubjectId}
-            onChangeSemester={setSelectedSemester}
-            onUpdateGrade={handleUpdateGrade}
-            onSaveGrades={handleSaveGradesBatch}
-            onOpenStudentRapor={(studentId) => {
-              setSelectedStudentId(studentId);
-              setActiveTab('rapor');
-            }}
-            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
-            onOpenSettings={() => setActiveTab('settings')}
-            isAdmin={verifiedAdmin || !isSignedIn}
-            isSignedIn={isSignedIn}
-            currentMember={isSignedIn ? currentMember : null}
-            currentUserUid={user?.uid}
-          />
-        )}
+        <motion.div
+          key={activeTab}
+          variants={pageVariants}
+          initial="initial"
+          animate="animate"
+        >
+            {activeTab === 'gradebook' && (
+              <GradebookSheet
+                students={workspace.students}
+                subjects={visibleSubjects}
+                grades={visibleGrades}
+                config={workspace.config}
+                school={workspace.school}
+                selectedRombel={selectedRombel}
+                selectedSubjectId={selectedSubjectId}
+                selectedSemester={selectedSemester}
+                onChangeRombel={handleChangeRombel}
+                onChangeSubject={setSelectedSubjectId}
+                onChangeSemester={setSelectedSemester}
+                onUpdateGrade={handleUpdateGrade}
+                onSaveGrades={handleSaveGradesBatch}
+                onOpenStudentRapor={(studentId) => {
+                  setSelectedStudentId(studentId);
+                  setActiveTab('rapor');
+                }}
+                onOpenSubjectModal={() => setActiveTab('subjects')}
+                onOpenSettings={() => setActiveTab('students')}
+                isAdmin={verifiedAdmin || !isSignedIn}
+                isSignedIn={isSignedIn}
+                currentMember={isSignedIn ? currentMember : null}
+                currentUserUid={user?.uid}
+              />
+            )}
 
-        {activeTab === 'rapor' && (
-          <RaporPreviewView
-            students={workspace.students}
-            subjects={visibleSubjects}
-            grades={visibleGrades}
-            notes={workspace.notes}
-            config={workspace.config}
-            school={workspace.school}
-            selectedRombel={selectedRombel}
-            selectedStudentId={selectedStudentId}
-            selectedSemester={selectedSemester}
-            onChangeRombel={handleChangeRombel}
-            onSelectStudent={setSelectedStudentId}
-            onChangeSemester={setSelectedSemester}
-            onUpdateNote={handleUpdateNote}
-          />
-        )}
+            {activeTab === 'analytics' && (
+              <AnalyticsView
+                students={workspace.students}
+                subjects={visibleSubjects}
+                grades={verifiedAdmin || !isSignedIn ? workspace.grades : visibleGrades}
+                config={workspace.config}
+                school={workspace.school}
+                selectedSemester={selectedSemester}
+                onChangeSemester={setSelectedSemester}
+                isAdmin={verifiedAdmin || !isSignedIn}
+                isSignedIn={isSignedIn}
+                currentMember={isSignedIn ? currentMember : null}
+                currentUserUid={user?.uid}
+                onOpenStudentRapor={(studentId) => {
+                  const targetStudent = workspace.students.find((s) => s.id === studentId);
+                  if (targetStudent) {
+                    setSelectedRombel(targetStudent.rombel);
+                  }
+                  setSelectedStudentId(studentId);
+                  setActiveTab('rapor');
+                }}
+                onNavigateTab={(tab) => setActiveTab(tab)}
+              />
+            )}
 
-        {activeTab === 'settings' && (
-          <StudentsAndSettingsView
-            students={workspace.students}
-            subjects={workspace.subjects}
-            visibleSubjects={visibleSubjects}
-            config={workspace.config}
-            school={workspace.school}
-            selectedRombel={selectedRombel}
-            onChangeRombel={handleChangeRombel}
-            onAddStudent={handleAddStudent}
-            onDeleteStudent={handleDeleteStudent}
-            onImportCsvRows={handleImportCsvRows}
-            onImportXlsxStudents={handleImportXlsxStudents}
-            onUpdateConfig={handleUpdateConfig}
-            onUpdateSchool={handleUpdateSchool}
-            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
-            onResetDemoData={handleResetDemo}
-            isAdmin={verifiedAdmin || !isSignedIn}
-            currentUserUid={user?.uid}
-            currentUserEmail={user?.email}
-            currentMember={currentMember}
-            isSyncingCloud={isSyncingCloud}
-            onSyncCloud={() => void handleManualCloudSync()}
-          />
-        )}
+            {activeTab === 'subjects' && (
+              <SubjectSetupPage
+                subjects={workspace.subjects}
+                allExistingSubjectIds={workspace.subjects.map((s) => s.id)}
+                availableRombels={schoolRombels}
+                isTeacherSignedIn={Boolean(user && user.emailVerified)}
+                isAdmin={verifiedAdmin || !isSignedIn}
+                currentUserUid={user?.uid}
+                teacherName={currentMember?.displayName || user?.displayName || user?.email}
+                onBackToGradebook={() => setActiveTab('gradebook')}
+                onSaveSubjects={handleSaveSubjects}
+              />
+            )}
 
-        {activeTab === 'admin' && verifiedAdmin && user && (
-          <AdminGradesPanel
-            currentUserUid={user.uid}
-            currentUserEmail={user.email || ''}
-            schoolName={workspace.school.schoolName}
-            schoolRombels={schoolRombels}
-            isRefreshingMembers={isRefreshingMembers}
-            adminUsers={adminUsers}
-            schoolMembers={schoolMembers}
-            students={workspace.students}
-            subjects={workspace.subjects}
-            grades={workspace.grades}
-            config={workspace.config}
-            selectedSemester={selectedSemester}
-            onChangeSemester={setSelectedSemester}
-            onRefreshMembers={() => void handleRefreshMembers()}
-            onUpdateGrade={handleUpdateGrade}
-            onOpenInGradebook={(rombel, subjectId) => {
-              setSelectedRombel(rombel);
-              setSelectedSubjectId(subjectId);
-              setSelectedStudentId(null);
-              setActiveTab('gradebook');
-            }}
-            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
-            onOpenSettings={() => setActiveTab('settings')}
-            onAddAdminUser={handleAddAdminUser}
-            onRemoveAdminUser={handleRemoveAdminUser}
-            onUpdateTeacherAssignment={handleUpdateTeacherAssignment}
-            onRemoveSchoolMember={handleRemoveMember}
-          />
-        )}
+            {activeTab === 'rapor' && (
+              <RaporPreviewView
+                students={workspace.students}
+                subjects={visibleSubjects}
+                grades={visibleGrades}
+                notes={workspace.notes}
+                config={workspace.config}
+                school={workspace.school}
+                selectedRombel={selectedRombel}
+                selectedStudentId={selectedStudentId}
+                selectedSemester={selectedSemester}
+                onChangeRombel={handleChangeRombel}
+                onSelectStudent={setSelectedStudentId}
+                onChangeSemester={setSelectedSemester}
+                onUpdateNote={handleUpdateNote}
+              />
+            )}
+
+            {activeTab === 'students' && (
+              <StudentsView
+                students={workspace.students}
+                subjects={workspace.subjects}
+                visibleSubjects={visibleSubjects}
+                grades={visibleGrades}
+                notes={workspace.notes}
+                selectedSemester={selectedSemester}
+                config={workspace.config}
+                school={workspace.school}
+                selectedRombel={selectedRombel}
+                onChangeRombel={handleChangeRombel}
+                onAddStudent={handleAddStudent}
+                onDeleteStudent={handleDeleteStudent}
+                onImportCsvRows={handleImportCsvRows}
+                onImportXlsxStudents={handleImportXlsxStudents}
+                isAdmin={verifiedAdmin || !isSignedIn}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                students={workspace.students}
+                subjects={workspace.subjects}
+                visibleSubjects={visibleSubjects}
+                config={workspace.config}
+                school={workspace.school}
+                selectedRombel={selectedRombel}
+                onChangeRombel={handleChangeRombel}
+                onUpdateConfig={handleUpdateConfig}
+                onUpdateSchool={handleUpdateSchool}
+                onOpenSubjectModal={() => setActiveTab('subjects')}
+                onResetDemoData={handleResetDemo}
+                isAdmin={verifiedAdmin || !isSignedIn}
+                currentUserUid={user?.uid}
+                currentUserEmail={user?.email}
+                currentMember={currentMember}
+                isSyncingCloud={isSyncingCloud}
+                onSyncCloud={() => void handleManualCloudSync()}
+              />
+            )}
+
+            {activeTab === 'admin' && verifiedAdmin && user && (
+              <AdminGradesPanel
+                currentUserUid={user.uid}
+                currentUserEmail={user.email || ''}
+                schoolName={workspace.school.schoolName}
+                schoolRombels={schoolRombels}
+                isRefreshingMembers={isRefreshingMembers}
+                adminUsers={adminUsers}
+                schoolMembers={schoolMembers}
+                students={workspace.students}
+                subjects={workspace.subjects}
+                grades={workspace.grades}
+                config={workspace.config}
+                selectedSemester={selectedSemester}
+                onChangeSemester={setSelectedSemester}
+                onRefreshMembers={() => void handleRefreshMembers()}
+                onUpdateGrade={handleUpdateGrade}
+                onOpenInGradebook={(rombel, subjectId) => {
+                  setSelectedRombel(rombel);
+                  setSelectedSubjectId(subjectId);
+                  setSelectedStudentId(null);
+                  setActiveTab('gradebook');
+                }}
+                onOpenSubjectModal={() => setActiveTab('subjects')}
+                onOpenSettings={() => setActiveTab('students')}
+                onAddAdminUser={handleAddAdminUser}
+                onRemoveAdminUser={handleRemoveAdminUser}
+                onUpdateTeacherAssignment={handleUpdateTeacherAssignment}
+                onRemoveSchoolMember={handleRemoveMember}
+              />
+            )}
+        </motion.div>
       </main>
-
-      <SubjectSetupModal
-        isOpen={isSubjectModalOpen}
-        subjects={workspace.subjects}
-        allExistingSubjectIds={workspace.subjects.map((s) => s.id)}
-        availableRombels={schoolRombels}
-        isTeacherSignedIn={Boolean(user && user.emailVerified)}
-        isAdmin={verifiedAdmin || !isSignedIn}
-        currentUserUid={user?.uid}
-        teacherName={user?.displayName || user?.email}
-        onClose={handleCloseSubjectModal}
-        onSaveSubjects={handleSaveSubjects}
-      />
     </div>
   );
 }
@@ -1359,7 +1595,9 @@ function AppShell() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AppShell />
+      <MotionConfig reducedMotion="user">
+        <AppShell />
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

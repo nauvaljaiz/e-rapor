@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal } from 'lucide-react';
+import { motion } from 'motion/react';
+import { ChevronDown, Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal } from 'lucide-react';
+import { AnimatedBanner, AnimatedSection, EASE_SMOOTH } from './MotionPrimitives';
 import type {
   GradeLevel,
   GradingConfig,
@@ -506,10 +508,10 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   return (
     <div className="space-y-5">
       {/* Workspace Filter Bar: Rombel (1A-6D), Mata Pelajaran, Semester */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <AnimatedSection delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-500 leading-relaxed">
               <span>{isAdmin ? 'Akses Admin:' : 'Kelas Tanggung Jawab:'}</span>
               <span className="font-medium text-sky-900">
                 {isAdmin
@@ -531,11 +533,11 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 </>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
               <div
                 role="group"
                 aria-label="Tingkat Kelas"
-                className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg"
+                className="grid grid-cols-3 sm:grid-cols-6 lg:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full lg:w-auto"
               >
                 {GRADE_LEVELS.map((lvl) => {
                   const assignedInGrade = assignedRombels.filter(
@@ -556,7 +558,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                           : `Tidak ada rombel aktif / tanggung jawab mengajar di Kelas ${lvl}`
                       }
                       onClick={() => targetRombel && onChangeRombel(targetRombel)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      className={`min-h-[38px] lg:min-h-0 flex items-center justify-center px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                         activeGradeLevel === lvl
                           ? 'bg-white text-slate-900 shadow-sm'
                           : isAllowed
@@ -574,7 +576,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 <div
                   role="group"
                   aria-label="Rombel"
-                  className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg"
+                  className="grid grid-cols-4 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-auto"
                 >
                   {activeGradeRombels.map((id) => {
                     const isAllowed = assignedRombels.includes(id);
@@ -589,7 +591,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                             : `Rombel ${id} bukan tanggung jawab mengajar Anda`
                         }
                         onClick={() => onChangeRombel(id)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        className={`min-h-[38px] lg:min-h-0 flex items-center justify-center px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                           selectedRombel === id
                             ? 'bg-sky-800 text-white'
                             : isAllowed
@@ -606,9 +608,9 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-end gap-3">
-            <div className="min-w-[240px] flex-1 sm:w-[380px] sm:flex-initial">
-              <div className="flex items-center justify-between gap-2 mb-1">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 w-full lg:w-auto lg:flex lg:items-end">
+            <div className="sm:col-span-8 lg:w-[380px] lg:flex-initial min-w-0">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
                 <label
                   htmlFor="select-mapel"
                   className="block text-xs font-medium text-slate-600"
@@ -616,40 +618,52 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   Mata Pelajaran
                 </label>
                 {resolvedActiveSubject && (
-                  <span className="text-[11px] font-mono text-sky-800 font-semibold">
+                  <span className="text-xs font-mono text-sky-800 font-semibold tabular-nums">
                     {resolvedActiveSubject.tpCount} TP · {resolvedActiveSubject.slmCount} SLM
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <select
-                  id="select-mapel"
-                  value={resolvedActiveSubject?.id || ''}
-                  onChange={(e) => onChangeSubject(e.target.value)}
-                  disabled={availableSubjects.length === 0}
-                  className="flex-1 min-w-0 h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700 disabled:bg-slate-100"
-                >
-                  {availableSubjects.length === 0 ? (
-                    <option value="">Belum ada mapel di kelas {selectedRombel}</option>
-                  ) : (
-                    availableSubjects.map((sub) => {
-                      const resolved = resolveSubjectForRombel(sub, selectedRombel);
-                      const isMapped =
-                        !isAdmin || isSubjectAssignedToRombel(sub.id, selectedRombel, subjects);
-                      return (
-                        <option key={sub.id} value={sub.id}>
-                          {sub.code} — {sub.name} ({resolved.tpCount} TP, {resolved.slmCount} SLM)
-                          {resolved.teacherName ? ` · ${resolved.teacherName}` : ''}
-                          {!isMapped ? ' · di luar pemetaan rombel' : ''}
-                        </option>
-                      );
-                    })
-                  )}
-                </select>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative w-full sm:flex-1 min-w-0">
+                  <select
+                    id="select-mapel"
+                    value={resolvedActiveSubject?.id || ''}
+                    onChange={(e) => onChangeSubject(e.target.value)}
+                    disabled={availableSubjects.length === 0}
+                    className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
+                  >
+                    {availableSubjects.length === 0 ? (
+                      <option value="">
+                        {selectedRombel
+                          ? `Belum ada mapel di kelas ${selectedRombel}`
+                          : 'Belum ada mata pelajaran'}
+                      </option>
+                    ) : (
+                      availableSubjects.map((sub) => {
+                        const resolved = resolveSubjectForRombel(sub, selectedRombel);
+                        const isMapped =
+                          !isAdmin || isSubjectAssignedToRombel(sub.id, selectedRombel, subjects);
+                        return (
+                          <option key={sub.id} value={sub.id}>
+                            {sub.code} — {sub.name} ({resolved.tpCount} TP, {resolved.slmCount} SLM)
+                            {resolved.teacherName ? ` · ${resolved.teacherName}` : ''}
+                            {!isMapped ? ' · di luar pemetaan rombel' : ''}
+                          </option>
+                        );
+                      })
+                    )}
+                  </select>
+                  <ChevronDown
+                    className={`w-4 h-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 ${
+                      availableSubjects.length === 0 ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={onOpenSubjectModal}
-                  className="inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                   {isAdmin ? 'Atur Mapel' : 'Buat / Atur Mapel Saya'}
@@ -657,10 +671,10 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               </div>
             </div>
 
-            <div className="w-32 shrink-0">
+            <div className="sm:col-span-4 lg:w-36 lg:shrink-0">
               <label
                 htmlFor="select-semester"
-                className="block text-xs font-medium text-slate-600 mb-1"
+                className="block text-xs font-medium text-slate-600 mb-1.5"
               >
                 Semester
               </label>
@@ -679,35 +693,35 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
         {/* Ringkasan Kelas & Komposisi Bobot Nilai (Simetris, Tanpa Singkatan) */}
         <div className="pt-4 border-t border-slate-200/80 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-0 lg:divide-x lg:divide-slate-200/80">
-            <div className="lg:pr-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5 lg:gap-0 lg:divide-x lg:divide-slate-200/80">
+            <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-3 sm:p-3.5 lg:p-0 lg:pr-5 flex flex-col justify-between">
               <div className="text-xs font-medium text-slate-500">Rombongan Belajar</div>
-              <div className="text-lg font-semibold text-slate-900 tabular-nums mt-1">
+              <div className="text-base sm:text-lg font-semibold text-slate-900 tabular-nums mt-1 leading-snug">
                 {selectedRombel ? `Kelas ${selectedRombel}` : 'Belum Dipilih'} ({classStudents.length} Siswa)
               </div>
-              <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              <div className="text-xs text-slate-500 mt-1 tabular-nums leading-snug">
                 {config.hariEfektif} Hari Efektif Belajar
               </div>
             </div>
 
-            <div className="lg:px-5">
+            <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-3 sm:p-3.5 lg:p-0 lg:px-5 flex flex-col justify-between">
               <div className="text-xs font-medium text-slate-500">Persentase Kehadiran</div>
-              <div className="text-lg font-semibold text-emerald-700 tabular-nums mt-1">
+              <div className="text-base sm:text-lg font-semibold text-emerald-700 tabular-nums mt-1 leading-snug">
                 {classStudents.length > 0 ? `${classStats.hadirPct}% Hadir` : 'Belum Ada Data'}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              <div className="text-xs text-slate-500 mt-1 tabular-nums leading-snug">
                 {classStudents.length > 0
                   ? `Sakit ${classStats.sakitPct}% · Ijin ${classStats.ijinPct}% · Alfa ${classStats.alfaPct}%`
                   : 'Menunggu data siswa'}
               </div>
             </div>
 
-            <div className="lg:px-5">
+            <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-3 sm:p-3.5 lg:p-0 lg:px-5 flex flex-col justify-between">
               <div className="text-xs font-medium text-slate-500">Kelengkapan Penilaian</div>
-              <div className="text-lg font-semibold text-slate-900 tabular-nums mt-1">
+              <div className="text-base sm:text-lg font-semibold text-slate-900 tabular-nums mt-1 leading-snug">
                 {classStats.gradedCount} dari {classStudents.length} Siswa
               </div>
-              <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              <div className="text-xs text-slate-500 mt-1 tabular-nums leading-snug">
                 {classStudents.length === 0
                   ? 'Belum ada siswa di rombel ini'
                   : classStudents.length - classStats.gradedCount === 0
@@ -716,12 +730,12 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               </div>
             </div>
 
-            <div className="lg:pl-5">
+            <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-3 sm:p-3.5 lg:p-0 lg:pl-5 flex flex-col justify-between">
               <div className="text-xs font-medium text-slate-500">Rata-rata Nilai Akhir</div>
-              <div className="text-lg font-semibold text-sky-800 tabular-nums mt-1">
+              <div className="text-base sm:text-lg font-semibold text-sky-800 tabular-nums mt-1 leading-snug">
                 {classStats.avgFinal !== null ? `${classStats.avgFinal}` : 'Belum Ada Nilai'}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              <div className="text-xs text-slate-500 mt-1 tabular-nums leading-snug">
                 Kriteria Ketercapaian Minimal: {config.kkm}
               </div>
             </div>
@@ -729,7 +743,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
           <div className="pt-4 border-t border-slate-200/80">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <span className="text-xs font-semibold text-slate-700">
+              <span className="text-xs sm:text-[13px] font-semibold text-slate-700">
                 Komposisi Bobot Nilai Akhir Rapor
               </span>
               <span className="text-xs font-medium text-slate-500 tabular-nums">
@@ -743,51 +757,56 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 %
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 lg:gap-0 lg:divide-x lg:divide-slate-200/80">
-              <div className="lg:pr-4">
-                <div className="text-xs text-slate-600">Kehadiran</div>
-                <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 lg:gap-0 lg:divide-x lg:divide-slate-200/80">
+              <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-2.5 sm:p-3 lg:p-0 lg:pr-4 flex flex-col justify-between">
+                <div className="text-xs text-slate-600 leading-snug">Kehadiran</div>
+                <div className="text-base font-semibold text-slate-900 tabular-nums mt-1">
                   {config.bobotKehadiran}%
                 </div>
               </div>
-              <div className="lg:px-4">
-                <div className="text-xs text-slate-600">Keaktifan &amp; Partisipasi</div>
-                <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+              <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-2.5 sm:p-3 lg:p-0 lg:px-4 flex flex-col justify-between">
+                <div className="text-xs text-slate-600 leading-snug">Keaktifan &amp; Partisipasi</div>
+                <div className="text-base font-semibold text-slate-900 tabular-nums mt-1">
                   {config.bobotKeaktifan}%
                 </div>
               </div>
-              <div className="lg:px-4">
-                <div className="text-xs text-slate-600">Sikap &amp; Perilaku</div>
-                <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+              <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-2.5 sm:p-3 lg:p-0 lg:px-4 flex flex-col justify-between">
+                <div className="text-xs text-slate-600 leading-snug">Sikap &amp; Perilaku</div>
+                <div className="text-base font-semibold text-slate-900 tabular-nums mt-1">
                   {config.bobotSikap}%
                 </div>
               </div>
-              <div className="lg:px-4">
-                <div className="text-xs text-slate-600">Asesmen Formatif</div>
-                <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+              <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-2.5 sm:p-3 lg:p-0 lg:px-4 flex flex-col justify-between">
+                <div className="text-xs text-slate-600 leading-snug">Asesmen Formatif</div>
+                <div className="text-base font-semibold text-slate-900 tabular-nums mt-1">
                   {config.bobotFormatif}%
                 </div>
               </div>
-              <div className="lg:px-4">
-                <div className="text-xs text-slate-600">Asesmen Sumatif</div>
-                <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+              <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-2.5 sm:p-3 lg:p-0 lg:px-4 flex flex-col justify-between">
+                <div className="text-xs text-slate-600 leading-snug">Asesmen Sumatif</div>
+                <div className="text-base font-semibold text-slate-900 tabular-nums mt-1">
                   {config.bobotSumatif}%
                 </div>
               </div>
-              <div className="lg:pl-4">
-                <div className="text-xs text-slate-600">Sumatif Akhir Semester</div>
-                <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+              <div className="bg-slate-50/80 lg:bg-transparent border border-slate-200/70 lg:border-0 rounded-lg lg:rounded-none p-2.5 sm:p-3 lg:p-0 lg:pl-4 flex flex-col justify-between">
+                <div className="text-xs text-slate-600 leading-snug">Sumatif Akhir Semester</div>
+                <div className="text-base font-semibold text-slate-900 tabular-nums mt-1">
                   {config.bobotSas}%
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </section>
+      </AnimatedSection>
 
       {/* Toolbar & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative w-full sm:w-80">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.08, ease: EASE_SMOOTH }}
+        className="flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+      >
+        <div className="relative w-full lg:w-80">
           <Search
             className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
@@ -802,9 +821,9 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:items-center gap-2 w-full lg:w-auto">
           {feedbackMessage && (
-            <span className="text-xs text-emerald-700 font-medium mr-2" role="status">
+            <span className="col-span-2 sm:col-span-3 lg:col-span-1 text-xs text-emerald-700 font-medium lg:mr-2" role="status">
               {feedbackMessage}
             </span>
           )}
@@ -812,7 +831,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             type="button"
             onClick={handleRequestSaveGrades}
             disabled={!activeSubject || dirtyList.length === 0 || isSavingGrades}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-4 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             {dirtyList.length > 0 ? `Simpan Nilai (${dirtyList.length})` : 'Simpan Nilai'}
@@ -821,7 +840,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             type="button"
             onClick={handleExportCsv}
             disabled={!activeSubject}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
             Unduh CSV
@@ -830,38 +849,38 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             type="button"
             onClick={handleExportRekapPdf}
             disabled={!activeSubject}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             Cetak Rekap PDF
           </button>
         </div>
-      </div>
+      </motion.div>
 
-      {validationError && (
+      <AnimatedBanner show={Boolean(validationError)} bannerKey="gradebook-validation-error">
         <div
           role="alert"
           className="bg-rose-50 border border-rose-200 text-rose-900 px-4 py-2.5 rounded-xl text-xs font-medium"
         >
           {validationError}
         </div>
-      )}
+      </AnimatedBanner>
 
-      {confirmSaveOpen && (
+      <AnimatedBanner show={confirmSaveOpen} bannerKey="gradebook-confirm-save">
         <div
           role="dialog"
           aria-label="Konfirmasi Simpan Nilai"
-          className="bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+          className="bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-[13px]"
         >
-          <div className="font-medium text-emerald-950">
+          <div className="font-medium text-emerald-950 leading-relaxed">
             Validasi nilai berhasil. Yakin ingin menyimpan <span className="font-bold">{dirtyList.length} perubahan data nilai</span> siswa Kelas {selectedRombel} ({resolvedActiveSubject?.shortName})?
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               disabled={isSavingGrades}
               onClick={() => setConfirmSaveOpen(false)}
-              className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
             >
               Batal
             </button>
@@ -869,32 +888,35 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               type="button"
               disabled={isSavingGrades}
               onClick={() => void handleConfirmSaveGrades()}
-              className="px-3.5 py-1.5 font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
+              className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
             >
               {isSavingGrades ? 'Menyimpan...' : 'Ya, Simpan Nilai'}
             </button>
           </div>
         </div>
-      )}
+      </AnimatedBanner>
 
       {/* Spreadsheet Gradebook Table */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <AnimatedSection
+        delay={0.14}
+        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      >
         {students.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
-            <p className="text-sm font-semibold text-slate-900">
+          <div className="px-5 py-8 sm:p-10 text-center space-y-3">
+            <h2 className="text-base font-semibold text-slate-900">
               Belum Ada Data Siswa di Sekolah Ini
-            </p>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
               {isAdmin
                 ? 'Impor seluruh data siswa dari file Excel (.XLSX) atau tambahkan siswa secara manual, lalu atur mata pelajaran untuk mulai mengisi nilai.'
                 : 'Admin belum mengimpor data siswa ke sekolah ini. Klik Sinkronkan Cloud di atas setelah Admin mengimpor data siswa.'}
             </p>
             {isAdmin && (
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 sm:inline-grid gap-2.5 pt-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 min-h-[42px] sm:min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
                 >
                   <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
                   Impor / Tambah Siswa
@@ -902,7 +924,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 <button
                   type="button"
                   onClick={onOpenSubjectModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 min-h-[42px] sm:min-h-[40px] py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100"
                 >
                   <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
                   Atur Mapel &amp; Kelas
@@ -911,35 +933,37 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             )}
           </div>
         ) : !resolvedActiveSubject || !canGradeCurrentSelection ? (
-          <div className="p-10 text-center space-y-3">
-            <p className="text-sm font-medium text-slate-800">
+          <div className="px-5 py-8 sm:p-10 text-center space-y-3">
+            <h2 className="text-base font-semibold text-slate-900">
               {!isAdmin && isSignedIn
                 ? 'Belum ada mata pelajaran tanggung jawab untuk akun Anda.'
                 : selectedRombel
                   ? `Rombel ${selectedRombel} atau mata pelajaran ini belum ditetapkan sebagai tanggung jawab mengajar.`
                   : 'Belum ada mata pelajaran aktif yang ditetapkan.'}
-            </p>
-            <p className="text-xs text-slate-500 max-w-lg mx-auto">
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
               {!isAdmin && isSignedIn
                 ? `Akun Anda sudah otomatis masuk ke sekolah ini (${students.length} siswa tersinkron). Anda dapat membuat mata pelajaran tanggung jawab Anda sendiri atau menunggu Admin menugaskannya di Panel Admin.`
                 : 'Guru hanya dapat mengisi nilai pada mapel dan kelas yang ditugaskan. Atur daftar mata pelajaran untuk mulai mengisi nilai.'}
             </p>
-            <button
-              type="button"
-              onClick={onOpenSubjectModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
-            >
-              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-              {isAdmin ? 'Atur Mapel & Kelas' : 'Buat / Atur Mapel Saya'}
-            </button>
+            <div className="pt-1 flex justify-center">
+              <button
+                type="button"
+                onClick={onOpenSubjectModal}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 min-h-[42px] sm:min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
+              >
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                {isAdmin ? 'Atur Mapel & Kelas' : 'Buat / Atur Mapel Saya'}
+              </button>
+            </div>
           </div>
         ) : rowModels.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <p className="text-sm font-medium text-slate-800">
+          <div className="px-5 py-8 sm:p-10 text-center space-y-2">
+            <h2 className="text-base font-semibold text-slate-800">
               Tidak ada siswa ditemukan di Rombel {selectedRombel}.
-            </p>
-            <p className="text-xs text-slate-500">
-              Ubah kata kunci pencarian atau tambahkan siswa baru di menu Siswa & Pengaturan.
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+              Ubah kata kunci pencarian atau tambahkan siswa baru di menu Siswa.
             </p>
           </div>
         ) : (
@@ -1321,7 +1345,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             </table>
           </div>
         )}
-      </section>
+      </AnimatedSection>
     </div>
   );
 };
