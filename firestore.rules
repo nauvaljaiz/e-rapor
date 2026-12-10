@@ -44,6 +44,13 @@ service cloud.firestore {
       return val is int && val >= 0 && val <= 365;
     }
 
+    function isAdmin() {
+      return isVerified() && (
+        (request.auth.token.email == 'nauvaljaiz.hk@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isSchoolOwner(schoolId) {
       return isVerified() &&
         exists(/databases/$(database)/documents/schools/$(schoolId)) &&
@@ -63,6 +70,16 @@ service cloud.firestore {
     }
 
     // --- Validation Blueprints ---
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+      isValidId(data.uid) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      isValidId(data.addedBy) &&
+      data.createdAt is timestamp;
+    }
+
     function isValidSchool(data) {
       return data.keys().hasAll([
         'ownerId', 'schoolName', 'npsn', 'address', 'academicYear', 'semester',
@@ -72,13 +89,16 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'ownerId', 'schoolName', 'npsn', 'address', 'academicYear', 'semester',
+        'ownerId', 'ownerEmail', 'ownerName',
+        'schoolName', 'npsn', 'address', 'academicYear', 'semester',
         'headmasterName', 'headmasterNip', 'reportDate',
         'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
         'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
         'homeroomTeachers', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.ownerId) &&
+      (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 120)) &&
+      (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
       data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 120 &&
       data.npsn is string && data.npsn.size() <= 32 &&
       data.address is string && data.address.size() <= 240 &&
@@ -141,7 +161,7 @@ service cloud.firestore {
         'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
         'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
         'sts', 'sas',
-        'customDescription', 'authorId', 'createdAt', 'updatedAt'
+        'customDescription', 'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.studentId) &&
       isValidRombel(data.rombel) &&
@@ -174,6 +194,7 @@ service cloud.firestore {
       isValidOptionalScore(data.sas) &&
       data.customDescription is string && data.customDescription.size() <= 500 &&
       isValidId(data.authorId) &&
+      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -213,7 +234,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'studentId', 'rombel', 'semester',
         'catatanWali', 'ekstrakurikuler', 'predikatEkskul',
-        'authorId', 'createdAt', 'updatedAt'
+        'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.studentId) &&
       isValidRombel(data.rombel) &&
@@ -222,32 +243,61 @@ service cloud.firestore {
       data.ekstrakurikuler is string && data.ekstrakurikuler.size() <= 120 &&
       data.predikatEkskul is string && data.predikatEkskul.size() <= 40 &&
       isValidId(data.authorId) &&
+      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
+    }
+
+    // --- Global Admin Registry ---
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerified() && (
+        request.auth.uid == adminId || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().addedBy == existing().addedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName']);
+
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
     }
 
     // --- Collection Rules ---
     match /schools/{schoolId} {
       allow get: if isValidId(schoolId) && isVerified() && (
-        schoolId == request.auth.uid || isSchoolMember(schoolId)
+        schoolId == request.auth.uid || isSchoolMember(schoolId) || isAdmin()
       );
-      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
 
       allow create: if isVerified() &&
         isValidId(schoolId) &&
         isValidSchool(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
+        (incoming().ownerId == request.auth.uid || isAdmin()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isVerified() &&
         isValidId(schoolId) &&
         isValidSchool(incoming()) &&
-        isSchoolOwner(schoolId) &&
+        (isSchoolOwner(schoolId) || isAdmin()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerEmail', 'ownerName',
           'schoolName', 'npsn', 'address', 'academicYear', 'semester',
           'headmasterName', 'headmasterNip', 'reportDate',
           'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
@@ -255,13 +305,13 @@ service cloud.firestore {
           'homeroomTeachers', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(schoolId) && isSchoolOwner(schoolId);
+      allow delete: if isValidId(schoolId) && (isSchoolOwner(schoolId) || isAdmin());
 
       match /members/{memberId} {
         allow get: if isValidId(schoolId) && isValidId(memberId) && (
-          (isVerified() && request.auth.uid == memberId) || isSchoolOwner(schoolId)
+          (isVerified() && request.auth.uid == memberId) || isSchoolOwner(schoolId) || isAdmin()
         );
-        allow list: if isValidId(schoolId) && isSchoolOwner(schoolId);
+        allow list: if isValidId(schoolId) && (isSchoolOwner(schoolId) || isAdmin());
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
@@ -269,23 +319,23 @@ service cloud.firestore {
           isValidSchoolMember(incoming()) &&
           incoming().uid == memberId &&
           incoming().createdAt == request.time &&
-          isSchoolOwner(schoolId);
+          (isSchoolOwner(schoolId) || isAdmin());
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(memberId) &&
           isValidSchoolMember(incoming()) &&
-          isSchoolOwner(schoolId) &&
+          (isSchoolOwner(schoolId) || isAdmin()) &&
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
 
-        allow delete: if isValidId(schoolId) && isValidId(memberId) && isSchoolOwner(schoolId);
+        allow delete: if isValidId(schoolId) && isValidId(memberId) && (isSchoolOwner(schoolId) || isAdmin());
       }
 
       match /students/{studentId} {
-        allow get: if isValidId(schoolId) && isValidId(studentId) && isSchoolMember(schoolId);
-        allow list: if isValidId(schoolId) && isSchoolMember(schoolId);
+        allow get: if isValidId(schoolId) && isValidId(studentId) && (isSchoolMember(schoolId) || isAdmin());
+        allow list: if isValidId(schoolId) && (isSchoolMember(schoolId) || isAdmin());
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
@@ -294,24 +344,24 @@ service cloud.firestore {
           incoming().authorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isSchoolMember(schoolId);
+          (isSchoolMember(schoolId) || isAdmin());
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(studentId) &&
           isValidStudent(incoming()) &&
-          isSchoolMember(schoolId) &&
+          (isSchoolMember(schoolId) || isAdmin()) &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nik', 'name', 'gender', 'rombel', 'updatedAt']);
 
-        allow delete: if isValidId(schoolId) && isValidId(studentId) && isSchoolMember(schoolId);
+        allow delete: if isValidId(schoolId) && isValidId(studentId) && (isSchoolMember(schoolId) || isAdmin());
       }
 
       match /subjects/{subjectId} {
-        allow get: if isValidId(schoolId) && isValidId(subjectId) && isSchoolMember(schoolId);
-        allow list: if isValidId(schoolId) && isSchoolMember(schoolId);
+        allow get: if isValidId(schoolId) && isValidId(subjectId) && (isSchoolMember(schoolId) || isAdmin());
+        allow list: if isValidId(schoolId) && (isSchoolMember(schoolId) || isAdmin());
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
@@ -320,13 +370,13 @@ service cloud.firestore {
           incoming().authorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isSchoolMember(schoolId);
+          (isSchoolMember(schoolId) || isAdmin());
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(subjectId) &&
           isValidSubjectConfig(incoming()) &&
-          isSchoolMember(schoolId) &&
+          (isSchoolMember(schoolId) || isAdmin()) &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
@@ -335,30 +385,32 @@ service cloud.firestore {
             'tpCount', 'slmCount', 'tpLabels', 'gradeConfigs', 'sortOrder', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidId(subjectId) && isSchoolMember(schoolId);
+        allow delete: if isValidId(schoolId) && isValidId(subjectId) && (isSchoolMember(schoolId) || isAdmin());
       }
 
       match /grades/{gradeId} {
-        allow get: if isValidId(schoolId) && isValidId(gradeId) && isSchoolMember(schoolId);
-        allow list: if isValidId(schoolId) && isSchoolMember(schoolId);
+        allow get: if isValidId(schoolId) && isValidId(gradeId) && (isSchoolMember(schoolId) || isAdmin());
+        allow list: if isValidId(schoolId) && (isSchoolMember(schoolId) || isAdmin());
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
           incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isSchoolMember(schoolId) &&
-          isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel);
+          (isSchoolMember(schoolId) || isAdmin()) &&
+          (isAdmin() || isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel));
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
-          isSchoolMember(schoolId) &&
-          isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel) &&
+          (isSchoolMember(schoolId) || isAdmin()) &&
+          (isAdmin() || isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel)) &&
           incoming().authorId == existing().authorId &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -367,38 +419,40 @@ service cloud.firestore {
             'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
             'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
             'sts', 'sas',
-            'customDescription', 'updatedAt'
+            'customDescription', 'updatedBy', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidId(gradeId) && isSchoolOwner(schoolId);
+        allow delete: if isValidId(schoolId) && isValidId(gradeId) && (isSchoolOwner(schoolId) || isAdmin());
       }
 
       match /notes/{noteId} {
-        allow get: if isValidId(schoolId) && isValidId(noteId) && isSchoolMember(schoolId);
-        allow list: if isValidId(schoolId) && isSchoolMember(schoolId);
+        allow get: if isValidId(schoolId) && isValidId(noteId) && (isSchoolMember(schoolId) || isAdmin());
+        allow list: if isValidId(schoolId) && (isSchoolMember(schoolId) || isAdmin());
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(noteId) &&
           isValidRaporNote(incoming()) &&
           incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isSchoolMember(schoolId);
+          (isSchoolMember(schoolId) || isAdmin());
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(noteId) &&
           isValidRaporNote(incoming()) &&
-          isSchoolMember(schoolId) &&
+          (isSchoolMember(schoolId) || isAdmin()) &&
           incoming().authorId == existing().authorId &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'catatanWali', 'ekstrakurikuler', 'predikatEkskul', 'updatedAt'
+            'catatanWali', 'ekstrakurikuler', 'predikatEkskul', 'updatedBy', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidId(noteId) && isSchoolOwner(schoolId);
+        allow delete: if isValidId(schoolId) && isValidId(noteId) && (isSchoolOwner(schoolId) || isAdmin());
       }
     }
   }

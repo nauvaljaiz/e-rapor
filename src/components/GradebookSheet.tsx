@@ -12,12 +12,14 @@ import type {
 } from '../types/rapor';
 import {
   calculateClassAttendanceStats,
+  canEditSubjectGrade,
   clampAttendanceCount,
   clampScore,
   computeGradeSummary,
   createEmptyGrade,
   formatRombelsListSummary,
   getAssignedRombels,
+  getEffectiveAdminRombels,
   getSchoolRombelsFromStudents,
   getSlmKeys,
   getSubjectsForRombel,
@@ -43,6 +45,7 @@ interface GradebookSheetProps {
   onOpenStudentRapor: (studentId: string) => void;
   onOpenSubjectModal: () => void;
   onOpenSettings: () => void;
+  isAdmin?: boolean;
 }
 
 const GRADE_LEVELS: GradeLevel[] = [1, 2, 3, 4, 5, 6];
@@ -63,6 +66,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   onOpenStudentRapor,
   onOpenSubjectModal,
   onOpenSettings,
+  isAdmin = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
@@ -72,8 +76,11 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
   const schoolRombels = useMemo(() => getSchoolRombelsFromStudents(students), [students]);
   const assignedRombels = useMemo(
-    () => getAssignedRombels(subjects, schoolRombels),
-    [subjects, schoolRombels],
+    () =>
+      isAdmin
+        ? getEffectiveAdminRombels(students, subjects)
+        : getAssignedRombels(subjects, schoolRombels),
+    [isAdmin, students, subjects, schoolRombels],
   );
   const activeGradeRombels = useMemo(() => {
     const forGrade = schoolRombels.filter((r) => Number(r.charAt(0)) === activeGradeLevel);
@@ -82,8 +89,8 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   }, [schoolRombels, assignedRombels, activeGradeLevel]);
 
   const availableSubjects = useMemo(
-    () => getSubjectsForRombel(selectedRombel, subjects),
-    [selectedRombel, subjects],
+    () => (isAdmin ? subjects : getSubjectsForRombel(selectedRombel, subjects)),
+    [isAdmin, selectedRombel, subjects],
   );
 
   const activeSubject: SubjectInfo | null = useMemo(() => {
@@ -98,8 +105,8 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
   const canGradeCurrentSelection = useMemo(() => {
     if (!activeSubject) return false;
-    return isSubjectAssignedToRombel(activeSubject.id, selectedRombel, subjects);
-  }, [activeSubject, selectedRombel, subjects]);
+    return canEditSubjectGrade(activeSubject.id, selectedRombel, subjects, isAdmin);
+  }, [activeSubject, selectedRombel, subjects, isAdmin]);
 
   const tpKeys = useMemo(
     () => getTpKeys(resolvedActiveSubject?.tpCount ?? 4),
@@ -324,9 +331,11 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>Kelas Tanggung Jawab:</span>
+              <span>{isAdmin ? 'Akses Admin:' : 'Kelas Tanggung Jawab:'}</span>
               <span className="font-medium text-sky-900">
-                {subjects.length} Mapel ({formatRombelsListSummary(assignedRombels, schoolRombels)})
+                {isAdmin
+                  ? `Semua Rombel & Mapel (${subjects.length} Mapel · ${formatRombelsListSummary(assignedRombels, schoolRombels)})`
+                  : `${subjects.length} Mapel (${formatRombelsListSummary(assignedRombels, schoolRombels)})`}
               </span>
               {selectedRombel && (
                 <>
@@ -446,10 +455,13 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   ) : (
                     availableSubjects.map((sub) => {
                       const resolved = resolveSubjectForRombel(sub, selectedRombel);
+                      const isMapped =
+                        !isAdmin || isSubjectAssignedToRombel(sub.id, selectedRombel, subjects);
                       return (
                         <option key={sub.id} value={sub.id}>
                           {sub.code} — {sub.name} ({resolved.tpCount} TP, {resolved.slmCount} SLM)
                           {resolved.teacherName ? ` · ${resolved.teacherName}` : ''}
+                          {!isMapped ? ' · di luar pemetaan rombel' : ''}
                         </option>
                       );
                     })

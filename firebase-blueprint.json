@@ -11,6 +11,16 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Verified email of the workspace owner",
+          "maxLength": 120
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Display name of the workspace owner",
+          "maxLength": 100
+        },
         "schoolName": {
           "type": "string",
           "maxLength": 120
@@ -128,6 +138,36 @@
         }
       },
       "required": ["uid", "displayName", "role", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Global administrator authorized to view and edit all school grades and workspaces",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "addedBy", "createdAt"]
     },
     "Student": {
       "title": "Student",
@@ -277,6 +317,11 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -331,6 +376,11 @@
           "maxLength": 40
         },
         "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -433,11 +483,17 @@
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Global administrators with full read/write visibility across school grades"
+    },
     "/schools/{schoolId}": {
       "schema": {
         "$ref": "#/entities/School"
       },
-      "description": "School profile and grading configuration owned by a verified school admin"
+      "description": "School profile and grading configuration owned by a verified school user"
     },
     "/schools/{schoolId}/members/{memberId}": {
       "schema": {

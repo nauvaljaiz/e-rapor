@@ -115,6 +115,25 @@ export interface SchoolProfile {
   headmasterNip: string;
   reportDate: string;
   homeroomTeachers: Record<RombelId, string>;
+  ownerEmail?: string;
+  ownerName?: string;
+}
+
+export interface SchoolWorkspaceSummary {
+  schoolId: string;
+  ownerId: string;
+  ownerEmail: string;
+  ownerName: string;
+  schoolName: string;
+  academicYear: string;
+  semester: Semester;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  addedBy: string;
 }
 
 export interface PredikatInfo {

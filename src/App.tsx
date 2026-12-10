@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider, testConnection } from './firebase';
+import { AdminGradesPanel } from './components/AdminGradesPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradebookSheet } from './components/GradebookSheet';
 import { RaporPreviewView } from './components/RaporPreviewView';
 import { StudentsAndSettingsView } from './components/StudentsAndSettingsView';
 import { SubjectSetupModal } from './components/SubjectSetupModal';
 import {
+  addCloudAdmin,
+  checkIsAdminUser,
+  createDefaultWorkspaceState,
   deleteCloudStudent,
   ensureCloudSchoolDoc,
+  listAllCloudSchools,
+  listCloudAdmins,
   loadCloudOverrides,
   loadLocalWorkspace,
+  removeCloudAdmin,
   resetLocalWorkspace,
   saveCloudGrade,
   saveCloudRaporNote,
@@ -22,9 +29,11 @@ import {
   type RaporWorkspaceState,
 } from './services/raporStorage';
 import type {
+  AdminUserRecord,
   GradingConfig,
   RombelId,
   SchoolProfile,
+  SchoolWorkspaceSummary,
   Semester,
   Student,
   StudentRaporNote,
@@ -32,9 +41,12 @@ import type {
   SubjectInfo,
 } from './types/rapor';
 import {
+  canEditSubjectGrade,
   createEmptyGrade,
+  DEFAULT_GRADING_CONFIG,
   formatRombelRangeLabel,
   getAssignedRombels,
+  getEffectiveAdminRombels,
   getEffectiveRombelsForSubject,
   getSchoolRombelsFromStudents,
   getSubjectsForRombel,
@@ -43,7 +55,17 @@ import {
   type ParsedCsvRow,
 } from './utils/grading';
 
-type ActiveTab = 'gradebook' | 'rapor' | 'settings';
+type ActiveTab = 'gradebook' | 'rapor' | 'settings' | 'admin';
+
+function persistLocalIfOwnWorkspace(
+  next: RaporWorkspaceState,
+  activeSchoolId: string,
+  currentUid?: string,
+): void {
+  if (!currentUid || !activeSchoolId || activeSchoolId === currentUid) {
+    saveLocalWorkspace(next);
+  }
+}
 
 function getTeacherSetupFlagKey(uid: string): string {
   return `erapor_teacher_setup_done_${uid}`;
@@ -91,11 +113,27 @@ function AppShell() {
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
   const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
 
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [activeSchoolId, setActiveSchoolId] = useState<string>('');
+  const [cloudSchools, setCloudSchools] = useState<SchoolWorkspaceSummary[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [isSwitchingSchool, setIsSwitchingSchool] = useState(false);
+
+  const verifiedAdmin = Boolean(isAdmin && user && user.emailVerified);
+
   useEffect(() => {
     void testConnection();
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
+      if (!currentUser) {
+        setIsAdmin(false);
+        setActiveSchoolId('');
+        setCloudSchools([]);
+        setAdminUsers([]);
+        setIsSwitchingSchool(false);
+        setActiveTab((prev) => (prev === 'admin' ? 'gradebook' : prev));
+      }
     });
     return unsubscribe;
   }, []);
@@ -109,18 +147,26 @@ function AppShell() {
         await user.getIdToken();
         if (cancelled || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
 
+        const adminFlag = await checkIsAdminUser();
+        if (cancelled || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
+        setIsAdmin(adminFlag);
+
+        const targetSchoolId = user.uid;
+        setActiveSchoolId(targetSchoolId);
+
         const { school, config } = await ensureCloudSchoolDoc(
-          user.uid,
+          targetSchoolId,
           workspace.school,
           workspace.config,
         );
         if (cancelled || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
 
-        const overrides = await loadCloudOverrides(user.uid);
+        const overrides = await loadCloudOverrides(targetSchoolId);
         if (cancelled) return;
 
         let activeSubjects = workspace.subjects;
         let nextSchoolRombels = schoolRombels;
+        let mergedStudentsSnapshot = workspace.students;
         setWorkspace((prev) => {
           const mergedStudents = [...prev.students];
           for (const cloudStudent of overrides.students) {
@@ -131,6 +177,7 @@ function AppShell() {
 
           activeSubjects = overrides.subjects.length > 0 ? overrides.subjects : prev.subjects;
           nextSchoolRombels = getSchoolRombelsFromStudents(mergedStudents);
+          mergedStudentsSnapshot = mergedStudents;
 
           const next: RaporWorkspaceState = {
             students: mergedStudents,
@@ -144,7 +191,9 @@ function AppShell() {
           return next;
         });
 
-        const assigned = getAssignedRombels(activeSubjects, nextSchoolRombels);
+        const assigned = adminFlag
+          ? getEffectiveAdminRombels(mergedStudentsSnapshot, activeSubjects)
+          : getAssignedRombels(activeSubjects, nextSchoolRombels);
         const targetRombel = assigned.includes(selectedRombel)
           ? selectedRombel
           : assigned[0] || selectedRombel;
@@ -152,9 +201,26 @@ function AppShell() {
           setSelectedRombel(targetRombel);
           setSelectedStudentId(null);
         }
-        const validForRombel = getSubjectsForRombel(targetRombel, activeSubjects);
+        const validForRombel = adminFlag
+          ? activeSubjects
+          : getSubjectsForRombel(targetRombel, activeSubjects);
         if (validForRombel.length > 0 && !validForRombel.some((s) => s.id === selectedSubjectId)) {
           setSelectedSubjectId(validForRombel[0].id);
+        }
+
+        if (adminFlag) {
+          try {
+            const [schoolsList, adminsList] = await Promise.all([
+              listAllCloudSchools(),
+              listCloudAdmins(),
+            ]);
+            if (!cancelled) {
+              setCloudSchools(schoolsList);
+              setAdminUsers(adminsList);
+            }
+          } catch (adminLoadErr) {
+            console.warn('Gagal memuat daftar ruang kerja admin:', adminLoadErr);
+          }
         }
 
         if (
@@ -163,7 +229,11 @@ function AppShell() {
         ) {
           setIsSubjectModalOpen(true);
         }
-        setCloudNotice(`Tersinkron dengan akun ${user.email || 'Guru'}`);
+        setCloudNotice(
+          adminFlag
+            ? `Mode Admin aktif · ${user.email || 'Admin'}`
+            : `Tersinkron dengan akun ${user.email || 'Guru'}`,
+        );
       } catch (err) {
         if (!cancelled) {
           console.warn('Sinkronisasi cloud tertunda, menggunakan data lokal:', err);
@@ -180,14 +250,95 @@ function AppShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user?.uid]);
 
+  const handleRefreshSchools = async () => {
+    if (!user || !user.emailVerified || !isAdmin) return;
+    setIsSwitchingSchool(true);
+    try {
+      const [schoolsList, adminsList] = await Promise.all([
+        listAllCloudSchools(),
+        listCloudAdmins(),
+      ]);
+      setCloudSchools(schoolsList);
+      setAdminUsers(adminsList);
+    } catch (err) {
+      console.warn('Gagal menyegarkan daftar akun sekolah:', err);
+      setCloudNotice('Gagal memuat ulang daftar akun dari Firestore.');
+    } finally {
+      setIsSwitchingSchool(false);
+    }
+  };
+
+  const handleSwitchSchool = async (targetSchoolId: string) => {
+    if (!user || !user.emailVerified || !isAdmin || !targetSchoolId) return;
+    if (targetSchoolId === activeSchoolId) return;
+    setIsSwitchingSchool(true);
+    try {
+      const defaults = createDefaultWorkspaceState();
+      const { school, config } = await ensureCloudSchoolDoc(
+        targetSchoolId,
+        defaults.school,
+        DEFAULT_GRADING_CONFIG,
+      );
+      const overrides = await loadCloudOverrides(targetSchoolId);
+      const nextState: RaporWorkspaceState = {
+        students: overrides.students,
+        subjects: overrides.subjects,
+        grades: overrides.grades,
+        notes: overrides.notes,
+        school,
+        config,
+      };
+      setWorkspace(nextState);
+      persistLocalIfOwnWorkspace(nextState, targetSchoolId, user.uid);
+      setActiveSchoolId(targetSchoolId);
+
+      const nextRombels = getEffectiveAdminRombels(nextState.students, nextState.subjects);
+      const targetRombel = nextRombels[0] || '';
+      const validForRombel = targetRombel
+        ? getSubjectsForRombel(targetRombel, nextState.subjects)
+        : nextState.subjects;
+      const targetSubjectId = validForRombel[0]?.id || nextState.subjects[0]?.id || '';
+      setSelectedRombel(targetRombel);
+      setSelectedSubjectId(targetSubjectId);
+      setSelectedStudentId(null);
+
+      setCloudNotice(
+        `Mode Admin · Membuka ruang kerja ${school.schoolName}${school.ownerEmail ? ` (${school.ownerEmail})` : ''}`,
+      );
+    } catch (err) {
+      console.warn('Gagal berpindah ruang kerja sekolah:', err);
+      setCloudNotice('Gagal membuka ruang kerja sekolah tersebut.');
+    } finally {
+      setIsSwitchingSchool(false);
+    }
+  };
+
+  const handleAddAdminUser = async (uid: string, email: string, displayName: string) => {
+    await addCloudAdmin(uid, email, displayName);
+    const updatedAdmins = await listCloudAdmins();
+    setAdminUsers(updatedAdmins);
+  };
+
+  const handleRemoveAdminUser = async (uid: string) => {
+    await removeCloudAdmin(uid);
+    const updatedAdmins = await listCloudAdmins();
+    setAdminUsers(updatedAdmins);
+  };
+
   const handleChangeRombel = (rombel: RombelId) => {
     const validSubjects = getSubjectsForRombel(rombel, workspace.subjects);
-    if (activeTab === 'gradebook' && workspace.subjects.length > 0 && validSubjects.length === 0) {
+    if (!verifiedAdmin && activeTab === 'gradebook' && workspace.subjects.length > 0 && validSubjects.length === 0) {
       return;
     }
     setSelectedRombel(rombel);
     if (validSubjects.length > 0 && !validSubjects.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(validSubjects[0].id);
+    } else if (
+      verifiedAdmin &&
+      workspace.subjects.length > 0 &&
+      !workspace.subjects.some((s) => s.id === selectedSubjectId)
+    ) {
+      setSelectedSubjectId(workspace.subjects[0].id);
     }
     setSelectedStudentId(null);
   };
@@ -195,18 +346,21 @@ function AppShell() {
   const handleSaveSubjects = (nextSubjects: SubjectInfo[]) => {
     const previousIds = new Set(workspace.subjects.map((s) => s.id));
     const newlyAdded = nextSubjects.find((s) => !previousIds.has(s.id));
+    const targetSchoolId = activeSchoolId || user?.uid || '';
 
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
         ...prev,
         subjects: nextSubjects,
       };
-      saveLocalWorkspace(next);
+      persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
       return next;
     });
 
-    // Enforce selection strictly within the teacher's assigned rombels & subjects
-    const assigned = getAssignedRombels(nextSubjects, schoolRombels);
+    // Enforce selection strictly within the teacher's assigned rombels & subjects (Admin has full access)
+    const assigned = verifiedAdmin
+      ? getEffectiveAdminRombels(workspace.students, nextSubjects)
+      : getAssignedRombels(nextSubjects, schoolRombels);
     if (newlyAdded) {
       const allowedRombels = getEffectiveRombelsForSubject(newlyAdded, schoolRombels);
       if (allowedRombels.includes(selectedRombel)) {
@@ -224,15 +378,19 @@ function AppShell() {
         setSelectedRombel(nextRombel);
         setSelectedStudentId(null);
       }
-      const validForCurrent = getSubjectsForRombel(nextRombel, nextSubjects);
+      const validForCurrent = verifiedAdmin
+        ? nextSubjects
+        : getSubjectsForRombel(nextRombel, nextSubjects);
       if (validForCurrent.length > 0 && !validForCurrent.some((s) => s.id === selectedSubjectId)) {
         setSelectedSubjectId(validForCurrent[0].id);
       }
     }
 
-    if (user && user.emailVerified) {
-      localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
-      void saveCloudSubjects(user.uid, nextSubjects).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      if (targetSchoolId === user.uid) {
+        localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
+      }
+      void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
@@ -240,16 +398,17 @@ function AppShell() {
   };
 
   const handleCloseSubjectModal = () => {
-    if (user && user.emailVerified) {
+    if (user && user.emailVerified && (!activeSchoolId || activeSchoolId === user.uid)) {
       localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
     }
     setIsSubjectModalOpen(false);
   };
 
   const handleUpdateGrade = (updated: StudentSubjectGrade) => {
-    if (!isSubjectAssignedToRombel(updated.subjectId, updated.rombel, workspace.subjects)) {
+    if (!canEditSubjectGrade(updated.subjectId, updated.rombel, workspace.subjects, verifiedAdmin)) {
       return;
     }
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
         ...prev,
@@ -258,17 +417,18 @@ function AppShell() {
           [updated.id]: updated,
         },
       };
-      saveLocalWorkspace(next);
+      persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
       return next;
     });
-    if (user && user.emailVerified) {
-      void saveCloudGrade(user.uid, updated).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void saveCloudGrade(targetSchoolId, updated).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
   };
 
   const handleUpdateNote = (note: StudentRaporNote) => {
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
         ...prev,
@@ -277,11 +437,11 @@ function AppShell() {
           [note.id]: note,
         },
       };
-      saveLocalWorkspace(next);
+      persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
       return next;
     });
-    if (user && user.emailVerified) {
-      void saveCloudRaporNote(user.uid, note, selectedSemester).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void saveCloudRaporNote(targetSchoolId, note, selectedSemester).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
@@ -291,6 +451,7 @@ function AppShell() {
     student: Student,
     initialAttendance?: { sakit: number; ijin: number; alfa: number },
   ) => {
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     const prevRombels = getSchoolRombelsFromStudents(workspace.students);
     const nextStudents = [...workspace.students, student];
     const nextRombels = getSchoolRombelsFromStudents(nextStudents);
@@ -321,7 +482,7 @@ function AppShell() {
       subjects: nextSubjects,
       grades: nextGrades,
     };
-    saveLocalWorkspace(nextState);
+    persistLocalIfOwnWorkspace(nextState, targetSchoolId, user?.uid);
     setWorkspace(nextState);
 
     setSelectedRombel(student.rombel);
@@ -330,12 +491,12 @@ function AppShell() {
       setSelectedSubjectId(validForStudent[0].id);
     }
 
-    if (user && user.emailVerified) {
-      void saveCloudStudent(user.uid, student).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void saveCloudStudent(targetSchoolId, student).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
       if (nextSubjects.length > 0) {
-        void saveCloudSubjects(user.uid, nextSubjects).catch(() => {
+        void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
           setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
@@ -343,22 +504,24 @@ function AppShell() {
   };
 
   const handleDeleteStudent = (studentId: string) => {
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
         ...prev,
         students: prev.students.filter((s) => s.id !== studentId),
       };
-      saveLocalWorkspace(next);
+      persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
       return next;
     });
-    if (user && user.emailVerified) {
-      void deleteCloudStudent(user.uid, studentId).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void deleteCloudStudent(targetSchoolId, studentId).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
   };
 
   const handleImportCsvRows = (rombel: RombelId, rows: ParsedCsvRow[]) => {
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     const nextStudents = [...workspace.students];
     const nextGrades = { ...workspace.grades };
     const touchedStudents: Student[] = [];
@@ -383,7 +546,10 @@ function AppShell() {
       }
       touchedStudents.push(existing);
 
-      if (selectedSubjectId && isSubjectAssignedToRombel(selectedSubjectId, rombel, workspace.subjects)) {
+      if (
+        selectedSubjectId &&
+        (verifiedAdmin || isSubjectAssignedToRombel(selectedSubjectId, rombel, workspace.subjects))
+      ) {
         const gKey = `${selectedSemester}_${rombel}_${selectedSubjectId}_${existing.id}`;
         const base =
           nextGrades[gKey] ||
@@ -402,17 +568,17 @@ function AppShell() {
       students: nextStudents,
       grades: nextGrades,
     };
-    saveLocalWorkspace(next);
+    persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
     setWorkspace(next);
 
-    if (user && user.emailVerified) {
+    if (user && user.emailVerified && targetSchoolId) {
       for (const st of touchedStudents) {
-        void saveCloudStudent(user.uid, st).catch(() => {
+        void saveCloudStudent(targetSchoolId, st).catch(() => {
           setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
       for (const gr of touchedGrades) {
-        void saveCloudGrade(user.uid, gr).catch(() => {
+        void saveCloudGrade(targetSchoolId, gr).catch(() => {
           setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
@@ -425,6 +591,7 @@ function AppShell() {
   ) => {
     if (importedStudents.length === 0) return;
 
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     const prevSchoolRombels = getSchoolRombelsFromStudents(workspace.students);
     let nextStudents: Student[];
     if (mode === 'replace') {
@@ -456,7 +623,7 @@ function AppShell() {
       students: nextStudents,
       subjects: nextSubjects,
     };
-    saveLocalWorkspace(nextState);
+    persistLocalIfOwnWorkspace(nextState, targetSchoolId, user?.uid);
     setWorkspace(nextState);
 
     const assignedAfter = getAssignedRombels(nextSubjects, nextSchoolRombels);
@@ -473,12 +640,12 @@ function AppShell() {
       setSelectedSubjectId(validForTarget[0].id);
     }
 
-    if (user && user.emailVerified) {
-      void syncCloudStudentsRoster(user.uid, nextStudents, mode === 'replace').catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void syncCloudStudentsRoster(targetSchoolId, nextStudents, mode === 'replace').catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
       if (nextSubjects.length > 0) {
-        void saveCloudSubjects(user.uid, nextSubjects).catch(() => {
+        void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
           setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
@@ -486,26 +653,28 @@ function AppShell() {
   };
 
   const handleUpdateConfig = (nextConfig: GradingConfig) => {
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     setWorkspace((prev) => {
       const next = { ...prev, config: nextConfig };
-      saveLocalWorkspace(next);
+      persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
       return next;
     });
-    if (user && user.emailVerified) {
-      void saveCloudSchoolSettings(user.uid, workspace.school, nextConfig).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void saveCloudSchoolSettings(targetSchoolId, workspace.school, nextConfig).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
   };
 
   const handleUpdateSchool = (nextSchool: SchoolProfile) => {
+    const targetSchoolId = activeSchoolId || user?.uid || '';
     setWorkspace((prev) => {
       const next = { ...prev, school: nextSchool };
-      saveLocalWorkspace(next);
+      persistLocalIfOwnWorkspace(next, targetSchoolId, user?.uid);
       return next;
     });
-    if (user && user.emailVerified) {
-      void saveCloudSchoolSettings(user.uid, nextSchool, workspace.config).catch(() => {
+    if (user && user.emailVerified && targetSchoolId) {
+      void saveCloudSchoolSettings(targetSchoolId, nextSchool, workspace.config).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
@@ -604,6 +773,19 @@ function AppShell() {
             >
               Siswa & Pengaturan
             </button>
+            {verifiedAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('admin')}
+                className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'admin'
+                    ? 'border-sky-800 text-sky-900 font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Panel Admin
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: 1 primary action */}
@@ -626,7 +808,7 @@ function AppShell() {
         {/* Mobile navigation row (< md) */}
         <nav
           aria-label="Navigasi Mobile"
-          className="md:hidden border-t border-slate-100 px-4 flex items-center justify-between gap-2 text-xs font-medium"
+          className="md:hidden border-t border-slate-100 px-4 flex items-center justify-between gap-2 text-xs font-medium overflow-x-auto"
         >
           <button
             type="button"
@@ -661,6 +843,19 @@ function AppShell() {
           >
             Siswa & Pengaturan
           </button>
+          {verifiedAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('admin')}
+              className={`flex-1 py-2.5 text-center border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === 'admin'
+                  ? 'border-sky-800 text-sky-900 font-semibold'
+                  : 'border-transparent text-slate-600'
+              }`}
+            >
+              Panel Admin
+            </button>
+          )}
         </nav>
       </header>
 
@@ -676,6 +871,48 @@ function AppShell() {
             </p>
           </div>
         </div>
+
+        {verifiedAdmin && (
+          <div
+            data-testid="admin-mode-bar"
+            className="no-print bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-sky-950">
+              <span className="font-semibold">Mode Admin</span>
+              <span className="text-sky-700" aria-hidden="true">·</span>
+              <span className="text-slate-700">Akses penuh untuk melihat &amp; mengedit semua nilai.</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Pilih Ruang Kerja Sekolah"
+                value={activeSchoolId || user?.uid || ''}
+                disabled={isSwitchingSchool || cloudSchools.length === 0}
+                onChange={(e) => void handleSwitchSchool(e.target.value)}
+                className="h-8 px-2.5 text-xs bg-white border border-sky-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700"
+              >
+                {cloudSchools.length === 0 ? (
+                  <option value={activeSchoolId || user?.uid || ''}>
+                    {workspace.school.schoolName} ({user?.email})
+                  </option>
+                ) : (
+                  cloudSchools.map((ws) => (
+                    <option key={ws.schoolId} value={ws.schoolId}>
+                      {ws.schoolName}
+                      {ws.ownerEmail ? ` — ${ws.ownerEmail}` : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                onClick={() => setActiveTab(activeTab === 'admin' ? 'gradebook' : 'admin')}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
+              >
+                {activeTab === 'admin' ? 'Kembali ke Input Nilai' : 'Buka Panel Admin'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {activeTab === 'gradebook' && (
           <GradebookSheet
@@ -697,6 +934,7 @@ function AppShell() {
             }}
             onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
             onOpenSettings={() => setActiveTab('settings')}
+            isAdmin={verifiedAdmin}
           />
         )}
 
@@ -734,6 +972,36 @@ function AppShell() {
             onUpdateSchool={handleUpdateSchool}
             onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
             onResetDemoData={handleResetDemo}
+          />
+        )}
+
+        {activeTab === 'admin' && verifiedAdmin && user && (
+          <AdminGradesPanel
+            currentUserUid={user.uid}
+            currentUserEmail={user.email || ''}
+            activeSchoolId={activeSchoolId || user.uid}
+            cloudSchools={cloudSchools}
+            isSwitchingSchool={isSwitchingSchool}
+            adminUsers={adminUsers}
+            students={workspace.students}
+            subjects={workspace.subjects}
+            grades={workspace.grades}
+            config={workspace.config}
+            selectedSemester={selectedSemester}
+            onChangeSemester={setSelectedSemester}
+            onSwitchSchool={(targetId) => void handleSwitchSchool(targetId)}
+            onRefreshSchools={() => void handleRefreshSchools()}
+            onUpdateGrade={handleUpdateGrade}
+            onOpenInGradebook={(rombel, subjectId) => {
+              setSelectedRombel(rombel);
+              setSelectedSubjectId(subjectId);
+              setSelectedStudentId(null);
+              setActiveTab('gradebook');
+            }}
+            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
+            onOpenSettings={() => setActiveTab('settings')}
+            onAddAdminUser={handleAddAdminUser}
+            onRemoveAdminUser={handleRemoveAdminUser}
           />
         )}
       </main>

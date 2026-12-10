@@ -788,3 +788,102 @@ export function makeDefaultFormative(): FormativeScores {
 export function makeDefaultSummative(): SummativeScores {
   return { slm1: null, slm2: null, sas: null };
 }
+
+export function canEditSubjectGrade(
+  subjectId: string,
+  rombel: RombelId,
+  subjects: SubjectInfo[],
+  isAdmin: boolean,
+): boolean {
+  if (isAdmin) {
+    return Boolean(subjectId && rombel);
+  }
+  return isSubjectAssignedToRombel(subjectId, rombel, subjects);
+}
+
+export function getEffectiveAdminRombels(
+  students: Student[],
+  subjects: SubjectInfo[],
+): RombelId[] {
+  const schoolRombels = getSchoolRombelsFromStudents(students);
+  const assigned = getAssignedRombels(subjects, schoolRombels);
+  const combined = new Set<RombelId>([...schoolRombels, ...assigned]);
+  return Array.from(combined).sort(compareRombelIds);
+}
+
+export interface AdminLedgerCell {
+  subject: SubjectInfo;
+  resolvedSubject: SubjectInfo;
+  record: StudentSubjectGrade;
+  summary: ComputedGradeSummary;
+  isAssignedToRombel: boolean;
+}
+
+export interface AdminLedgerRow {
+  student: Student;
+  cells: AdminLedgerCell[];
+  gradedCount: number;
+  averageFinal: number | null;
+}
+
+export function buildAdminLedgerRows(
+  students: Student[],
+  subjects: SubjectInfo[],
+  grades: Record<string, StudentSubjectGrade>,
+  config: GradingConfig,
+  rombelFilter: RombelId | 'ALL',
+  semester: '1' | '2',
+  searchQuery = '',
+): AdminLedgerRow[] {
+  const q = searchQuery.trim().toLowerCase();
+  const filteredStudents = students
+    .filter((s) => (rombelFilter === 'ALL' ? true : s.rombel === rombelFilter))
+    .filter((s) => {
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.nis.toLowerCase().includes(q) ||
+        Boolean(s.nik && s.nik.toLowerCase().includes(q)) ||
+        s.rombel.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const rCmp = compareRombelIds(a.rombel, b.rombel);
+      if (rCmp !== 0) return rCmp;
+      return a.name.localeCompare(b.name);
+    });
+
+  return filteredStudents.map((student) => {
+    const cells: AdminLedgerCell[] = subjects.map((subject) => {
+      const resolvedSubject = resolveSubjectForRombel(subject, student.rombel);
+      const gradeKey = `${semester}_${student.rombel}_${resolvedSubject.id}_${student.id}`;
+      const record =
+        grades[gradeKey] ||
+        createEmptyGrade(student.id, student.rombel, resolvedSubject.id, semester);
+      const summary = computeGradeSummary(student.name, resolvedSubject, record, config);
+      const assigned = isSubjectAssignedToRombel(subject.id, student.rombel, subjects);
+      return {
+        subject,
+        resolvedSubject,
+        record,
+        summary,
+        isAssignedToRombel: assigned,
+      };
+    });
+
+    const scoredValues = cells
+      .map((c) => c.summary.nilaiRapor)
+      .filter((n): n is number => n !== null);
+    const averageFinal =
+      scoredValues.length > 0
+        ? Math.round(scoredValues.reduce((acc, v) => acc + v, 0) / scoredValues.length)
+        : null;
+
+    return {
+      student,
+      cells,
+      gradedCount: scoredValues.length,
+      averageFinal,
+    };
+  });
+}

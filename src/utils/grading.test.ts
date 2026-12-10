@@ -391,3 +391,80 @@ test('XLSX student workbook parser handles exact user format and adjusts rombels
   assert.equal(templateParsed.students.length, 5);
   assert.deepEqual(templateParsed.rombels, ['1A', '1B', '2A']);
 });
+
+test('Admin mode unlocks editing across all rombels and builds cross-subject ledger accurately', async () => {
+  const {
+    buildAdminLedgerRows,
+    canEditSubjectGrade,
+    createEmptyGrade,
+    getEffectiveAdminRombels,
+  } = await import('./grading');
+
+  const students: Student[] = [
+    { id: 's1', nis: '1001', name: 'ANDI PRATAMA', gender: 'L', rombel: '1A' },
+    { id: 's2', nis: '1002', name: 'BUDI SANTOSO', gender: 'L', rombel: '4A' },
+  ];
+
+  const subjects = [
+    {
+      id: 'mtk',
+      code: 'MTK',
+      name: 'Matematika',
+      shortName: 'Matematika',
+      rombels: ['1A' as const],
+      tpCount: 4,
+      slmCount: 2,
+      tpLabels: ['Bilangan', 'Penjumlahan', 'Pengukuran', 'Bangun'],
+    },
+    {
+      id: 'ipas',
+      code: 'IPAS',
+      name: 'IPAS',
+      shortName: 'IPAS',
+      rombels: ['4A' as const],
+      tpCount: 3,
+      slmCount: 2,
+      tpLabels: ['Alam', 'Sosial', 'Energi'],
+    },
+  ];
+
+  // Teacher (non-admin) is restricted to assigned rombels; Admin can edit any subject in any rombel
+  assert.equal(canEditSubjectGrade('ipas', '1A', subjects, false), false);
+  assert.equal(canEditSubjectGrade('ipas', '1A', subjects, true), true);
+  assert.equal(canEditSubjectGrade('mtk', '4A', subjects, false), false);
+  assert.equal(canEditSubjectGrade('mtk', '4A', subjects, true), true);
+
+  // Admin rombels combine student rombels and subject rombels sorted naturally
+  assert.deepEqual(getEffectiveAdminRombels(students, subjects), ['1A', '4A']);
+
+  const mtkGrade = createEmptyGrade('s1', '1A', 'mtk', '1');
+  mtkGrade.participation = { keaktifan: 90, sikap: 90 };
+  mtkGrade.formative = { tp1: 90, tp2: 90, tp3: 90, tp4: 90 };
+  mtkGrade.summative = { slm1: 90, slm2: 90, sas: 90 };
+
+  const ipasCrossRombelGrade = createEmptyGrade('s1', '1A', 'ipas', '1');
+  ipasCrossRombelGrade.participation = { keaktifan: 80, sikap: 80 };
+  ipasCrossRombelGrade.formative = { tp1: 80, tp2: 80, tp3: 80, tp4: null };
+  ipasCrossRombelGrade.summative = { slm1: 80, slm2: 80, sas: 80 };
+
+  const grades = {
+    [mtkGrade.id]: mtkGrade,
+    [ipasCrossRombelGrade.id]: ipasCrossRombelGrade,
+  };
+
+  const allRows = buildAdminLedgerRows(students, subjects, grades, DEFAULT_GRADING_CONFIG, 'ALL', '1', '');
+  assert.equal(allRows.length, 2);
+  assert.equal(allRows[0].student.id, 's1');
+  assert.equal(allRows[0].cells.length, 2);
+  assert.equal(allRows[0].cells[0].isAssignedToRombel, true);
+  assert.equal(allRows[0].cells[1].isAssignedToRombel, false);
+  assert.equal(allRows[0].cells[0].summary.nilaiRapor, 91);
+  assert.equal(allRows[0].cells[1].summary.nilaiRapor, 82);
+  assert.equal(allRows[0].gradedCount, 2);
+  assert.equal(allRows[0].averageFinal, 87);
+
+  // Filter by rombel and search query
+  const filtered4A = buildAdminLedgerRows(students, subjects, grades, DEFAULT_GRADING_CONFIG, '4A', '1', 'budi');
+  assert.equal(filtered4A.length, 1);
+  assert.equal(filtered4A[0].student.id, 's2');
+});

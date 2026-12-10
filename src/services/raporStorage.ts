@@ -13,11 +13,13 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AdminUserRecord,
   FormativeScores,
   GradeLevel,
   GradingConfig,
   RombelId,
   SchoolProfile,
+  SchoolWorkspaceSummary,
   Semester,
   Student,
   StudentRaporNote,
@@ -40,6 +42,11 @@ import {
 } from '../utils/grading';
 
 const LOCAL_STORAGE_KEY = 'erapor_sd_workspace_v1';
+export const PRIMARY_ADMIN_EMAIL = 'nauvaljaiz.hk@gmail.com';
+
+export function isBootstrappedAdminEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL);
+}
 
 export interface RaporWorkspaceState {
   students: Student[];
@@ -317,17 +324,135 @@ function sanitizeSubjectId(raw: string): string {
     .slice(0, 32) || 'mapel';
 }
 
+function getVerifiedActorUid(fallbackUid?: string): string {
+  const current = auth.currentUser;
+  if (current && current.emailVerified) {
+    return current.uid;
+  }
+  return fallbackUid || '';
+}
+
+export async function checkIsAdminUser(): Promise<boolean> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return false;
+  if (isBootstrappedAdminEmail(currentUser.email)) return true;
+
+  const adminId = sanitizeId(currentUser.uid);
+  const path = `admins/${adminId}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', adminId));
+    return snap.exists();
+  } catch (error) {
+    // Non-admin users may receive permission denied if rule restricts, though admins/{ownUid} allows self-get
+    console.warn(`Admin status check skipped at ${path}:`, error);
+    return false;
+  }
+}
+
+export async function listAllCloudSchools(): Promise<SchoolWorkspaceSummary[]> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return [];
+  const path = 'schools';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(200)));
+    const rows: SchoolWorkspaceSummary[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      rows.push({
+        schoolId: docSnap.id,
+        ownerId: String(d.ownerId || docSnap.id),
+        ownerEmail: typeof d.ownerEmail === 'string' ? d.ownerEmail : '',
+        ownerName: typeof d.ownerName === 'string' ? d.ownerName : '',
+        schoolName: typeof d.schoolName === 'string' ? d.schoolName : 'Sekolah Dasar',
+        academicYear: typeof d.academicYear === 'string' ? d.academicYear : '2025/2026',
+        semester: d.semester === '2' ? '2' : '1',
+      });
+    });
+    rows.sort((a, b) => a.schoolName.localeCompare(b.schoolName));
+    return rows;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listCloudAdmins(): Promise<AdminUserRecord[]> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return [];
+  const path = 'admins';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    const list: AdminUserRecord[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      list.push({
+        uid: String(d.uid || docSnap.id),
+        email: String(d.email || ''),
+        displayName: String(d.displayName || ''),
+        addedBy: String(d.addedBy || ''),
+      });
+    });
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addCloudAdmin(
+  targetUidRaw: string,
+  emailRaw: string,
+  displayNameRaw: string,
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  const adminId = sanitizeId(targetUidRaw.trim());
+  const path = `admins/${adminId}`;
+  const cleanEmail = emailRaw.trim().slice(0, 120);
+  const cleanName = (displayNameRaw.trim() || cleanEmail || adminId).slice(0, 100);
+  try {
+    const ref = doc(db, 'admins', adminId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: adminId,
+        email: cleanEmail,
+        displayName: cleanName,
+        addedBy: currentUser.uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        email: cleanEmail,
+        displayName: cleanName,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeCloudAdmin(targetUidRaw: string): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  const adminId = sanitizeId(targetUidRaw.trim());
+  const path = `admins/${adminId}`;
+  try {
+    await deleteDoc(doc(db, 'admins', adminId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 // --- Firestore Cloud Persistence (Only called when authenticated with verified email) ---
 export async function ensureCloudSchoolDoc(
-  uid: string,
+  targetSchoolIdRaw: string,
   school: SchoolProfile,
   config: GradingConfig,
 ): Promise<{ school: SchoolProfile; config: GradingConfig }> {
-  const schoolId = sanitizeId(uid);
+  const schoolId = sanitizeId(targetSchoolIdRaw);
   const path = `schools/${schoolId}`;
 
   const currentUser = auth.currentUser;
-  if (!currentUser || currentUser.uid !== uid || !currentUser.emailVerified) {
+  if (!currentUser || !currentUser.emailVerified) {
     return { school, config };
   }
 
@@ -339,9 +464,19 @@ export async function ensureCloudSchoolDoc(
   }
 
   if (!snap.exists()) {
+    const ownerEmail =
+      schoolId === sanitizeId(currentUser.uid)
+        ? (currentUser.email || '').trim().slice(0, 120)
+        : (school.ownerEmail || '').trim().slice(0, 120);
+    const ownerName =
+      schoolId === sanitizeId(currentUser.uid)
+        ? (currentUser.displayName || '').trim().slice(0, 100)
+        : (school.ownerName || '').trim().slice(0, 100);
     try {
       await setDoc(doc(db, 'schools', schoolId), {
-        ownerId: uid,
+        ownerId: schoolId,
+        ownerEmail,
+        ownerName,
         schoolName: (school.schoolName.trim() || 'Sekolah Dasar').slice(0, 120),
         npsn: school.npsn.slice(0, 32),
         address: school.address.slice(0, 240),
@@ -365,7 +500,14 @@ export async function ensureCloudSchoolDoc(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return { school, config };
+      return {
+        school: {
+          ...school,
+          ownerEmail,
+          ownerName,
+        },
+        config,
+      };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
@@ -376,6 +518,8 @@ export async function ensureCloudSchoolDoc(
   return {
     school: {
       ...school,
+      ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : school.ownerEmail,
+      ownerName: typeof data.ownerName === 'string' ? data.ownerName : school.ownerName,
       schoolName: typeof data.schoolName === 'string' ? data.schoolName : school.schoolName,
       npsn: typeof data.npsn === 'string' ? data.npsn : school.npsn,
       address: typeof data.address === 'string' ? data.address : school.address,
@@ -419,13 +563,13 @@ export async function ensureCloudSchoolDoc(
   };
 }
 
-export async function loadCloudOverrides(uid: string): Promise<{
+export async function loadCloudOverrides(targetSchoolIdRaw: string): Promise<{
   subjects: SubjectInfo[];
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
   notes: Record<string, StudentRaporNote>;
 }> {
-  const schoolId = sanitizeId(uid);
+  const schoolId = sanitizeId(targetSchoolIdRaw);
   const subjectsPath = `schools/${schoolId}/subjects`;
   const studentsPath = `schools/${schoolId}/students`;
   const gradesPath = `schools/${schoolId}/grades`;
@@ -567,8 +711,12 @@ export async function loadCloudOverrides(uid: string): Promise<{
   return { subjects, students, grades, notes };
 }
 
-export async function saveCloudSubjects(uid: string, subjects: SubjectInfo[]): Promise<void> {
-  const schoolId = sanitizeId(uid);
+export async function saveCloudSubjects(
+  targetSchoolIdRaw: string,
+  subjects: SubjectInfo[],
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = getVerifiedActorUid(schoolId);
   const subjectsPath = `schools/${schoolId}/subjects`;
 
   let existingIds = new Set<string>();
@@ -631,7 +779,7 @@ export async function saveCloudSubjects(uid: string, subjects: SubjectInfo[]): P
       if (!existingIds.has(subjectId)) {
         await setDoc(ref, {
           ...basePayload,
-          authorId: uid,
+          authorId: actorUid,
           createdAt: serverTimestamp(),
         });
       } else {
@@ -655,14 +803,22 @@ export async function saveCloudSubjects(uid: string, subjects: SubjectInfo[]): P
 }
 
 export async function saveCloudSchoolSettings(
-  uid: string,
+  targetSchoolIdRaw: string,
   school: SchoolProfile,
   config: GradingConfig,
 ): Promise<void> {
-  const schoolId = sanitizeId(uid);
+  const schoolId = sanitizeId(targetSchoolIdRaw);
   const path = `schools/${schoolId}`;
+  const currentUser = auth.currentUser;
+  const isOwnerSession = Boolean(currentUser && sanitizeId(currentUser.uid) === schoolId);
   try {
     await updateDoc(doc(db, 'schools', schoolId), {
+      ...(isOwnerSession && currentUser?.email
+        ? { ownerEmail: currentUser.email.trim().slice(0, 120) }
+        : {}),
+      ...(isOwnerSession && currentUser?.displayName
+        ? { ownerName: currentUser.displayName.trim().slice(0, 100) }
+        : {}),
       schoolName: (school.schoolName.trim() || 'Sekolah Dasar').slice(0, 120),
       npsn: school.npsn.slice(0, 32),
       address: school.address.slice(0, 240),
@@ -690,8 +846,9 @@ export async function saveCloudSchoolSettings(
   }
 }
 
-export async function saveCloudStudent(uid: string, student: Student): Promise<void> {
-  const schoolId = sanitizeId(uid);
+export async function saveCloudStudent(targetSchoolIdRaw: string, student: Student): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = getVerifiedActorUid(schoolId);
   const studentId = sanitizeId(student.id);
   const path = `schools/${schoolId}/students/${studentId}`;
   try {
@@ -704,7 +861,7 @@ export async function saveCloudStudent(uid: string, student: Student): Promise<v
         name: student.name.trim().slice(0, 120),
         gender: student.gender,
         rombel: student.rombel,
-        authorId: uid,
+        authorId: actorUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -724,11 +881,12 @@ export async function saveCloudStudent(uid: string, student: Student): Promise<v
 }
 
 export async function syncCloudStudentsRoster(
-  uid: string,
+  targetSchoolIdRaw: string,
   nextStudents: Student[],
   replaceAll: boolean,
 ): Promise<void> {
-  const schoolId = sanitizeId(uid);
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = getVerifiedActorUid(schoolId);
   const studentsPath = `schools/${schoolId}/students`;
 
   let existingIds = new Set<string>();
@@ -777,7 +935,7 @@ export async function syncCloudStudentsRoster(
             name: s.name.trim().slice(0, 120),
             gender: s.gender,
             rombel: s.rombel,
-            authorId: uid,
+            authorId: actorUid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -801,8 +959,8 @@ export async function syncCloudStudentsRoster(
   }
 }
 
-export async function deleteCloudStudent(uid: string, studentIdRaw: string): Promise<void> {
-  const schoolId = sanitizeId(uid);
+export async function deleteCloudStudent(targetSchoolIdRaw: string, studentIdRaw: string): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
   const studentId = sanitizeId(studentIdRaw);
   const path = `schools/${schoolId}/students/${studentId}`;
   try {
@@ -812,8 +970,9 @@ export async function deleteCloudStudent(uid: string, studentIdRaw: string): Pro
   }
 }
 
-export async function saveCloudGrade(uid: string, grade: StudentSubjectGrade): Promise<void> {
-  const schoolId = sanitizeId(uid);
+export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSubjectGrade): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = getVerifiedActorUid(schoolId);
   const gradeId = sanitizeId(grade.id);
   const path = `schools/${schoolId}/grades/${gradeId}`;
   try {
@@ -845,6 +1004,7 @@ export async function saveCloudGrade(uid: string, grade: StudentSubjectGrade): P
       slm8: clampScore(grade.summative.slm8),
       sas: clampScore(grade.summative.sas),
       customDescription: (grade.customDescription || '').slice(0, 500),
+      updatedBy: actorUid,
       updatedAt: serverTimestamp(),
     };
 
@@ -855,7 +1015,7 @@ export async function saveCloudGrade(uid: string, grade: StudentSubjectGrade): P
         subjectId: sanitizeSubjectId(grade.subjectId),
         semester: grade.semester,
         ...payloadFields,
-        authorId: uid,
+        authorId: actorUid,
         createdAt: serverTimestamp(),
       });
     } else {
@@ -867,11 +1027,12 @@ export async function saveCloudGrade(uid: string, grade: StudentSubjectGrade): P
 }
 
 export async function saveCloudRaporNote(
-  uid: string,
+  targetSchoolIdRaw: string,
   note: StudentRaporNote,
   semester: Semester,
 ): Promise<void> {
-  const schoolId = sanitizeId(uid);
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = getVerifiedActorUid(schoolId);
   const noteId = sanitizeId(note.id);
   const path = `schools/${schoolId}/notes/${noteId}`;
   try {
@@ -885,7 +1046,8 @@ export async function saveCloudRaporNote(
         catatanWali: note.catatanWali.slice(0, 600),
         ekstrakurikuler: note.ekstrakurikuler.slice(0, 120),
         predikatEkskul: note.predikatEkskul.slice(0, 40),
-        authorId: uid,
+        authorId: actorUid,
+        updatedBy: actorUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -894,6 +1056,7 @@ export async function saveCloudRaporNote(
         catatanWali: note.catatanWali.slice(0, 600),
         ekstrakurikuler: note.ekstrakurikuler.slice(0, 120),
         predikatEkskul: note.predikatEkskul.slice(0, 40),
+        updatedBy: actorUid,
         updatedAt: serverTimestamp(),
       });
     }
