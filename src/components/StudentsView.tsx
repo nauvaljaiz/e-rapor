@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileSpreadsheet, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { Check, Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { AnimatedBanner, AnimatedCard, AnimatedSection } from './MotionPrimitives';
 import type {
   Gender,
@@ -42,6 +42,7 @@ interface StudentsViewProps {
     student: Student,
     initialAttendance?: { sakit: number; ijin: number; alfa: number },
   ) => void;
+  onUpdateStudent?: (student: Student) => void;
   onDeleteStudent: (studentId: string) => void;
   onImportCsvRows: (
     rombel: RombelId,
@@ -63,6 +64,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   selectedRombel,
   onChangeRombel,
   onAddStudent,
+  onUpdateStudent,
   onDeleteStudent,
   onImportCsvRows,
   onImportXlsxStudents,
@@ -80,6 +82,13 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [xlsxFileName, setXlsxFileName] = useState<string>('');
   const [xlsxMode, setXlsxMode] = useState<'replace' | 'merge'>('replace');
   const [pendingDeleteStudent, setPendingDeleteStudent] = useState<Student | null>(null);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [editNis, setEditNis] = useState('');
+  const [editNik, setEditNik] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editGender, setEditGender] = useState<Gender>('L');
+  const [editRombel, setEditRombel] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const xlsxInputRef = useRef<HTMLInputElement | null>(null);
 
   const displayedSubjects = isAdmin ? subjects : visibleSubjects || [];
@@ -150,6 +159,67 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setNis('');
     setName('');
     setStatusMessage(`Murid ${cleanName} ditambahkan ke Rombel ${targetRombel}.`);
+  };
+
+  const handleStartEditStudent = (student: Student) => {
+    setPendingDeleteStudent(null);
+    setFormError(null);
+    setEditError(null);
+    setEditingStudent(student);
+    setEditNis(student.nis);
+    setEditNik(student.nik || '');
+    setEditName(student.name);
+    setEditGender(student.gender);
+    setEditRombel(student.rombel);
+  };
+
+  const handleCancelEditStudent = () => {
+    setEditingStudent(null);
+    setEditError(null);
+  };
+
+  const handleSaveEditStudent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent || !onUpdateStudent) return;
+    const cleanNis = editNis.trim();
+    const cleanNik = editNik.trim();
+    const cleanName = formatStudentName(editName);
+    const targetRombel = normalizeRombelLabel(editRombel);
+
+    if (!cleanNis || !cleanName) {
+      setEditError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
+      return;
+    }
+    if (!/^[a-zA-Z0-9_\-]+$/.test(cleanNis)) {
+      setEditError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
+      return;
+    }
+    if (!targetRombel) {
+      setEditError('Rombel kelas wajib valid (contoh: 1A, 2B, 4A).');
+      return;
+    }
+    if (
+      students.some(
+        (s) => s.id !== editingStudent.id && s.rombel === targetRombel && s.nis === cleanNis,
+      )
+    ) {
+      setEditError(`NIS ${cleanNis} sudah digunakan siswa lain di Kelas ${targetRombel}.`);
+      return;
+    }
+
+    const updatedStudent: Student = {
+      id: editingStudent.id,
+      nis: cleanNis,
+      nik: cleanNik || '',
+      name: cleanName,
+      gender: editGender,
+      rombel: targetRombel,
+    };
+
+    onUpdateStudent(updatedStudent);
+    setEditingStudent(null);
+    setEditError(null);
+    setStatusMessage(`Data murid ${cleanName} (${targetRombel}) berhasil diperbarui.`);
   };
 
   const handleCsvImport = () => {
@@ -434,12 +504,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     <th className="px-3 py-2 text-left">NIK / Nomor Induk</th>
                     <th className="px-3 py-2 text-left">Nama Murid</th>
                     <th className="px-3 py-2 text-center w-12">JK</th>
-                    <th className="px-3 py-2 text-right w-16">Aksi</th>
+                    <th className="px-3 py-2 text-right w-24">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {filteredClassStudents.map((student, idx) => (
-                    <tr key={student.id} className="hover:bg-slate-50">
+                    <tr
+                      key={student.id}
+                      className={`transition-colors ${
+                        editingStudent?.id === student.id ? 'bg-sky-50/70' : 'hover:bg-slate-50'
+                      }`}
+                    >
                       <td className="px-3 py-2 text-center font-mono tabular-nums text-slate-500">
                         {idx + 1}
                       </td>
@@ -450,14 +525,35 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       <td className="px-3 py-2 text-center text-slate-600">{student.gender}</td>
                       <td className="px-3 py-2 text-right">
                         {isAdmin ? (
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteStudent(student)}
-                            aria-label={`Hapus ${student.name}`}
-                            className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {onUpdateStudent && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditStudent(student)}
+                                aria-label={`Edit ${student.name}`}
+                                title="Edit data siswa"
+                                className={`inline-flex items-center justify-center p-1.5 rounded transition-colors ${
+                                  editingStudent?.id === student.id
+                                    ? 'bg-sky-800 text-white'
+                                    : 'text-slate-500 hover:text-sky-800 hover:bg-sky-50'
+                                }`}
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingStudent(null);
+                                setPendingDeleteStudent(student);
+                              }}
+                              aria-label={`Hapus ${student.name}`}
+                              title="Hapus siswa"
+                              className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-xs text-slate-400">—</span>
                         )}
@@ -468,6 +564,148 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               </table>
             </div>
           )}
+
+          <AnimatedBanner
+            show={Boolean(editingStudent && isAdmin && onUpdateStudent)}
+            bannerKey={`edit-student-${editingStudent?.id || 'none'}`}
+          >
+            {editingStudent && (
+              <form
+                onSubmit={handleSaveEditStudent}
+                data-testid="edit-student-form"
+                className="bg-sky-50/70 border border-sky-300 rounded-xl p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-sky-200">
+                  <div>
+                    <div className="font-semibold text-sky-950">
+                      Edit Data Siswa · {editingStudent.name}
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      Ubah NIK, NIS, nama lengkap, jenis kelamin, atau kelas/rombel siswa.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelEditStudent}
+                    aria-label="Tutup form edit siswa"
+                    className="p-1 text-slate-500 hover:text-slate-800 hover:bg-white rounded-md"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {editError && (
+                  <div
+                    role="alert"
+                    className="bg-rose-50 border border-rose-200 text-rose-900 px-3 py-2 rounded-lg text-xs font-medium"
+                  >
+                    {editError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <div className="sm:col-span-3">
+                    <label htmlFor="edit-nik" className="block text-[11px] font-medium text-slate-600 mb-1">
+                      NIK (Opsional)
+                    </label>
+                    <input
+                      id="edit-nik"
+                      type="text"
+                      maxLength={40}
+                      value={editNik}
+                      onChange={(e) => setEditNik(e.target.value)}
+                      placeholder="16 digit NIK"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label htmlFor="edit-nis" className="block text-[11px] font-medium text-slate-600 mb-1">
+                      NIS / No. Induk
+                    </label>
+                    <input
+                      id="edit-nis"
+                      type="text"
+                      maxLength={32}
+                      value={editNis}
+                      onChange={(e) => setEditNis(e.target.value)}
+                      placeholder="NIS"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <label htmlFor="edit-name" className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Nama Lengkap Murid
+                    </label>
+                    <input
+                      id="edit-name"
+                      type="text"
+                      maxLength={120}
+                      autoCapitalize="words"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      onBlur={() => {
+                        const formatted = formatStudentName(editName);
+                        if (formatted && formatted !== editName) {
+                          setEditName(formatted);
+                        }
+                      }}
+                      placeholder="Nama Siswa"
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-1">
+                    <label htmlFor="edit-jk" className="block text-[11px] font-medium text-slate-600 mb-1">
+                      JK
+                    </label>
+                    <select
+                      id="edit-jk"
+                      value={editGender}
+                      onChange={(e) => setEditGender(e.target.value as Gender)}
+                      className="w-full h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    >
+                      <option value="L">L</option>
+                      <option value="P">P</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label htmlFor="edit-rombel" className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Kelas
+                    </label>
+                    <input
+                      id="edit-rombel"
+                      type="text"
+                      maxLength={10}
+                      value={editRombel}
+                      onChange={(e) => setEditRombel(e.target.value.toUpperCase())}
+                      placeholder="1A"
+                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCancelEditStudent}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
+                  >
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    Simpan Perubahan
+                  </button>
+                </div>
+              </form>
+            )}
+          </AnimatedBanner>
 
           <AnimatedBanner
             show={Boolean(pendingDeleteStudent && isAdmin)}

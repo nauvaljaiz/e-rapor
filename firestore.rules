@@ -565,6 +565,7 @@ service cloud.firestore {
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
+          isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel) &&
           (
             isAdmin() ||
             isSchoolOwner(schoolId) ||
@@ -575,6 +576,7 @@ service cloud.firestore {
           isValidId(schoolId) &&
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
+          isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel) &&
           (
             isAdmin() ||
             isSchoolOwner(schoolId) ||

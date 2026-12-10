@@ -910,11 +910,11 @@ export function canEditSubjectGrade(
   } | null,
   currentUserUid?: string,
 ): boolean {
-  if (isAdmin || teacherMember?.role === 'admin') {
-    return Boolean(subjectId && rombel);
-  }
   if (!isSubjectAssignedToRombel(subjectId, rombel, subjects)) {
     return false;
+  }
+  if (isAdmin || teacherMember?.role === 'admin') {
+    return Boolean(subjectId && rombel);
   }
   if (teacherMember === undefined && currentUserUid === undefined) {
     return true;

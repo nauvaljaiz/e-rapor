@@ -1,22 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
+  BarChart3,
   BookOpen,
-  Check,
-  RefreshCw,
+  CheckCircle2,
+  Filter,
   Save,
   Search,
   ShieldCheck,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
 import type {
   AdminUserRecord,
   GradingConfig,
   RombelId,
-  SchoolMemberRecord,
   Semester,
   Student,
   StudentSubjectGrade,
@@ -32,6 +33,7 @@ import {
   getEffectiveAdminRombels,
   getKktpScoresForTp,
   getSlmKeys,
+  getSubjectsForRombel,
   getTpKeys,
   normalizeTpKktpCounts,
   resolveSubjectForRombel,
@@ -42,54 +44,40 @@ interface AdminGradesPanelProps {
   currentUserUid: string;
   currentUserEmail: string;
   schoolName: string;
-  schoolRombels: RombelId[];
-  isRefreshingMembers: boolean;
-  adminUsers: AdminUserRecord[];
-  schoolMembers: SchoolMemberRecord[];
   students: Student[];
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
   config: GradingConfig;
   selectedSemester: Semester;
   onChangeSemester: (semester: Semester) => void;
-  onRefreshMembers: () => void;
   onUpdateGrade: (updated: StudentSubjectGrade) => void;
   onOpenInGradebook: (rombel: RombelId, subjectId: string) => void;
   onOpenSubjectModal: () => void;
   onOpenSettings: () => void;
+  onOpenTeacherManagement: () => void;
+  adminUsers: AdminUserRecord[];
   onAddAdminUser: (uid: string, email: string, displayName: string) => Promise<void>;
   onRemoveAdminUser: (uid: string) => Promise<void>;
-  onUpdateTeacherAssignment: (
-    memberUid: string,
-    assignedSubjectIds: string[],
-    assignedRombels: RombelId[],
-  ) => Promise<void>;
-  onRemoveSchoolMember: (uid: string) => Promise<void>;
 }
 
 export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   currentUserUid,
   currentUserEmail,
   schoolName,
-  schoolRombels,
-  isRefreshingMembers,
-  adminUsers,
-  schoolMembers,
   students,
   subjects,
   grades,
   config,
   selectedSemester,
   onChangeSemester,
-  onRefreshMembers,
   onUpdateGrade,
   onOpenInGradebook,
   onOpenSubjectModal,
   onOpenSettings,
+  onOpenTeacherManagement,
+  adminUsers,
   onAddAdminUser,
   onRemoveAdminUser,
-  onUpdateTeacherAssignment,
-  onRemoveSchoolMember,
 }) => {
   const [rombelFilter, setRombelFilter] = useState<RombelId | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -105,13 +93,6 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   const [adminFormError, setAdminFormError] = useState<string | null>(null);
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
 
-  const [memberDrafts, setMemberDrafts] = useState<
-    Record<string, { subjects: string[]; rombels: RombelId[] }>
-  >({});
-  const [savingMemberUid, setSavingMemberUid] = useState<string | null>(null);
-  const [memberStatus, setMemberStatus] = useState<string | null>(null);
-  const [memberError, setMemberError] = useState<string | null>(null);
-  const [pendingDeleteMember, setPendingDeleteMember] = useState<SchoolMemberRecord | null>(null);
   const [pendingDeleteAdmin, setPendingDeleteAdmin] = useState<AdminUserRecord | null>(null);
 
   const allRombels = useMemo(
@@ -119,18 +100,23 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     [students, subjects],
   );
 
+  const displayedSubjects = useMemo(
+    () => (rombelFilter === 'ALL' ? subjects : getSubjectsForRombel(rombelFilter, subjects)),
+    [rombelFilter, subjects],
+  );
+
   const ledgerRows = useMemo(
     () =>
       buildAdminLedgerRows(
         students,
-        subjects,
+        displayedSubjects,
         grades,
         config,
         rombelFilter,
         selectedSemester,
         searchQuery,
       ),
-    [students, subjects, grades, config, rombelFilter, selectedSemester, searchQuery],
+    [students, displayedSubjects, grades, config, rombelFilter, selectedSemester, searchQuery],
   );
 
   const activeEditBundle = useMemo(() => {
@@ -138,32 +124,38 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     const row = ledgerRows.find((r) => r.student.id === editingTarget.studentId);
     if (!row) return null;
     const cell = row.cells.find((c) => c.subject.id === editingTarget.subjectId);
-    if (!cell) return null;
+    if (!cell || !cell.isAssignedToRombel) return null;
     return { student: row.student, cell };
   }, [editingTarget, ledgerRows]);
 
   const ledgerStats = useMemo(() => {
     const totalStudents = ledgerRows.length;
-    const totalCells = totalStudents * subjects.length;
+    let totalCells = 0;
     let gradedCells = 0;
     let scoreSum = 0;
     for (const row of ledgerRows) {
       for (const cell of row.cells) {
+        if (cell.isAssignedToRombel) {
+          totalCells++;
+        }
         if (cell.summary.nilaiRapor !== null) {
           gradedCells++;
           scoreSum += cell.summary.nilaiRapor;
         }
       }
     }
+    const completionPct = totalCells > 0 ? Math.round((gradedCells / totalCells) * 100) : 0;
     return {
       totalStudents,
       totalCells,
       gradedCells,
+      completionPct,
       avgAll: gradedCells > 0 ? Math.round(scoreSum / gradedCells) : null,
     };
-  }, [ledgerRows, subjects.length]);
+  }, [ledgerRows]);
 
   const handleOpenCellEditor = (student: Student, cell: AdminLedgerCell) => {
+    if (!cell.isAssignedToRombel) return;
     setEditingTarget({ studentId: student.id, subjectId: cell.subject.id });
   };
 
@@ -195,373 +187,172 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     }
   };
 
-  const getDraftForMember = (m: SchoolMemberRecord) => {
-    return (
-      memberDrafts[m.uid] || {
-        subjects: m.assignedSubjectIds,
-        rombels: m.assignedRombels,
-      }
-    );
-  };
-
-  const toggleMemberSubject = (m: SchoolMemberRecord, subjectId: string) => {
-    const current = getDraftForMember(m);
-    const exists = current.subjects.includes(subjectId);
-    const nextSubjects = exists
-      ? current.subjects.filter((s) => s !== subjectId)
-      : [...current.subjects, subjectId];
-    setMemberDrafts((prev) => ({
-      ...prev,
-      [m.uid]: { ...current, subjects: nextSubjects },
-    }));
-  };
-
-  const toggleMemberRombel = (m: SchoolMemberRecord, rombel: RombelId) => {
-    const current = getDraftForMember(m);
-    const exists = current.rombels.includes(rombel);
-    const nextRombels = exists
-      ? current.rombels.filter((r) => r !== rombel)
-      : [...current.rombels, rombel];
-    setMemberDrafts((prev) => ({
-      ...prev,
-      [m.uid]: { ...current, rombels: nextRombels },
-    }));
-  };
-
-  const handleSaveMemberAssignment = async (m: SchoolMemberRecord) => {
-    const draft = getDraftForMember(m);
-    setSavingMemberUid(m.uid);
-    setMemberError(null);
-    setMemberStatus(null);
-    try {
-      await onUpdateTeacherAssignment(m.uid, draft.subjects, draft.rombels);
-      setMemberDrafts((prev) => {
-        const next = { ...prev };
-        delete next[m.uid];
-        return next;
-      });
-      setMemberStatus(
-        `Tanggung jawab mapel untuk ${m.displayName} (${draft.subjects.length} mapel) berhasil disimpan.`,
-      );
-    } catch {
-      setMemberError(`Gagal menyimpan tanggung jawab mapel untuk ${m.displayName}.`);
-    } finally {
-      setSavingMemberUid(null);
-    }
-  };
-
-  const teacherMembers = schoolMembers.filter((m) => m.role !== 'admin');
-  const poolRombels = schoolRombels.length > 0 ? schoolRombels : allRombels;
-
   return (
     <div className="space-y-5">
-      {/* Bagian 1: Kelola Akun Guru & Tanggung Jawab Mapel (1 Sekolah) */}
-      <AnimatedSection delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-sky-800 text-white flex items-center justify-center shrink-0 mt-0.5">
-              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+      {/* Bagian 1: Leger & Editor Semua Nilai (Lintas Mapel) */}
+      <AnimatedSection delay={0.04} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+        {/* Header Bar */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-sky-800 text-white flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
-                Panel Admin — Kelola Guru &amp; Tanggung Jawab Mapel ({schoolName})
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                  Leger Semua Nilai Lintas Mata Pelajaran
+                </h2>
+                <span className="px-2 py-0.5 text-[11px] font-medium bg-sky-50 text-sky-900 border border-sky-200 rounded-md">
+                  {schoolName}
+                </span>
+              </div>
               <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
-                Login sebagai Admin ({currentUserEmail}). Setiap guru yang login otomatis sinkron dengan {students.length} siswa sekolah. Tetapkan mata pelajaran tanggung jawab masing-masing guru di bawah ini.
+                Admin ({currentUserEmail}) · Pilih kelas atau cari siswa, lalu klik sel mapel yang aktif untuk melihat &amp; mengedit nilai.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onRefreshMembers}
-            disabled={isRefreshingMembers}
-            className="w-full sm:w-auto min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingMembers ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Muat Ulang Daftar Guru
-          </button>
-        </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs"
+              role="group"
+              aria-label="Pilih Semester Leger"
+            >
+              {(['1', '2'] as const).map((sem) => {
+                const active = selectedSemester === sem;
+                return (
+                  <button
+                    key={sem}
+                    type="button"
+                    onClick={() => onChangeSemester(sem)}
+                    className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-800 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semester {sem}
+                  </button>
+                );
+              })}
+            </div>
 
-        <AnimatedBanner show={Boolean(memberStatus)} bannerKey="admin-member-status">
-          <div
-            role="status"
-            className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-3.5 py-2 rounded-lg text-xs font-medium"
-          >
-            {memberStatus}
-          </div>
-        </AnimatedBanner>
-        <AnimatedBanner show={Boolean(memberError)} bannerKey="admin-member-error">
-          <div
-            role="alert"
-            className="bg-rose-50 border border-rose-200 text-rose-900 px-3.5 py-2 rounded-lg text-xs font-medium"
-          >
-            {memberError}
-          </div>
-        </AnimatedBanner>
-
-        {subjects.length === 0 ? (
-          <div className="p-4 border border-dashed border-amber-300 bg-amber-50/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <span className="text-amber-900">
-              Belum ada mata pelajaran aktif di sekolah ini. Tambahkan daftar mata pelajaran terlebih dahulu agar dapat ditugaskan ke guru.
-            </span>
             <button
               type="button"
-              onClick={onOpenSubjectModal}
-              className="px-3 py-1.5 font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
+              onClick={onOpenTeacherManagement}
+              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
             >
-              Atur Mata Pelajaran
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              Kelola Guru &amp; Mapel
             </button>
-          </div>
-        ) : null}
-
-        {teacherMembers.length === 0 ? (
-          <div className="p-5 border border-dashed border-slate-300 rounded-lg text-xs text-slate-500 text-center space-y-1">
-            <p className="font-medium text-slate-700">Belum ada guru biasa yang masuk ke aplikasi.</p>
-            <p>
-              Saat guru login menggunakan akun Google mereka, akun mereka otomatis masuk dan muncul di sini untuk Anda tetapkan mata pelajaran tanggung jawabnya.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {teacherMembers.map((m) => {
-              const draft = getDraftForMember(m);
-              const isDirty =
-                draft.subjects.slice().sort().join(',') !==
-                  m.assignedSubjectIds.slice().sort().join(',') ||
-                draft.rombels.slice().sort().join(',') !==
-                  m.assignedRombels.slice().sort().join(',');
-              const isSaving = savingMemberUid === m.uid;
-
-              return (
-                <div
-                  key={m.uid}
-                  className="border border-slate-200 rounded-xl p-4 bg-slate-50/40 space-y-3"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">
-                          {m.displayName}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                            m.assignedSubjectIds.length > 0
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
-                          }`}
-                        >
-                          {m.assignedSubjectIds.length > 0
-                            ? `${m.assignedSubjectIds.length} Mapel Ditugaskan`
-                            : 'Belum Ada Mapel'}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-600 mt-0.5 truncate">
-                        {m.email ? `${m.email} · ` : ''}
-                        <span className="font-mono text-[11px] text-slate-400">UID: {m.uid}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={!isDirty || isSaving}
-                        onClick={() => void handleSaveMemberAssignment(m)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                          isDirty
-                            ? 'bg-sky-800 text-white hover:bg-sky-900'
-                            : 'bg-white text-slate-400 border border-slate-200 cursor-default'
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                        {isSaving
-                          ? 'Menyimpan...'
-                          : isDirty
-                            ? 'Simpan Tanggung Jawab'
-                            : 'Tersimpan'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingDeleteMember(m)}
-                        aria-label={`Hapus guru ${m.displayName}`}
-                        className="p-1.5 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                  {pendingDeleteMember?.uid === m.uid && (
-                    <div
-                      role="alertdialog"
-                      className="bg-rose-50 border border-rose-300 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="text-rose-950">
-                        Yakin ingin menghapus akun guru <span className="font-bold">{m.displayName}</span> dari daftar?
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPendingDeleteMember(null)}
-                          className="px-2.5 py-1 font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const target = pendingDeleteMember;
-                            setPendingDeleteMember(null);
-                            await onRemoveSchoolMember(target.uid);
-                            setMemberStatus(`Akun guru ${target.displayName} berhasil dihapus.`);
-                          }}
-                          className="px-2.5 py-1 font-medium text-white bg-rose-700 rounded hover:bg-rose-800"
-                        >
-                          Ya, Hapus
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Pilih Mapel Tanggung Jawab */}
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
-                      Mata Pelajaran Tanggung Jawab:
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {subjects.map((sub) => {
-                        const checked = draft.subjects.includes(sub.id);
-                        return (
-                          <button
-                            key={sub.id}
-                            type="button"
-                            onClick={() => toggleMemberSubject(m, sub.id)}
-                            className={`px-2.5 py-1 text-xs rounded-lg border transition-colors ${
-                              checked
-                                ? 'bg-sky-800 text-white border-sky-800 font-medium'
-                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            {sub.code} — {sub.shortName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Opsional: Batasi Kelas / Rombel */}
-                  {poolRombels.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium text-slate-600">
-                        Batas Kelas / Rombel (opsional — kosongkan agar mencakup semua kelas pada mapel di atas):
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {poolRombels.map((r) => {
-                          const checked = draft.rombels.includes(r);
-                          return (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => toggleMemberRombel(m, r)}
-                              className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
-                                checked
-                                  ? 'bg-emerald-700 text-white border-emerald-700 font-semibold'
-                                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                              }`}
-                            >
-                              {r}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </AnimatedSection>
-
-      {/* Bagian 2: Leger & Editor Semua Nilai (Lintas Mapel) */}
-      <AnimatedSection delay={0.08} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
-              Leger Semua Nilai Lintas Mata Pelajaran
-            </h2>
-            <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
-              Sekolah: <span className="font-medium text-slate-800">{schoolName}</span> · Klik sel nilai mana pun untuk melihat atau mengedit seluruh komponen nilai (Absensi, Keaktifan, Sikap, TP, SLM, dan SAS).
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
-            <select
-              aria-label="Filter Rombel Admin"
-              value={rombelFilter}
-              onChange={(e) => setRombelFilter(e.target.value as RombelId | 'ALL')}
-              className="w-full sm:w-auto h-10 sm:h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-            >
-              <option value="ALL">Semua Rombel ({allRombels.length})</option>
-              {allRombels.map((r) => (
-                <option key={r} value={r}>
-                  Kelas {r}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Semester Admin"
-              value={selectedSemester}
-              onChange={(e) => onChangeSemester(e.target.value as Semester)}
-              className="w-full sm:w-auto h-10 sm:h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-            >
-              <option value="1">Semester 1</option>
-              <option value="2">Semester 2</option>
-            </select>
-
-            <div className="relative col-span-2 sm:w-52">
-              <Search
-                className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari murid / NIS / kelas..."
-                aria-label="Cari murid di panel admin"
-                className="w-full h-10 sm:h-9 pl-8 pr-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-              />
-            </div>
           </div>
         </div>
 
-        {/* Ringkasan Angka Leger */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-3 px-4 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-          <div>
-            <div className="text-slate-500">Siswa Ditampilkan</div>
-            <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+        {/* Ringkasan KPI Leger */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+              <span>Siswa Ditampilkan</span>
+              <Users className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+            </div>
+            <div className="text-lg font-bold text-slate-900 tabular-nums mt-1">
               {ledgerStats.totalStudents} Siswa
             </div>
           </div>
-          <div>
-            <div className="text-slate-500">Mata Pelajaran Aktif</div>
-            <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-              {subjects.length} Mapel
+
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+              <span>{rombelFilter === 'ALL' ? 'Total Mapel Sekolah' : `Mapel Kelas ${rombelFilter}`}</span>
+              <BookOpen className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+            </div>
+            <div className="text-lg font-bold text-slate-900 tabular-nums mt-1">
+              {displayedSubjects.length} Mapel
             </div>
           </div>
-          <div>
-            <div className="text-slate-500">Nilai Terisi</div>
-            <div className="text-base font-semibold text-sky-800 tabular-nums mt-0.5">
-              {ledgerStats.gradedCells} / {ledgerStats.totalCells}
+
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+              <span>Kelengkapan Nilai</span>
+              <CheckCircle2 className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+            </div>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className="text-lg font-bold text-sky-900 tabular-nums">
+                {ledgerStats.gradedCells}
+                <span className="text-xs font-medium text-slate-500">/{ledgerStats.totalCells}</span>
+              </span>
+              <span className="text-xs font-mono font-semibold text-sky-800">
+                {ledgerStats.completionPct}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1.5">
+              <div
+                className="h-full bg-sky-800 rounded-full transition-all"
+                style={{ width: `${ledgerStats.completionPct}%` }}
+              />
             </div>
           </div>
-          <div>
-            <div className="text-slate-500">Rata-rata Nilai Akhir</div>
-            <div className="text-base font-semibold text-emerald-700 tabular-nums mt-0.5">
+
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+              <span>Rata-rata Nilai Akhir</span>
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+            </div>
+            <div className="text-lg font-bold text-emerald-700 tabular-nums mt-1">
               {ledgerStats.avgAll !== null ? ledgerStats.avgAll : '—'}
             </div>
+          </div>
+        </div>
+
+        {/* Filter Bar: Chip Rombel + Pencarian */}
+        <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mr-1 shrink-0">
+              <Filter className="w-3.5 h-3.5" aria-hidden="true" />
+              Kelas:
+            </span>
+            <button
+              type="button"
+              onClick={() => setRombelFilter('ALL')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
+                rombelFilter === 'ALL'
+                  ? 'bg-sky-800 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              Semua ({allRombels.length})
+            </button>
+            {allRombels.map((r) => {
+              const active = rombelFilter === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRombelFilter(r)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold whitespace-nowrap transition-colors shrink-0 ${
+                    active
+                      ? 'bg-sky-800 text-white shadow-xs'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {r}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full lg:w-64 shrink-0">
+            <Search
+              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari nama siswa / NIS / kelas..."
+              aria-label="Cari murid di panel admin"
+              className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            />
           </div>
         </div>
 
@@ -611,111 +402,190 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
               </button>
             </div>
           </div>
+        ) : displayedSubjects.length === 0 ? (
+          <div className="py-10 px-6 text-center border border-dashed border-slate-300 rounded-xl bg-slate-50/50 space-y-2.5">
+            <p className="text-sm font-semibold text-slate-800">
+              Belum ada mata pelajaran untuk Kelas {rombelFilter}
+            </p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Tambahkan Kelas {rombelFilter} pada pengaturan mata pelajaran terlebih dahulu sebelum melihat atau mengisi nilainya.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenSubjectModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
+            >
+              Atur Mapel Kelas {rombelFilter}
+            </button>
+          </div>
         ) : (
-          <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[520px] overflow-y-auto">
-            <table className="w-full border-collapse text-xs">
-              <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 sticky top-0 z-10">
-                <tr>
-                  <th className="px-2.5 py-2 text-center w-10 border-r border-slate-200">No</th>
-                  <th className="px-2.5 py-2 text-left border-r border-slate-200 whitespace-nowrap">
-                    Kelas
-                  </th>
-                  <th className="px-3 py-2 text-left border-r border-slate-200 min-w-[180px]">
-                    Nama Siswa
-                  </th>
-                  {subjects.map((sub) => (
-                    <th
-                      key={sub.id}
-                      className="px-2 py-2 text-center border-r border-slate-200 min-w-[78px]"
-                      title={`${sub.code} — ${sub.name}`}
-                    >
-                      <div className="font-semibold text-slate-900">{sub.code}</div>
-                      <div className="text-[10px] font-normal text-slate-500 truncate max-w-[76px]">
-                        {sub.shortName}
-                      </div>
-                    </th>
-                  ))}
-                  <th className="px-2.5 py-2 text-center font-semibold bg-slate-200/60 text-slate-900 whitespace-nowrap">
-                    Rata-rata
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {ledgerRows.length === 0 ? (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-0.5">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded bg-emerald-100 border border-emerald-300 inline-block" />
+                  Terisi (klik untuk edit)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded bg-white border border-slate-300 inline-block" />
+                  Belum diisi (klik untuk isi)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded bg-slate-100 border border-dashed border-slate-300 inline-block" />
+                  Mapel tidak ada di kelas ini
+                </span>
+              </div>
+              <span className="font-mono">Semester {selectedSemester}</span>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-[540px] overflow-y-auto shadow-2xs">
+              <table className="w-full border-collapse text-xs">
+                <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 sticky top-0 z-20">
                   <tr>
-                    <td colSpan={subjects.length + 4} className="px-4 py-8 text-center text-slate-500">
-                      Tidak ada siswa yang sesuai dengan filter saat ini.
-                    </td>
+                    <th className="sticky left-0 z-30 bg-slate-100 px-2.5 py-2.5 text-center w-10 border-r border-slate-200 font-semibold">
+                      No
+                    </th>
+                    <th className="sticky left-[40px] z-30 bg-slate-100 px-2.5 py-2.5 text-left border-r border-slate-200 whitespace-nowrap font-semibold w-16">
+                      Kelas
+                    </th>
+                    <th className="sticky left-[104px] z-30 bg-slate-100 px-3 py-2.5 text-left border-r border-slate-200 min-w-[180px] font-semibold">
+                      Nama Siswa
+                    </th>
+                    {displayedSubjects.map((sub) => (
+                      <th
+                        key={sub.id}
+                        className="px-2 py-2 text-center border-r border-slate-200 min-w-[84px]"
+                        title={`${sub.code} — ${sub.name}`}
+                      >
+                        <div className="font-bold text-slate-900">{sub.code}</div>
+                        <div className="text-[10px] font-normal text-slate-500 truncate max-w-[80px] mx-auto">
+                          {sub.shortName}
+                        </div>
+                      </th>
+                    ))}
+                    <th className="px-3 py-2 text-center font-bold bg-slate-200/70 text-slate-900 whitespace-nowrap min-w-[82px]">
+                      Rata-rata
+                    </th>
                   </tr>
-                ) : (
-                  ledgerRows.map((row, idx) => (
-                    <tr key={row.student.id} className="hover:bg-slate-50/70">
-                      <td className="px-2.5 py-2 text-center font-mono tabular-nums text-slate-500 border-r border-slate-200">
-                        {idx + 1}
-                      </td>
-                      <td className="px-2.5 py-2 font-mono font-semibold text-slate-700 border-r border-slate-200 whitespace-nowrap">
-                        {row.student.rombel}
-                      </td>
-                      <td className="px-3 py-2 border-r border-slate-200">
-                        <div className="font-medium text-slate-900">{row.student.name}</div>
-                        <div className="text-[11px] font-mono text-slate-500">{row.student.nis}</div>
-                      </td>
-                      {row.cells.map((cell) => {
-                        const isEditing =
-                          editingTarget?.studentId === row.student.id &&
-                          editingTarget?.subjectId === cell.subject.id;
-                        const score = cell.summary.nilaiRapor;
-                        const kode = cell.summary.predikat.kode;
-                        return (
-                          <td
-                            key={cell.subject.id}
-                            className="p-1 text-center border-r border-slate-200"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCellEditor(row.student, cell)}
-                              aria-label={`Edit nilai ${cell.subject.name} untuk ${row.student.name}`}
-                              className={`w-full py-1 px-1.5 rounded font-mono tabular-nums transition-colors ${
-                                isEditing
-                                  ? 'bg-sky-800 text-white font-bold'
-                                  : score !== null
-                                    ? 'bg-emerald-50/80 text-slate-900 hover:bg-sky-50 border border-emerald-200/80'
-                                    : cell.isAssignedToRombel
-                                      ? 'bg-white text-slate-400 hover:bg-sky-50 hover:text-sky-900 border border-slate-200'
-                                      : 'bg-slate-50 text-slate-300 hover:bg-sky-50 hover:text-sky-900 border border-dashed border-slate-200'
-                              }`}
-                              title={
-                                cell.isAssignedToRombel
-                                  ? `Klik untuk edit nilai ${cell.subject.name}`
-                                  : `Di luar pemetaan rombel default — Admin tetap dapat edit`
-                              }
-                            >
-                              {score !== null ? (
-                                <span>
-                                  {score}{' '}
-                                  <span
-                                    className={`text-[10px] ${
-                                      isEditing ? 'text-sky-100' : 'text-sky-800 font-semibold'
-                                    }`}
-                                  >
-                                    {kode}
-                                  </span>
-                                </span>
-                              ) : (
-                                '—'
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-                      <td className="px-2.5 py-2 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-50">
-                        {row.averageFinal ?? '—'}
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {ledgerRows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={displayedSubjects.length + 4}
+                        className="px-4 py-10 text-center text-slate-500"
+                      >
+                        Tidak ada siswa yang sesuai dengan filter atau pencarian saat ini.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    ledgerRows.map((row, idx) => (
+                      <tr key={row.student.id} className="group hover:bg-sky-50/40 transition-colors">
+                        <td className="sticky left-0 z-10 bg-white group-hover:bg-sky-50/90 px-2.5 py-2 text-center font-mono tabular-nums text-slate-500 border-r border-slate-200 w-10">
+                          {idx + 1}
+                        </td>
+                        <td className="sticky left-[40px] z-10 bg-white group-hover:bg-sky-50/90 px-2.5 py-2 font-mono font-semibold text-slate-700 border-r border-slate-200 whitespace-nowrap w-16">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[11px]">
+                            {row.student.rombel}
+                          </span>
+                        </td>
+                        <td className="sticky left-[104px] z-10 bg-white group-hover:bg-sky-50/90 px-3 py-2 border-r border-slate-200 min-w-[180px]">
+                          <div className="font-semibold text-slate-900 truncate max-w-[200px]">
+                            {row.student.name}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500">{row.student.nis}</div>
+                        </td>
+                        {row.cells.map((cell) => {
+                          const isEditing =
+                            editingTarget?.studentId === row.student.id &&
+                            editingTarget?.subjectId === cell.subject.id;
+                          const score = cell.summary.nilaiRapor;
+                          const kode = cell.summary.predikat.kode;
+                          const pillColor =
+                            kode === 'A'
+                              ? 'bg-emerald-50 text-emerald-950 border-emerald-200/90 hover:border-sky-600'
+                              : kode === 'B'
+                                ? 'bg-sky-50 text-sky-950 border-sky-200/90 hover:border-sky-600'
+                                : kode === 'C'
+                                  ? 'bg-amber-50 text-amber-950 border-amber-200/90 hover:border-sky-600'
+                                  : 'bg-rose-50 text-rose-950 border-rose-200/90 hover:border-sky-600';
+
+                          return (
+                            <td
+                              key={cell.subject.id}
+                              className="p-1.5 text-center border-r border-slate-200"
+                            >
+                              {!cell.isAssignedToRombel && score === null ? (
+                                <span
+                                  title={`Mapel ${cell.subject.name} belum ditambahkan ke Kelas ${row.student.rombel}`}
+                                  aria-label={`Mapel ${cell.subject.name} tidak tersedia di Kelas ${row.student.rombel}`}
+                                  className="inline-flex items-center justify-center w-full h-7 rounded-md bg-slate-100/70 text-slate-300 border border-dashed border-slate-200 cursor-not-allowed font-mono"
+                                >
+                                  ·
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!cell.isAssignedToRombel}
+                                  onClick={() => handleOpenCellEditor(row.student, cell)}
+                                  aria-label={
+                                    cell.isAssignedToRombel
+                                      ? `Edit nilai ${cell.subject.name} untuk ${row.student.name}`
+                                      : `Mapel ${cell.subject.name} tidak tersedia di Kelas ${row.student.rombel}`
+                                  }
+                                  className={`w-full h-7 px-1.5 rounded-md font-mono tabular-nums border transition-all inline-flex items-center justify-center gap-1 ${
+                                    !cell.isAssignedToRombel
+                                      ? 'bg-slate-100/80 text-slate-400 border-dashed border-slate-200 cursor-not-allowed'
+                                      : isEditing
+                                        ? 'bg-sky-800 text-white border-sky-900 font-bold shadow-xs'
+                                        : score !== null
+                                          ? pillColor
+                                          : 'bg-white text-slate-400 border-slate-200 hover:bg-sky-50 hover:text-sky-900 hover:border-sky-300'
+                                  }`}
+                                  title={
+                                    cell.isAssignedToRombel
+                                      ? `Klik untuk edit nilai ${cell.subject.name}`
+                                      : `Mapel ${cell.subject.name} belum ditambahkan ke Kelas ${row.student.rombel}`
+                                  }
+                                >
+                                  {score !== null ? (
+                                    <>
+                                      <span className="font-semibold">{score}</span>
+                                      <span
+                                        className={`text-[10px] font-bold ${
+                                          !cell.isAssignedToRombel
+                                            ? 'text-slate-400'
+                                            : isEditing
+                                              ? 'text-sky-100'
+                                              : 'opacity-75'
+                                        }`}
+                                      >
+                                        {kode}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </button>
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td className="px-3 py-2 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-50/80">
+                          {row.averageFinal !== null ? (
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-900">
+                              {row.averageFinal}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-normal">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </AnimatedSection>
@@ -997,19 +867,23 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
   return (
     <div
       data-testid="admin-inline-grade-editor"
-      className="bg-sky-50/50 border border-sky-300 rounded-xl p-4 space-y-4"
+      className="bg-sky-50/60 border border-sky-300 rounded-xl p-4 sm:p-5 space-y-4 shadow-xs"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-sky-200/80">
         <div>
-          <div className="text-xs font-semibold text-sky-900">
-            Editor Nilai Admin · Kelas {student.rombel} · {cell.subject.code} — {cell.subject.name}
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-900">
+            <span className="px-1.5 py-0.5 rounded bg-sky-800 text-white font-mono">
+              {student.rombel}
+            </span>
+            <span>{cell.subject.code} — {cell.subject.name}</span>
           </div>
-          <div className="text-sm font-bold text-slate-900 mt-0.5">
-            {student.name} <span className="font-mono font-normal text-xs text-slate-500">({student.nis})</span>
+          <div className="text-base font-bold text-slate-900 mt-1">
+            {student.name}{' '}
+            <span className="font-mono font-normal text-xs text-slate-500">({student.nis})</span>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="px-3 py-1.5 bg-white border border-sky-200 rounded-lg text-xs font-mono tabular-nums">
+          <div className="px-3 py-1.5 bg-white border border-sky-200 rounded-lg text-xs font-mono tabular-nums shadow-2xs">
             Nilai Akhir: <span className="font-bold text-sky-900">{summary.nilaiRapor ?? '—'}</span>{' '}
             <span className="font-semibold text-emerald-700">({summary.predikat.kode})</span>
           </div>
@@ -1024,9 +898,10 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
           >
-            Tutup Editor
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+            Tutup
           </button>
         </div>
       </div>

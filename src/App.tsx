@@ -23,6 +23,7 @@ import { RaporPreviewView } from './components/RaporPreviewView';
 import { SettingsView } from './components/SettingsView';
 import { StudentsView } from './components/StudentsView';
 import { SubjectSetupPage } from './components/SubjectSetupPage';
+import { TeacherManagementView } from './components/TeacherManagementView';
 import {
   mapFirebaseAuthError,
   resolveAuthGateState,
@@ -90,7 +91,7 @@ import {
   type ParsedCsvRow,
 } from './utils/grading';
 
-type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'admin';
+type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'teachers' | 'admin';
 
 function persistLocalWorkspaceForSession(
   next: RaporWorkspaceState,
@@ -193,7 +194,7 @@ function AppShell() {
         setSchoolMembers([]);
         setIsRefreshingMembers(false);
         setCloudNotice(null);
-        setActiveTab((prev) => (prev === 'admin' ? 'gradebook' : prev));
+        setActiveTab((prev) => (prev === 'admin' || prev === 'teachers' ? 'gradebook' : prev));
       }
     });
     return unsubscribe;
@@ -320,9 +321,7 @@ function AppShell() {
       setSelectedRombel(targetRombel);
       setSelectedStudentId(null);
     }
-    const validForRombel = adminFlag
-      ? scopedSubjects
-      : getSubjectsForRombel(targetRombel, scopedSubjects);
+    const validForRombel = getSubjectsForRombel(targetRombel, scopedSubjects);
     if (validForRombel.length > 0 && !validForRombel.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(validForRombel[0].id);
     }
@@ -502,9 +501,7 @@ function AppShell() {
       setSelectedRombel(nextRombel);
       setSelectedStudentId(null);
     }
-    const validForRombel = verifiedAdmin
-      ? visibleSubjects
-      : getSubjectsForRombel(nextRombel || selectedRombel, visibleSubjects);
+    const validForRombel = getSubjectsForRombel(nextRombel || selectedRombel, visibleSubjects);
     if (validForRombel.length > 0 && !validForRombel.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(validForRombel[0].id);
     }
@@ -584,12 +581,8 @@ function AppShell() {
     setSelectedRombel(rombel);
     if (validSubjects.length > 0 && !validSubjects.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(validSubjects[0].id);
-    } else if (
-      verifiedAdmin &&
-      workspace.subjects.length > 0 &&
-      !workspace.subjects.some((s) => s.id === selectedSubjectId)
-    ) {
-      setSelectedSubjectId(workspace.subjects[0].id);
+    } else if (verifiedAdmin && validSubjects.length === 0) {
+      setSelectedSubjectId('');
     }
     setSelectedStudentId(null);
   };
@@ -653,9 +646,7 @@ function AppShell() {
         setSelectedRombel(nextRombel);
         setSelectedStudentId(null);
       }
-      const validForCurrent = verifiedAdmin
-        ? nextVisible
-        : getSubjectsForRombel(nextRombel, nextVisible);
+      const validForCurrent = getSubjectsForRombel(nextRombel, nextVisible);
       if (validForCurrent.length > 0 && !validForCurrent.some((s) => s.id === selectedSubjectId)) {
         setSelectedSubjectId(validForCurrent[0].id);
       }
@@ -876,6 +867,43 @@ function AppShell() {
       void deleteCloudStudent(targetSchoolId, studentId).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
+    }
+  };
+
+  const handleUpdateStudent = (updated: Student) => {
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const prevRombels = getSchoolRombelsFromStudents(workspace.students);
+    const nextStudents = sortStudentsAlphabetically(
+      workspace.students.map((s) => (s.id === updated.id ? updated : s)),
+    );
+    const nextRombels = getSchoolRombelsFromStudents(nextStudents);
+    const nextSubjects = syncSubjectsToAvailableRombels(
+      workspace.subjects,
+      nextRombels,
+      prevRombels,
+    );
+
+    const nextState: RaporWorkspaceState = {
+      ...workspace,
+      students: nextStudents,
+      subjects: nextSubjects,
+    };
+    persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
+    setWorkspace(nextState);
+
+    if (selectedRombel !== updated.rombel) {
+      setSelectedRombel(updated.rombel);
+    }
+
+    if (user && user.emailVerified && targetSchoolId) {
+      void saveCloudStudent(targetSchoolId, updated).catch(() => {
+        setCloudNotice('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
+      });
+      if (nextSubjects.length > 0 && nextRombels.join(',') !== prevRombels.join(',')) {
+        void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
+          setCloudNotice('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
+        });
+      }
     }
   };
 
@@ -1182,7 +1210,12 @@ function AppShell() {
     { id: 'rapor', label: 'Rapor PDF' },
     { id: 'students', label: 'Siswa' },
     { id: 'settings', label: 'Pengaturan' },
-    ...(verifiedAdmin ? [{ id: 'admin' as const, label: 'Panel Admin' }] : []),
+    ...(verifiedAdmin
+      ? [
+          { id: 'teachers' as const, label: 'Kelola Guru' },
+          { id: 'admin' as const, label: 'Panel Admin' },
+        ]
+      : []),
   ];
 
   const authButtonLabel =
@@ -1409,13 +1442,24 @@ function AppShell() {
                   1 Sekolah ({workspace.school.schoolName}) · {workspace.students.length} Siswa · {schoolMembers.length} Akun Guru
                 </span>
               </div>
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(activeTab === 'teachers' ? 'gradebook' : 'teachers')}
+                  className={`flex-1 sm:flex-initial min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                    activeTab === 'teachers'
+                      ? 'bg-sky-950 text-white'
+                      : 'text-sky-900 bg-white border border-sky-300 hover:bg-sky-50'
+                  }`}
+                >
+                  {activeTab === 'teachers' ? 'Kembali ke Input Nilai' : 'Kelola Guru'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab(activeTab === 'admin' ? 'gradebook' : 'admin')}
-                  className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
+                  className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
                 >
-                  {activeTab === 'admin' ? 'Kembali ke Input Nilai' : 'Kelola Guru & Panel Admin'}
+                  {activeTab === 'admin' ? 'Kembali ke Input Nilai' : 'Panel Admin'}
                 </button>
               </div>
             </motion.div>
@@ -1526,6 +1570,7 @@ function AppShell() {
                 selectedRombel={selectedRombel}
                 onChangeRombel={handleChangeRombel}
                 onAddStudent={handleAddStudent}
+                onUpdateStudent={handleUpdateStudent}
                 onDeleteStudent={handleDeleteStudent}
                 onImportCsvRows={handleImportCsvRows}
                 onImportXlsxStudents={handleImportXlsxStudents}
@@ -1555,22 +1600,34 @@ function AppShell() {
               />
             )}
 
+            {activeTab === 'teachers' && verifiedAdmin && user && (
+              <TeacherManagementView
+                currentUserEmail={user.email || ''}
+                schoolName={workspace.school.schoolName}
+                schoolRombels={schoolRombels}
+                isRefreshingMembers={isRefreshingMembers}
+                schoolMembers={schoolMembers}
+                students={workspace.students}
+                subjects={workspace.subjects}
+                onRefreshMembers={() => void handleRefreshMembers()}
+                onOpenSubjectModal={() => setActiveTab('subjects')}
+                onOpenAdminPanel={() => setActiveTab('admin')}
+                onUpdateTeacherAssignment={handleUpdateTeacherAssignment}
+                onRemoveSchoolMember={handleRemoveMember}
+              />
+            )}
+
             {activeTab === 'admin' && verifiedAdmin && user && (
               <AdminGradesPanel
                 currentUserUid={user.uid}
                 currentUserEmail={user.email || ''}
                 schoolName={workspace.school.schoolName}
-                schoolRombels={schoolRombels}
-                isRefreshingMembers={isRefreshingMembers}
-                adminUsers={adminUsers}
-                schoolMembers={schoolMembers}
                 students={workspace.students}
                 subjects={workspace.subjects}
                 grades={workspace.grades}
                 config={workspace.config}
                 selectedSemester={selectedSemester}
                 onChangeSemester={setSelectedSemester}
-                onRefreshMembers={() => void handleRefreshMembers()}
                 onUpdateGrade={handleUpdateGrade}
                 onOpenInGradebook={(rombel, subjectId) => {
                   setSelectedRombel(rombel);
@@ -1580,10 +1637,10 @@ function AppShell() {
                 }}
                 onOpenSubjectModal={() => setActiveTab('subjects')}
                 onOpenSettings={() => setActiveTab('students')}
+                onOpenTeacherManagement={() => setActiveTab('teachers')}
+                adminUsers={adminUsers}
                 onAddAdminUser={handleAddAdminUser}
                 onRemoveAdminUser={handleRemoveAdminUser}
-                onUpdateTeacherAssignment={handleUpdateTeacherAssignment}
-                onRemoveSchoolMember={handleRemoveMember}
               />
             )}
         </motion.div>

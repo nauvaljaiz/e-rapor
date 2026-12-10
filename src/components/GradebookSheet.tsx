@@ -120,8 +120,8 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   }, [schoolRombels, assignedRombels, activeGradeLevel]);
 
   const availableSubjects = useMemo(
-    () => (isAdmin ? subjects : getSubjectsForRombel(selectedRombel, subjects)),
-    [isAdmin, selectedRombel, subjects],
+    () => getSubjectsForRombel(selectedRombel, subjects),
+    [selectedRombel, subjects],
   );
 
   const activeSubject: SubjectInfo | null = useMemo(() => {
@@ -937,14 +937,18 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             <h2 className="text-base font-semibold text-slate-900">
               {!isAdmin && isSignedIn
                 ? 'Belum ada mata pelajaran tanggung jawab untuk akun Anda.'
-                : selectedRombel
-                  ? `Rombel ${selectedRombel} atau mata pelajaran ini belum ditetapkan sebagai tanggung jawab mengajar.`
-                  : 'Belum ada mata pelajaran aktif yang ditetapkan.'}
+                : selectedRombel && availableSubjects.length === 0
+                  ? `Belum ada mata pelajaran untuk Rombel ${selectedRombel}.`
+                  : selectedRombel
+                    ? `Rombel ${selectedRombel} atau mata pelajaran ini belum ditetapkan sebagai tanggung jawab mengajar.`
+                    : 'Belum ada mata pelajaran aktif yang ditetapkan.'}
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
               {!isAdmin && isSignedIn
                 ? `Akun Anda sudah otomatis masuk ke sekolah ini (${students.length} siswa tersinkron). Anda dapat membuat mata pelajaran tanggung jawab Anda sendiri atau menunggu Admin menugaskannya di Panel Admin.`
-                : 'Guru hanya dapat mengisi nilai pada mapel dan kelas yang ditugaskan. Atur daftar mata pelajaran untuk mulai mengisi nilai.'}
+                : selectedRombel && availableSubjects.length === 0
+                  ? `Nilai hanya dapat diisi untuk kelas yang sudah memiliki mata pelajaran aktif. Tambahkan Rombel ${selectedRombel} pada pengaturan mapel terlebih dahulu.`
+                  : 'Guru hanya dapat mengisi nilai pada mapel dan kelas yang ditugaskan. Atur daftar mata pelajaran untuk mulai mengisi nilai.'}
             </p>
             <div className="pt-1 flex justify-center">
               <button

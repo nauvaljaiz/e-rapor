@@ -436,11 +436,13 @@ test('Admin mode unlocks editing across all rombels and builds cross-subject led
     },
   ];
 
-  // Teacher (non-admin) is restricted to assigned rombels; Admin can edit any subject in any rombel
+  // Both teachers and Admin can only edit grades for subjects assigned to that rombel
   assert.equal(canEditSubjectGrade('ipas', '1A', subjects, false), false);
-  assert.equal(canEditSubjectGrade('ipas', '1A', subjects, true), true);
+  assert.equal(canEditSubjectGrade('ipas', '1A', subjects, true), false);
+  assert.equal(canEditSubjectGrade('ipas', '4A', subjects, true), true);
   assert.equal(canEditSubjectGrade('mtk', '4A', subjects, false), false);
-  assert.equal(canEditSubjectGrade('mtk', '4A', subjects, true), true);
+  assert.equal(canEditSubjectGrade('mtk', '4A', subjects, true), false);
+  assert.equal(canEditSubjectGrade('mtk', '1A', subjects, true), true);
 
   // Admin rombels combine student rombels and subject rombels sorted naturally
   assert.deepEqual(getEffectiveAdminRombels(students, subjects), ['1A', '4A']);
@@ -524,10 +526,11 @@ test('regular teachers only see and edit grades for their assigned subjects and 
   assert.equal(canEditSubjectGrade('pjok', '2A', subjects, false, pjokTeacher), false);
   assert.equal(canEditSubjectGrade('mtk', '1A', subjects, false, pjokTeacher), false);
 
-  // Admin always sees and edits all subjects and grades
+  // Admin sees all configured subjects, but can only edit grades in rombels assigned to that subject
   assert.equal(filterSubjectsForTeacher(subjects, true, newTeacher).length, 2);
   assert.equal(Object.keys(filterGradesForTeacher(grades, true, newTeacher)).length, 3);
   assert.equal(canEditSubjectGrade('mtk', '1A', subjects, true, newTeacher), true);
+  assert.equal(canEditSubjectGrade('mtk', '3A', subjects, true, newTeacher), false);
 });
 
 test('teachers can manage and grade subjects they authored, and students sort alphabetically per class', () => {

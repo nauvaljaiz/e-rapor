@@ -1038,7 +1038,7 @@ export async function saveCloudStudent(targetSchoolIdRaw: string, student: Stude
     } else {
       await updateDoc(ref, {
         nis: sanitizeId(student.nis).slice(0, 32),
-        ...(student.nik ? { nik: student.nik.trim().slice(0, 40) } : {}),
+        ...(student.nik !== undefined ? { nik: student.nik.trim().slice(0, 40) } : {}),
         name: student.name.trim().slice(0, 120),
         gender: student.gender,
         rombel: student.rombel,
