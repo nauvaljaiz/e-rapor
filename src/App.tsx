@@ -6,7 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradebookSheet } from './components/GradebookSheet';
 import { RaporPreviewView } from './components/RaporPreviewView';
 import { StudentsAndSettingsView } from './components/StudentsAndSettingsView';
-import { SubjectSetupModal } from './components/SubjectSetupModal';
+import { SubjectSetupPage } from './components/SubjectSetupPage';
 import {
   addCloudAdmin,
   checkIsAdminUser,
@@ -69,7 +69,7 @@ import {
   type ParsedCsvRow,
 } from './utils/grading';
 
-type ActiveTab = 'gradebook' | 'rapor' | 'settings' | 'admin';
+type ActiveTab = 'gradebook' | 'subjects' | 'rapor' | 'settings' | 'admin';
 
 function persistLocalWorkspaceForSession(
   next: RaporWorkspaceState,
@@ -129,7 +129,6 @@ function AppShell() {
   const [authReady, setAuthReady] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
-  const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
 
   const [isAdmin, setIsAdmin] = useState(false);
   const [activeSchoolId, setActiveSchoolId] = useState<string>('');
@@ -291,7 +290,8 @@ function AppShell() {
         overrides.subjects.length === 0 &&
         !localStorage.getItem(getTeacherSetupFlagKey(currentUser.uid))
       ) {
-        setIsSubjectModalOpen(true);
+        localStorage.setItem(getTeacherSetupFlagKey(currentUser.uid), '1');
+        setActiveTab('subjects');
       }
     }
 
@@ -640,14 +640,6 @@ function AppShell() {
         throw err;
       }
     }
-    setIsSubjectModalOpen(false);
-  };
-
-  const handleCloseSubjectModal = () => {
-    if (user && user.emailVerified && (!activeSchoolId || activeSchoolId === user.uid)) {
-      localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
-    }
-    setIsSubjectModalOpen(false);
   };
 
   const handleUpdateGrade = (updated: StudentSubjectGrade) => {
@@ -1082,6 +1074,17 @@ function AppShell() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('subjects')}
+              className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'subjects'
+                  ? 'border-sky-800 text-sky-900 font-semibold'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Atur Mapel
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('rapor')}
               className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'rapor'
@@ -1149,6 +1152,17 @@ function AppShell() {
             }`}
           >
             Input Nilai
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('subjects')}
+            className={`flex-1 py-2.5 text-center border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === 'subjects'
+                ? 'border-sky-800 text-sky-900 font-semibold'
+                : 'border-transparent text-slate-600'
+            }`}
+          >
+            Atur Mapel
           </button>
           <button
             type="button"
@@ -1254,12 +1268,26 @@ function AppShell() {
               setSelectedStudentId(studentId);
               setActiveTab('rapor');
             }}
-            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
+            onOpenSubjectModal={() => setActiveTab('subjects')}
             onOpenSettings={() => setActiveTab('settings')}
             isAdmin={verifiedAdmin || !isSignedIn}
             isSignedIn={isSignedIn}
             currentMember={isSignedIn ? currentMember : null}
             currentUserUid={user?.uid}
+          />
+        )}
+
+        {activeTab === 'subjects' && (
+          <SubjectSetupPage
+            subjects={workspace.subjects}
+            allExistingSubjectIds={workspace.subjects.map((s) => s.id)}
+            availableRombels={schoolRombels}
+            isTeacherSignedIn={Boolean(user && user.emailVerified)}
+            isAdmin={verifiedAdmin || !isSignedIn}
+            currentUserUid={user?.uid}
+            teacherName={user?.displayName || user?.email}
+            onBackToGradebook={() => setActiveTab('gradebook')}
+            onSaveSubjects={handleSaveSubjects}
           />
         )}
 
@@ -1296,7 +1324,7 @@ function AppShell() {
             onImportXlsxStudents={handleImportXlsxStudents}
             onUpdateConfig={handleUpdateConfig}
             onUpdateSchool={handleUpdateSchool}
-            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
+            onOpenSubjectModal={() => setActiveTab('subjects')}
             onResetDemoData={handleResetDemo}
             isAdmin={verifiedAdmin || !isSignedIn}
             currentUserUid={user?.uid}
@@ -1330,7 +1358,7 @@ function AppShell() {
               setSelectedStudentId(null);
               setActiveTab('gradebook');
             }}
-            onOpenSubjectModal={() => setIsSubjectModalOpen(true)}
+            onOpenSubjectModal={() => setActiveTab('subjects')}
             onOpenSettings={() => setActiveTab('settings')}
             onAddAdminUser={handleAddAdminUser}
             onRemoveAdminUser={handleRemoveAdminUser}
@@ -1339,19 +1367,6 @@ function AppShell() {
           />
         )}
       </main>
-
-      <SubjectSetupModal
-        isOpen={isSubjectModalOpen}
-        subjects={workspace.subjects}
-        allExistingSubjectIds={workspace.subjects.map((s) => s.id)}
-        availableRombels={schoolRombels}
-        isTeacherSignedIn={Boolean(user && user.emailVerified)}
-        isAdmin={verifiedAdmin || !isSignedIn}
-        currentUserUid={user?.uid}
-        teacherName={user?.displayName || user?.email}
-        onClose={handleCloseSubjectModal}
-        onSaveSubjects={handleSaveSubjects}
-      />
     </div>
   );
 }
