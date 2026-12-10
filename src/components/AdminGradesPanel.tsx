@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
-  CheckCircle2,
+  BookOpen,
+  Check,
   RefreshCw,
+  Save,
   Search,
   ShieldCheck,
   Trash2,
@@ -13,20 +15,24 @@ import type {
   AdminUserRecord,
   GradingConfig,
   RombelId,
-  SchoolWorkspaceSummary,
+  SchoolMemberRecord,
   Semester,
   Student,
   StudentSubjectGrade,
   SubjectInfo,
 } from '../types/rapor';
 import {
+  applyKktpScoreUpdate,
   buildAdminLedgerRows,
+  calculateAverage,
   clampAttendanceCount,
   clampScore,
   computeGradeSummary,
   getEffectiveAdminRombels,
+  getKktpScoresForTp,
   getSlmKeys,
   getTpKeys,
+  normalizeTpKktpCounts,
   resolveSubjectForRombel,
   type AdminLedgerCell,
 } from '../utils/grading';
@@ -34,47 +40,55 @@ import {
 interface AdminGradesPanelProps {
   currentUserUid: string;
   currentUserEmail: string;
-  activeSchoolId: string;
-  cloudSchools: SchoolWorkspaceSummary[];
-  isSwitchingSchool: boolean;
+  schoolName: string;
+  schoolRombels: RombelId[];
+  isRefreshingMembers: boolean;
   adminUsers: AdminUserRecord[];
+  schoolMembers: SchoolMemberRecord[];
   students: Student[];
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
   config: GradingConfig;
   selectedSemester: Semester;
   onChangeSemester: (semester: Semester) => void;
-  onSwitchSchool: (schoolId: string) => void;
-  onRefreshSchools: () => void;
+  onRefreshMembers: () => void;
   onUpdateGrade: (updated: StudentSubjectGrade) => void;
   onOpenInGradebook: (rombel: RombelId, subjectId: string) => void;
   onOpenSubjectModal: () => void;
   onOpenSettings: () => void;
   onAddAdminUser: (uid: string, email: string, displayName: string) => Promise<void>;
   onRemoveAdminUser: (uid: string) => Promise<void>;
+  onUpdateTeacherAssignment: (
+    memberUid: string,
+    assignedSubjectIds: string[],
+    assignedRombels: RombelId[],
+  ) => Promise<void>;
+  onRemoveSchoolMember: (uid: string) => Promise<void>;
 }
 
 export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   currentUserUid,
   currentUserEmail,
-  activeSchoolId,
-  cloudSchools,
-  isSwitchingSchool,
+  schoolName,
+  schoolRombels,
+  isRefreshingMembers,
   adminUsers,
+  schoolMembers,
   students,
   subjects,
   grades,
   config,
   selectedSemester,
   onChangeSemester,
-  onSwitchSchool,
-  onRefreshSchools,
+  onRefreshMembers,
   onUpdateGrade,
   onOpenInGradebook,
   onOpenSubjectModal,
   onOpenSettings,
   onAddAdminUser,
   onRemoveAdminUser,
+  onUpdateTeacherAssignment,
+  onRemoveSchoolMember,
 }) => {
   const [rombelFilter, setRombelFilter] = useState<RombelId | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,6 +103,15 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   const [adminFormStatus, setAdminFormStatus] = useState<string | null>(null);
   const [adminFormError, setAdminFormError] = useState<string | null>(null);
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
+
+  const [memberDrafts, setMemberDrafts] = useState<
+    Record<string, { subjects: string[]; rombels: RombelId[] }>
+  >({});
+  const [savingMemberUid, setSavingMemberUid] = useState<string | null>(null);
+  const [memberStatus, setMemberStatus] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [pendingDeleteMember, setPendingDeleteMember] = useState<SchoolMemberRecord | null>(null);
+  const [pendingDeleteAdmin, setPendingDeleteAdmin] = useState<AdminUserRecord | null>(null);
 
   const allRombels = useMemo(
     () => getEffectiveAdminRombels(students, subjects),
@@ -117,11 +140,6 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     if (!cell) return null;
     return { student: row.student, cell };
   }, [editingTarget, ledgerRows]);
-
-  const activeWorkspaceMeta = useMemo(
-    () => cloudSchools.find((s) => s.schoolId === activeSchoolId) || null,
-    [cloudSchools, activeSchoolId],
-  );
 
   const ledgerStats = useMemo(() => {
     const totalStudents = ledgerRows.length;
@@ -176,9 +194,67 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     }
   };
 
+  const getDraftForMember = (m: SchoolMemberRecord) => {
+    return (
+      memberDrafts[m.uid] || {
+        subjects: m.assignedSubjectIds,
+        rombels: m.assignedRombels,
+      }
+    );
+  };
+
+  const toggleMemberSubject = (m: SchoolMemberRecord, subjectId: string) => {
+    const current = getDraftForMember(m);
+    const exists = current.subjects.includes(subjectId);
+    const nextSubjects = exists
+      ? current.subjects.filter((s) => s !== subjectId)
+      : [...current.subjects, subjectId];
+    setMemberDrafts((prev) => ({
+      ...prev,
+      [m.uid]: { ...current, subjects: nextSubjects },
+    }));
+  };
+
+  const toggleMemberRombel = (m: SchoolMemberRecord, rombel: RombelId) => {
+    const current = getDraftForMember(m);
+    const exists = current.rombels.includes(rombel);
+    const nextRombels = exists
+      ? current.rombels.filter((r) => r !== rombel)
+      : [...current.rombels, rombel];
+    setMemberDrafts((prev) => ({
+      ...prev,
+      [m.uid]: { ...current, rombels: nextRombels },
+    }));
+  };
+
+  const handleSaveMemberAssignment = async (m: SchoolMemberRecord) => {
+    const draft = getDraftForMember(m);
+    setSavingMemberUid(m.uid);
+    setMemberError(null);
+    setMemberStatus(null);
+    try {
+      await onUpdateTeacherAssignment(m.uid, draft.subjects, draft.rombels);
+      setMemberDrafts((prev) => {
+        const next = { ...prev };
+        delete next[m.uid];
+        return next;
+      });
+      setMemberStatus(
+        `Tanggung jawab mapel untuk ${m.displayName} (${draft.subjects.length} mapel) berhasil disimpan.`,
+      );
+    } catch {
+      setMemberError(`Gagal menyimpan tanggung jawab mapel untuk ${m.displayName}.`);
+    } finally {
+      setSavingMemberUid(null);
+    }
+  };
+
+  const teacherMembers = schoolMembers.filter((m) => m.role !== 'admin');
+  const poolRombels = schoolRombels.length > 0 ? schoolRombels : allRombels;
+
   return (
     <div className="space-y-5">
-      {/* Bagian 1: Workspace Akun Sekolah / Guru di Firestore */}
+      {/* Bagian 1: Kelola Akun Guru & Tanggung Jawab Mapel (1 Sekolah) */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
@@ -187,85 +263,223 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Panel Admin — Ruang Kerja Sekolah &amp; Akun Guru
+                Panel Admin — Kelola Guru &amp; Tanggung Jawab Mapel ({schoolName})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Login sebagai Admin ({currentUserEmail}). Pilih ruang kerja akun untuk melihat dan mengedit seluruh nilai, siswa, dan mata pelajaran.
+                Login sebagai Admin ({currentUserEmail}). Setiap guru yang login otomatis sinkron dengan {students.length} siswa sekolah. Tetapkan mata pelajaran tanggung jawab masing-masing guru di bawah ini.
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={onRefreshSchools}
-            disabled={isSwitchingSchool}
+            onClick={onRefreshMembers}
+            disabled={isRefreshingMembers}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSwitchingSchool ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Muat Ulang Daftar Akun
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingMembers ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Muat Ulang Daftar Guru
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {cloudSchools.length === 0 ? (
-            <div className="sm:col-span-2 lg:col-span-3 p-4 border border-dashed border-slate-300 rounded-lg text-xs text-slate-500 text-center">
-              Belum ada ruang kerja sekolah tersinkron di Firestore selain ruang kerja aktif saat ini.
-            </div>
-          ) : (
-            cloudSchools.map((ws) => {
-              const isActive = ws.schoolId === activeSchoolId;
-              const isOwn = ws.schoolId === currentUserUid;
+        {memberStatus && (
+          <div
+            role="status"
+            className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-3.5 py-2 rounded-lg text-xs font-medium"
+          >
+            {memberStatus}
+          </div>
+        )}
+        {memberError && (
+          <div
+            role="alert"
+            className="bg-rose-50 border border-rose-200 text-rose-900 px-3.5 py-2 rounded-lg text-xs font-medium"
+          >
+            {memberError}
+          </div>
+        )}
+
+        {subjects.length === 0 ? (
+          <div className="p-4 border border-dashed border-amber-300 bg-amber-50/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <span className="text-amber-900">
+              Belum ada mata pelajaran aktif di sekolah ini. Tambahkan daftar mata pelajaran terlebih dahulu agar dapat ditugaskan ke guru.
+            </span>
+            <button
+              type="button"
+              onClick={onOpenSubjectModal}
+              className="px-3 py-1.5 font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
+            >
+              Atur Mata Pelajaran
+            </button>
+          </div>
+        ) : null}
+
+        {teacherMembers.length === 0 ? (
+          <div className="p-5 border border-dashed border-slate-300 rounded-lg text-xs text-slate-500 text-center space-y-1">
+            <p className="font-medium text-slate-700">Belum ada guru biasa yang masuk ke aplikasi.</p>
+            <p>
+              Saat guru login menggunakan akun Google mereka, akun mereka otomatis masuk dan muncul di sini untuk Anda tetapkan mata pelajaran tanggung jawabnya.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {teacherMembers.map((m) => {
+              const draft = getDraftForMember(m);
+              const isDirty =
+                draft.subjects.slice().sort().join(',') !==
+                  m.assignedSubjectIds.slice().sort().join(',') ||
+                draft.rombels.slice().sort().join(',') !==
+                  m.assignedRombels.slice().sort().join(',');
+              const isSaving = savingMemberUid === m.uid;
+
               return (
                 <div
-                  key={ws.schoolId}
-                  className={`p-3.5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
-                    isActive
-                      ? 'bg-sky-50/70 border-sky-700'
-                      : 'bg-slate-50/40 border-slate-200 hover:border-slate-300'
-                  }`}
+                  key={m.uid}
+                  className="border border-slate-200 rounded-xl p-4 bg-slate-50/40 space-y-3"
                 >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-900 truncate">
-                        {ws.schoolName}
-                      </span>
-                      {isActive && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 shrink-0">
-                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          Aktif
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          {m.displayName}
                         </span>
-                      )}
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                            m.assignedSubjectIds.length > 0
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {m.assignedSubjectIds.length > 0
+                            ? `${m.assignedSubjectIds.length} Mapel Ditugaskan`
+                            : 'Belum Ada Mapel'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 mt-0.5 truncate">
+                        {m.email ? `${m.email} · ` : ''}
+                        <span className="font-mono text-[11px] text-slate-400">UID: {m.uid}</span>
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-600 truncate">
-                      {ws.ownerName || (isOwn ? 'Akun Admin Utama' : 'Akun Guru')}
-                      {ws.ownerEmail ? ` · ${ws.ownerEmail}` : ''}
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!isDirty || isSaving}
+                        onClick={() => void handleSaveMemberAssignment(m)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                          isDirty
+                            ? 'bg-sky-800 text-white hover:bg-sky-900'
+                            : 'bg-white text-slate-400 border border-slate-200 cursor-default'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        {isSaving
+                          ? 'Menyimpan...'
+                          : isDirty
+                            ? 'Simpan Tanggung Jawab'
+                            : 'Tersimpan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteMember(m)}
+                        aria-label={`Hapus guru ${m.displayName}`}
+                        className="p-1.5 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 truncate">
-                      TA {ws.academicYear} · ID: {ws.schoolId}
+                  </div>
+                  {pendingDeleteMember?.uid === m.uid && (
+                    <div
+                      role="alertdialog"
+                      className="bg-rose-50 border border-rose-300 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="text-rose-950">
+                        Yakin ingin menghapus akun guru <span className="font-bold">{m.displayName}</span> dari daftar?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteMember(null)}
+                          className="px-2.5 py-1 font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const target = pendingDeleteMember;
+                            setPendingDeleteMember(null);
+                            await onRemoveSchoolMember(target.uid);
+                            setMemberStatus(`Akun guru ${target.displayName} berhasil dihapus.`);
+                          }}
+                          className="px-2.5 py-1 font-medium text-white bg-rose-700 rounded hover:bg-rose-800"
+                        >
+                          Ya, Hapus
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Pilih Mapel Tanggung Jawab */}
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+                      Mata Pelajaran Tanggung Jawab:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {subjects.map((sub) => {
+                        const checked = draft.subjects.includes(sub.id);
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => toggleMemberSubject(m, sub.id)}
+                            className={`px-2.5 py-1 text-xs rounded-lg border transition-colors ${
+                              checked
+                                ? 'bg-sky-800 text-white border-sky-800 font-medium'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            {sub.code} — {sub.shortName}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isActive || isSwitchingSchool}
-                    onClick={() => onSwitchSchool(ws.schoolId)}
-                    className={`w-full py-1.5 px-3 text-xs font-medium rounded-lg transition-colors ${
-                      isActive
-                        ? 'bg-sky-800 text-white opacity-90 cursor-default'
-                        : 'bg-white text-sky-900 border border-sky-300 hover:bg-sky-50'
-                    }`}
-                  >
-                    {isActive
-                      ? 'Sedang Dibuka'
-                      : isSwitchingSchool
-                        ? 'Memuat...'
-                        : 'Lihat & Edit Nilai Akun Ini'}
-                  </button>
+                  {/* Opsional: Batasi Kelas / Rombel */}
+                  {poolRombels.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-slate-600">
+                        Batas Kelas / Rombel (opsional — kosongkan agar mencakup semua kelas pada mapel di atas):
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {poolRombels.map((r) => {
+                          const checked = draft.rombels.includes(r);
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => toggleMemberRombel(m, r)}
+                              className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                                checked
+                                  ? 'bg-emerald-700 text-white border-emerald-700 font-semibold'
+                                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              {r}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </section>
 
       {/* Bagian 2: Leger & Editor Semua Nilai (Lintas Mapel) */}
@@ -276,7 +490,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
               Leger Semua Nilai Lintas Mata Pelajaran
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Ruang kerja: <span className="font-medium text-slate-800">{activeWorkspaceMeta?.schoolName || 'Ruang Kerja Aktif'}</span> · Klik sel nilai mana pun untuk mengedit seluruh komponen nilai (Absensi, Keaktifan, Sikap, TP, SLM, dan SAS).
+              Sekolah: <span className="font-medium text-slate-800">{schoolName}</span> · Klik sel nilai mana pun untuk melihat atau mengedit seluruh komponen nilai (Absensi, Keaktifan, Sikap, TP, SLM, dan SAS).
             </p>
           </div>
 
@@ -552,7 +766,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                 {adm.uid !== currentUserUid && (
                   <button
                     type="button"
-                    onClick={() => void onRemoveAdminUser(adm.uid)}
+                    onClick={() => setPendingDeleteAdmin(adm)}
                     aria-label={`Cabut akses admin ${adm.email}`}
                     className="p-1.5 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors shrink-0"
                   >
@@ -561,6 +775,37 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                 )}
               </div>
             ))}
+            {pendingDeleteAdmin && (
+              <div
+                role="alertdialog"
+                className="px-3.5 py-2.5 bg-rose-50 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <span className="text-rose-950">
+                  Yakin cabut akses Admin untuk <span className="font-bold">{pendingDeleteAdmin.email}</span>?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteAdmin(null)}
+                    className="px-2.5 py-1 font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const target = pendingDeleteAdmin;
+                      setPendingDeleteAdmin(null);
+                      await onRemoveAdminUser(target.uid);
+                      setAdminFormStatus(`Akses Admin ${target.email} telah dicabut.`);
+                    }}
+                    className="px-2.5 py-1 font-medium text-white bg-rose-700 rounded hover:bg-rose-800"
+                  >
+                    Ya, Cabut
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <form
@@ -643,21 +888,50 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
 }) => {
   const resolved = resolveSubjectForRombel(cell.subject, student.rombel);
   const tpKeys = getTpKeys(resolved.tpCount);
+  const tpKktpCounts = normalizeTpKktpCounts(resolved.tpKktpCounts, tpKeys.length);
   const slmKeys = getSlmKeys(resolved.slmCount);
-  const record = cell.record;
+  const [draftRecord, setDraftRecord] = useState<StudentSubjectGrade>(cell.record);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorSaved, setEditorSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftRecord(cell.record);
+    setEditorError(null);
+    setEditorSaved(null);
+  }, [cell.record]);
+
+  const record = draftRecord;
   const summary = computeGradeSummary(student.name, resolved, record, config);
 
   const updateAtt = (field: 'sakit' | 'ijin' | 'alfa', raw: string) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 365 || !Number.isInteger(n)) {
+        setEditorError(`Absensi ${field} harus bilangan bulat 0–365.`);
+        return;
+      }
+    }
+    setEditorError(null);
+    setEditorSaved(null);
     const val = raw === '' ? 0 : clampAttendanceCount(Number(raw));
-    onChange({
+    setDraftRecord({
       ...record,
       attendance: { ...record.attendance, [field]: val },
     });
   };
 
   const updatePart = (field: 'keaktifan' | 'sikap', raw: string) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
+        setEditorError(`Nilai ${field} harus bilangan bulat 0–100.`);
+        return;
+      }
+    }
+    setEditorError(null);
+    setEditorSaved(null);
     const val = raw === '' ? null : clampScore(Number(raw));
-    onChange({
+    setDraftRecord({
       ...record,
       participation: {
         ...(record.participation || { keaktifan: null, sikap: null }),
@@ -666,20 +940,52 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
     });
   };
 
-  const updateTp = (field: `tp${number}`, raw: string) => {
+  const updateKktp = (field: `tp${number}`, kktpIdx: number, kktpCount: number, raw: string) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
+        setEditorError(
+          `Nilai ${field.toUpperCase()} KKTP ${kktpIdx + 1} harus bilangan bulat 0–100.`,
+        );
+        return;
+      }
+    }
+    setEditorError(null);
+    setEditorSaved(null);
     const val = raw === '' ? null : clampScore(Number(raw));
-    onChange({
+    const next = applyKktpScoreUpdate(record, field, kktpIdx, kktpCount, val);
+    setDraftRecord({
       ...record,
-      formative: { ...record.formative, [field]: val },
+      formative: next.formative,
+      kktpScores: next.kktpScores,
     });
   };
 
   const updateSlm = (field: `slm${number}` | 'sas', raw: string) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
+        setEditorError(`Nilai ${field.toUpperCase()} harus bilangan bulat 0–100.`);
+        return;
+      }
+    }
+    setEditorError(null);
+    setEditorSaved(null);
     const val = raw === '' ? null : clampScore(Number(raw));
-    onChange({
+    setDraftRecord({
       ...record,
       summative: { ...record.summative, [field]: val },
     });
+  };
+
+  const handleSaveInline = () => {
+    if ((record.customDescription || '').length > 500) {
+      setEditorError('Deskripsi kustom maksimal 500 karakter.');
+      return;
+    }
+    setEditorError(null);
+    onChange(record);
+    setEditorSaved(`Nilai ${student.name} (${cell.subject.code}) berhasil divalidasi & disimpan.`);
   };
 
   return (
@@ -766,27 +1072,51 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
           </div>
         </div>
 
-        {/* Asesmen Formatif (TP) */}
+        {/* Asesmen Formatif (TP & KKTP) */}
         <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-slate-800">Asesmen Formatif ({resolved.tpCount} TP)</span>
             <span className="font-mono text-sky-800 font-semibold">Rata: {summary.rataFormatif ?? '—'}</span>
           </div>
-          <div className="grid grid-cols-4 gap-2">
-            {tpKeys.map((field, idx) => (
-              <div key={field}>
-                <label className="block text-[11px] text-slate-500 mb-1">TP {idx + 1}</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  placeholder="-"
-                  value={record.formative[field] ?? ''}
-                  onChange={(e) => updateTp(field, e.target.value)}
-                  className="w-full h-8 px-1.5 text-center font-mono tabular-nums bg-white border border-slate-300 rounded"
-                />
-              </div>
-            ))}
+          <div className="space-y-2">
+            {tpKeys.map((field, idx) => {
+              const count = tpKktpCounts[idx] ?? 1;
+              const kktpVals = getKktpScoresForTp(record, field, count);
+              const tpAvg = calculateAverage(kktpVals);
+              return (
+                <div key={field} className="bg-slate-50/70 border border-slate-200/80 rounded p-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      TP {idx + 1} ({count} KKTP)
+                    </span>
+                    {count > 1 && (
+                      <span className="text-[11px] font-mono text-sky-800 font-semibold">
+                        Rata TP: {tpAvg ?? '—'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {kktpVals.map((val, kIdx) => (
+                      <div key={kIdx}>
+                        <label className="block text-[10px] text-slate-500 mb-0.5">
+                          KKTP {kIdx + 1}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          placeholder="-"
+                          value={val ?? ''}
+                          aria-label={`TP ${idx + 1} KKTP ${kIdx + 1} - ${student.name}`}
+                          onChange={(e) => updateKktp(field, kIdx, count, e.target.value)}
+                          className="w-full h-7 px-1 text-center font-mono tabular-nums text-xs bg-white border border-slate-300 rounded"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -837,14 +1167,35 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
           maxLength={500}
           value={record.customDescription || ''}
           placeholder={summary.deskripsi}
-          onChange={(e) =>
-            onChange({
+          onChange={(e) => {
+            setEditorSaved(null);
+            setDraftRecord({
               ...record,
               customDescription: e.target.value,
-            })
-          }
+            });
+          }}
           className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
         />
+      </div>
+      {editorError && (
+        <div role="alert" className="text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 px-3 py-2 rounded-lg">
+          {editorError}
+        </div>
+      )}
+      {editorSaved && (
+        <div role="status" className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+          {editorSaved}
+        </div>
+      )}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={handleSaveInline}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+        >
+          <Save className="w-3.5 h-3.5" aria-hidden="true" />
+          Simpan Nilai
+        </button>
       </div>
     </div>
   );

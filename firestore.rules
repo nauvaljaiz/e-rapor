@@ -51,22 +51,90 @@ service cloud.firestore {
       );
     }
 
+    function isPrimarySchool(schoolId) {
+      return schoolId == 'main_school';
+    }
+
     function isSchoolOwner(schoolId) {
+      let schoolPath = /databases/$(database)/documents/schools/$(schoolId);
       return isVerified() &&
-        exists(/databases/$(database)/documents/schools/$(schoolId)) &&
-        get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == request.auth.uid;
+        exists(schoolPath) &&
+        get(schoolPath).data.ownerId == request.auth.uid;
     }
 
     function isSchoolMember(schoolId) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
       return isVerified() && (
-        isSchoolOwner(schoolId) ||
-        exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid))
+        exists(memberPath) ||
+        isSchoolOwner(schoolId)
+      );
+    }
+
+    function isTeacherAssignedToSubject(schoolId, subjectId) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      let hasMember = exists(memberPath);
+      let member = hasMember ? get(memberPath).data : {};
+      return hasMember && (
+        ('role' in member && member.role == 'admin') ||
+        ('assignedSubjectIds' in member && subjectId in member.assignedSubjectIds)
+      );
+    }
+
+    function isTeacherAssignedToRombel(schoolId, rombel) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      let hasMember = exists(memberPath);
+      let member = hasMember ? get(memberPath).data : {};
+      return hasMember && (
+        ('role' in member && member.role == 'admin') ||
+        !('assignedRombels' in member) ||
+        member.assignedRombels.size() == 0 ||
+        rombel in member.assignedRombels
+      );
+    }
+
+    function hasAnyAssignedSubject(schoolId) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      let hasMember = exists(memberPath);
+      let member = hasMember ? get(memberPath).data : {};
+      return hasMember && (
+        ('role' in member && member.role == 'admin') ||
+        ('assignedSubjectIds' in member && member.assignedSubjectIds.size() > 0)
+      );
+    }
+
+    function isSubjectAuthor(schoolId, subjectId) {
+      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
+      return exists(subjectPath) &&
+        get(subjectPath).data.authorId == request.auth.uid;
+    }
+
+    function isTeacherResponsibleForSubject(schoolId, subjectId) {
+      return isSubjectAuthor(schoolId, subjectId) || isTeacherAssignedToSubject(schoolId, subjectId);
+    }
+
+    function canTeacherAccessSubjectGrade(schoolId, subjectId, rombel) {
+      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
+      let hasSubject = exists(subjectPath);
+      let subj = hasSubject ? get(subjectPath).data : {};
+      let rombelOk = !hasSubject || ('rombels' in subj && rombel in subj.rombels);
+      let authorOk = hasSubject && ('authorId' in subj) && subj.authorId == request.auth.uid;
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      let hasMember = exists(memberPath);
+      let member = hasMember ? get(memberPath).data : {};
+      let memberIsAdmin = 'role' in member && member.role == 'admin';
+      let memberSubjectOk = memberIsAdmin || ('assignedSubjectIds' in member && subjectId in member.assignedSubjectIds);
+      let memberRombelOk = memberIsAdmin || !('assignedRombels' in member) || member.assignedRombels.size() == 0 || rombel in member.assignedRombels;
+      return rombelOk && hasMember && (
+        !isPrimarySchool(schoolId) ||
+        authorOk ||
+        (memberSubjectOk && memberRombelOk)
       );
     }
 
     function isSubjectRombelAuthorized(schoolId, subjectId, rombel) {
-      return !exists(/databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId)) ||
-        rombel in get(/databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId)).data.rombels;
+      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
+      return !exists(subjectPath) ||
+        rombel in get(subjectPath).data.rombels;
     }
 
     // --- Validation Blueprints ---
@@ -125,11 +193,47 @@ service cloud.firestore {
 
     function isValidSchoolMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt']) &&
-      data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt']) &&
+      data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'role',
+        'assignedSubjectIds', 'assignedRombels', 'inviteId',
+        'createdAt', 'updatedAt'
+      ]) &&
       isValidId(data.uid) &&
+      (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
       data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
       (data.role == 'admin' || data.role == 'teacher') &&
+      (!('assignedSubjectIds' in data) || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 50)) &&
+      (!('assignedRombels' in data) || (data.assignedRombels is list && data.assignedRombels.size() <= 60)) &&
+      (!('inviteId' in data) || isValidId(data.inviteId)) &&
+      data.createdAt is timestamp &&
+      (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidUserWorkspace(data) {
+      return data.keys().hasAll(['uid', 'schoolId', 'role', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'schoolId', 'role', 'updatedBy', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      isValidId(data.schoolId) &&
+      (data.role == 'admin' || data.role == 'teacher') &&
+      isValidId(data.updatedBy) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolInvite(data) {
+      return data.keys().hasAll(['email', 'schoolId', 'schoolName', 'role', 'invitedBy', 'createdAt']) &&
+      data.keys().hasOnly(['email', 'schoolId', 'schoolName', 'role', 'invitedBy', 'createdAt']) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+      isValidId(data.schoolId) &&
+      data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 120 &&
+      (data.role == 'admin' || data.role == 'teacher') &&
+      isValidId(data.invitedBy) &&
       data.createdAt is timestamp;
+    }
+
+    function isEmailInviteOwner(emailVal) {
+      return 'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        emailVal == request.auth.token.email.lower();
     }
 
     function isValidStudent(data) {
@@ -159,6 +263,7 @@ service cloud.firestore {
         'sakit', 'ijin', 'alfa',
         'keaktifan', 'sikap',
         'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
+        'kktpScores',
         'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
         'sts', 'sas',
         'customDescription', 'authorId', 'updatedBy', 'createdAt', 'updatedAt'
@@ -192,6 +297,7 @@ service cloud.firestore {
       (!('slm8' in data) || isValidOptionalScore(data.slm8)) &&
       (!('sts' in data) || isValidOptionalScore(data.sts)) &&
       isValidOptionalScore(data.sas) &&
+      (!('kktpScores' in data) || (data.kktpScores is map && data.kktpScores.size() <= 10 && data.kktpScores.keys().hasOnly(['tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10']))) &&
       data.customDescription is string && data.customDescription.size() <= 500 &&
       isValidId(data.authorId) &&
       (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
@@ -207,7 +313,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'code', 'name', 'shortName', 'teacherName', 'rombels',
-        'tpCount', 'slmCount', 'tpLabels', 'gradeConfigs', 'sortOrder',
+        'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'gradeConfigs', 'sortOrder',
         'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.code is string && data.code.size() >= 1 && data.code.size() <= 16 &&
@@ -218,6 +324,7 @@ service cloud.firestore {
       data.tpCount is int && data.tpCount >= 1 && data.tpCount <= 10 &&
       data.slmCount is int && data.slmCount >= 0 && data.slmCount <= 8 &&
       data.tpLabels is list && data.tpLabels.size() <= 10 && (data.tpLabels.size() == 0 || data.tpLabels[0] is string) &&
+      (!('tpKktpCounts' in data) || (data.tpKktpCounts is list && data.tpKktpCounts.size() <= 10 && (data.tpKktpCounts.size() == 0 || (data.tpKktpCounts[0] is int && data.tpKktpCounts[0] >= 1 && data.tpKktpCounts[0] <= 8)))) &&
       (!('gradeConfigs' in data) || (data.gradeConfigs is map && data.gradeConfigs.size() <= 6 && data.gradeConfigs.keys().hasOnly(['1', '2', '3', '4', '5', '6']))) &&
       data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 200 &&
       isValidId(data.authorId) &&
@@ -276,7 +383,7 @@ service cloud.firestore {
     // --- Collection Rules ---
     match /schools/{schoolId} {
       allow get: if isValidId(schoolId) && isVerified() && (
-        schoolId == request.auth.uid || isSchoolMember(schoolId) || isAdmin()
+        isPrimarySchool(schoolId) || schoolId == request.auth.uid || isSchoolMember(schoolId) || isAdmin()
       );
       allow list: if isVerified() && (
         existing().ownerId == request.auth.uid || isAdmin()
@@ -319,16 +426,47 @@ service cloud.firestore {
           isValidSchoolMember(incoming()) &&
           incoming().uid == memberId &&
           incoming().createdAt == request.time &&
-          (isSchoolOwner(schoolId) || isAdmin());
+          (
+            isSchoolOwner(schoolId) ||
+            isAdmin() ||
+            (
+              isPrimarySchool(schoolId) &&
+              request.auth.uid == memberId &&
+              incoming().role == 'teacher' &&
+              (!('assignedSubjectIds' in incoming()) || incoming().assignedSubjectIds.size() == 0) &&
+              (!('assignedRombels' in incoming()) || incoming().assignedRombels.size() == 0)
+            ) ||
+            (
+              request.auth.uid == memberId &&
+              'inviteId' in incoming() &&
+              isValidId(incoming().inviteId) &&
+              exists(/databases/$(database)/documents/invites/$(incoming().inviteId)) &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.schoolId == schoolId &&
+              isEmailInviteOwner(get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.email) &&
+              incoming().role == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role
+            )
+          );
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(memberId) &&
           isValidSchoolMember(incoming()) &&
-          (isSchoolOwner(schoolId) || isAdmin()) &&
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
+          (
+            (
+              (isSchoolOwner(schoolId) || isAdmin()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'email', 'role', 'assignedSubjectIds', 'assignedRombels', 'updatedAt'
+              ])
+            ) ||
+            (
+              isPrimarySchool(schoolId) &&
+              request.auth.uid == memberId &&
+              incoming().role == existing().role &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+            )
+          );
 
         allow delete: if isValidId(schoolId) && isValidId(memberId) && (isSchoolOwner(schoolId) || isAdmin());
       }
@@ -344,19 +482,20 @@ service cloud.firestore {
           incoming().authorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isSchoolMember(schoolId) || isAdmin());
+          (isAdmin() || isSchoolOwner(schoolId) || (!isPrimarySchool(schoolId) && isSchoolMember(schoolId)));
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(studentId) &&
           isValidStudent(incoming()) &&
-          (isSchoolMember(schoolId) || isAdmin()) &&
+          (isAdmin() || isSchoolOwner(schoolId) || (!isPrimarySchool(schoolId) && isSchoolMember(schoolId))) &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nik', 'name', 'gender', 'rombel', 'updatedAt']);
 
-        allow delete: if isValidId(schoolId) && isValidId(studentId) && (isSchoolMember(schoolId) || isAdmin());
+        allow delete: if isValidId(schoolId) && isValidId(studentId) &&
+          (isAdmin() || isSchoolOwner(schoolId) || (!isPrimarySchool(schoolId) && isSchoolMember(schoolId)));
       }
 
       match /subjects/{subjectId} {
@@ -370,27 +509,53 @@ service cloud.firestore {
           incoming().authorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isSchoolMember(schoolId) || isAdmin());
+          (isAdmin() || isSchoolOwner(schoolId) || isSchoolMember(schoolId));
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(subjectId) &&
           isValidSubjectConfig(incoming()) &&
-          (isSchoolMember(schoolId) || isAdmin()) &&
+          (
+            isAdmin() ||
+            isSchoolOwner(schoolId) ||
+            (isSchoolMember(schoolId) && (!isPrimarySchool(schoolId) || existing().authorId == request.auth.uid))
+          ) &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'code', 'name', 'shortName', 'teacherName', 'rombels',
-            'tpCount', 'slmCount', 'tpLabels', 'gradeConfigs', 'sortOrder', 'updatedAt'
+            'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'gradeConfigs', 'sortOrder', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidId(subjectId) && (isSchoolMember(schoolId) || isAdmin());
+        allow delete: if isValidId(schoolId) && isValidId(subjectId) && (
+          isAdmin() ||
+          isSchoolOwner(schoolId) ||
+          (isSchoolMember(schoolId) && (!isPrimarySchool(schoolId) || existing().authorId == request.auth.uid))
+        );
       }
 
       match /grades/{gradeId} {
-        allow get: if isValidId(schoolId) && isValidId(gradeId) && (isSchoolMember(schoolId) || isAdmin());
-        allow list: if isValidId(schoolId) && (isSchoolMember(schoolId) || isAdmin());
+        allow get: if isValidId(schoolId) && isValidId(gradeId) && (
+          isAdmin() ||
+          isSchoolOwner(schoolId) ||
+          (
+            isSchoolMember(schoolId) &&
+            (
+              !isPrimarySchool(schoolId) ||
+              resource == null ||
+              canTeacherAccessSubjectGrade(schoolId, existing().subjectId, existing().rombel)
+            )
+          )
+        );
+        allow list: if isValidId(schoolId) && (
+          isAdmin() ||
+          isSchoolOwner(schoolId) ||
+          (
+            isSchoolMember(schoolId) &&
+            (!isPrimarySchool(schoolId) || isTeacherResponsibleForSubject(schoolId, existing().subjectId))
+          )
+        );
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
@@ -400,15 +565,21 @@ service cloud.firestore {
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isSchoolMember(schoolId) || isAdmin()) &&
-          (isAdmin() || isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel));
+          (
+            isAdmin() ||
+            isSchoolOwner(schoolId) ||
+            canTeacherAccessSubjectGrade(schoolId, incoming().subjectId, incoming().rombel)
+          );
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
-          (isSchoolMember(schoolId) || isAdmin()) &&
-          (isAdmin() || isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel)) &&
+          (
+            isAdmin() ||
+            isSchoolOwner(schoolId) ||
+            canTeacherAccessSubjectGrade(schoolId, existing().subjectId, existing().rombel)
+          ) &&
           incoming().authorId == existing().authorId &&
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == existing().createdAt &&
@@ -417,6 +588,7 @@ service cloud.firestore {
             'sakit', 'ijin', 'alfa',
             'keaktifan', 'sikap',
             'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
+            'kktpScores',
             'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
             'sts', 'sas',
             'customDescription', 'updatedBy', 'updatedAt'
@@ -426,8 +598,12 @@ service cloud.firestore {
       }
 
       match /notes/{noteId} {
-        allow get: if isValidId(schoolId) && isValidId(noteId) && (isSchoolMember(schoolId) || isAdmin());
-        allow list: if isValidId(schoolId) && (isSchoolMember(schoolId) || isAdmin());
+        allow get: if isValidId(schoolId) && isValidId(noteId) && (
+          isAdmin() || isSchoolOwner(schoolId) || isSchoolMember(schoolId)
+        );
+        allow list: if isValidId(schoolId) && (
+          isAdmin() || isSchoolOwner(schoolId) || isSchoolMember(schoolId)
+        );
 
         allow create: if isVerified() &&
           isValidId(schoolId) &&
@@ -437,13 +613,13 @@ service cloud.firestore {
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isSchoolMember(schoolId) || isAdmin());
+          (isAdmin() || isSchoolOwner(schoolId) || (isSchoolMember(schoolId) && (!isPrimarySchool(schoolId) || isTeacherAssignedToRombel(schoolId, incoming().rombel))));
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(noteId) &&
           isValidRaporNote(incoming()) &&
-          (isSchoolMember(schoolId) || isAdmin()) &&
+          (isAdmin() || isSchoolOwner(schoolId) || (isSchoolMember(schoolId) && (!isPrimarySchool(schoolId) || isTeacherAssignedToRombel(schoolId, existing().rombel)))) &&
           incoming().authorId == existing().authorId &&
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == existing().createdAt &&
@@ -454,6 +630,54 @@ service cloud.firestore {
 
         allow delete: if isValidId(schoolId) && isValidId(noteId) && (isSchoolOwner(schoolId) || isAdmin());
       }
+    }
+
+    // --- Shared School Workspace Links & Email Invites ---
+    match /userWorkspaces/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (
+        request.auth.uid == uid || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create, update: if isValidId(uid) && isVerified() &&
+        isValidUserWorkspace(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          isSchoolOwner(incoming().schoolId) ||
+          (request.auth.uid == uid && isSchoolMember(incoming().schoolId))
+        );
+
+      allow delete: if isValidId(uid) && isVerified() && (
+        request.auth.uid == uid ||
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/userWorkspaces/$(uid)) &&
+          isSchoolOwner(get(/databases/$(database)/documents/userWorkspaces/$(uid)).data.schoolId)
+        )
+      );
+    }
+
+    match /invites/{inviteId} {
+      allow get, list: if isValidId(inviteId) && isVerified() && (
+        isEmailInviteOwner(existing().email) ||
+        isSchoolOwner(existing().schoolId) ||
+        isAdmin()
+      );
+
+      allow create: if isValidId(inviteId) && isVerified() &&
+        isValidSchoolInvite(incoming()) &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (isSchoolOwner(incoming().schoolId) || isAdmin());
+
+      allow delete: if isValidId(inviteId) && isVerified() && (
+        isEmailInviteOwner(existing().email) ||
+        isSchoolOwner(existing().schoolId) ||
+        isAdmin()
+      );
     }
   }
 }

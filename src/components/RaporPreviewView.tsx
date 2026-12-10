@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Printer, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, Printer, Save, Search } from 'lucide-react';
 import type {
   GradingConfig,
   RombelId,
@@ -18,6 +18,7 @@ import {
   getSchoolRombelsFromStudents,
   getSubjectsForRombel,
   resolveSubjectForRombel,
+  sortStudentsAlphabetically,
 } from '../utils/grading';
 import { downloadClassRaporPdf, downloadStudentRaporPdf } from '../utils/pdfGenerator';
 
@@ -54,9 +55,12 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState<StudentRaporNote | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteStatus, setNoteStatus] = useState<string | null>(null);
 
   const classStudents = useMemo(() => {
-    return students.filter((s) => s.rombel === selectedRombel);
+    return sortStudentsAlphabetically(students.filter((s) => s.rombel === selectedRombel));
   }, [students, selectedRombel]);
 
   const filteredStudents = useMemo(() => {
@@ -116,7 +120,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
     return { sakit, ijin, alfa, ...calc };
   }, [studentSubjectRows, config]);
 
-  const activeNote: StudentRaporNote | null = useMemo(() => {
+  const savedNote: StudentRaporNote | null = useMemo(() => {
     if (!activeStudent) return null;
     const key = `${selectedSemester}_${activeStudent.id}`;
     return (
@@ -131,6 +135,48 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       }
     );
   }, [activeStudent, notes, selectedSemester]);
+
+  useEffect(() => {
+    setNoteDraft(savedNote);
+    setNoteError(null);
+    setNoteStatus(null);
+  }, [savedNote]);
+
+  const activeNote = noteDraft || savedNote;
+  const isNoteDirty = Boolean(
+    activeNote &&
+      savedNote &&
+      (activeNote.catatanWali !== savedNote.catatanWali ||
+        activeNote.ekstrakurikuler !== savedNote.ekstrakurikuler ||
+        activeNote.predikatEkskul !== savedNote.predikatEkskul),
+  );
+
+  const handleSaveNoteClick = () => {
+    if (!activeNote) return;
+    const cleanEkskul = activeNote.ekstrakurikuler.trim();
+    const cleanPredikat = activeNote.predikatEkskul.trim();
+    const cleanCatatan = activeNote.catatanWali.trim();
+    if (cleanEkskul && !cleanPredikat) {
+      setNoteError('Pilih predikat ekstrakurikuler terlebih dahulu jika nama kegiatan diisi.');
+      return;
+    }
+    if (cleanCatatan.length > 600) {
+      setNoteError('Catatan wali kelas maksimal 600 karakter.');
+      return;
+    }
+    if (cleanEkskul.length > 120) {
+      setNoteError('Nama kegiatan ekstrakurikuler maksimal 120 karakter.');
+      return;
+    }
+    setNoteError(null);
+    onUpdateNote({
+      ...activeNote,
+      ekstrakurikuler: cleanEkskul,
+      predikatEkskul: cleanPredikat,
+      catatanWali: cleanCatatan,
+    });
+    setNoteStatus(`Catatan rapor ${activeStudent?.name || ''} berhasil divalidasi & disimpan.`);
+  };
 
   const handleDownloadStudentPdf = () => {
     if (!activeStudent) return;
@@ -331,10 +377,13 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                 <input
                   id="input-ekskul"
                   type="text"
+                  maxLength={120}
                   value={activeNote.ekstrakurikuler}
-                  onChange={(e) =>
-                    onUpdateNote({ ...activeNote, ekstrakurikuler: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setNoteStatus(null);
+                    setNoteError(null);
+                    setNoteDraft({ ...activeNote, ekstrakurikuler: e.target.value });
+                  }}
                   className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
@@ -348,9 +397,11 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                 <select
                   id="select-predikat-ekskul"
                   value={activeNote.predikatEkskul}
-                  onChange={(e) =>
-                    onUpdateNote({ ...activeNote, predikatEkskul: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setNoteStatus(null);
+                    setNoteError(null);
+                    setNoteDraft({ ...activeNote, predikatEkskul: e.target.value });
+                  }}
                   className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   <option value="">Belum dipilih</option>
@@ -370,12 +421,36 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               <textarea
                 id="textarea-catatan-wali"
                 rows={2}
+                maxLength={600}
                 value={activeNote.catatanWali}
-                onChange={(e) =>
-                  onUpdateNote({ ...activeNote, catatanWali: e.target.value })
-                }
+                onChange={(e) => {
+                  setNoteStatus(null);
+                  setNoteError(null);
+                  setNoteDraft({ ...activeNote, catatanWali: e.target.value });
+                }}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               />
+            </div>
+            {noteError && (
+              <div role="alert" className="text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 px-3 py-2 rounded-lg">
+                {noteError}
+              </div>
+            )}
+            {noteStatus && (
+              <div role="status" className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+                {noteStatus}
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={!isNoteDirty}
+                onClick={handleSaveNoteClick}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                Simpan Catatan Rapor
+              </button>
             </div>
           </section>
         )}

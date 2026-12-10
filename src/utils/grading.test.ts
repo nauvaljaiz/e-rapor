@@ -4,20 +4,28 @@ import {
   ALL_ROMBELS,
   DEFAULT_GRADING_CONFIG,
   DEFAULT_SCHOOL_PROFILE,
+  applyKktpScoreUpdate,
   calculateAttendance,
   calculateAverage,
   calculateClassAttendanceStats,
+  canEditSubjectGrade,
   computeGradeSummary,
+  filterGradesForTeacher,
+  filterSubjectsForTeacher,
   formatRombelRangeLabel,
   getAssignedRombels,
+  getKktpScoresForTp,
   getPredikat,
   getSchoolRombelsFromStudents,
   getSubjectsForRombel,
   isValidRombelId,
+  normalizeTpKktpCounts,
   parseAttendanceCsv,
+  resolveSubjectForRombel,
+  sortStudentsAlphabetically,
   SUBJECTS,
 } from './grading';
-import type { Student } from '../types/rapor';
+import type { Student, SubjectInfo } from '../types/rapor';
 
 test('attendance calculation matches attached spreadsheet formulas', () => {
   // Row 1: S=5, I=4, A=2 => H=89, Nilai Kehadiran = 100 - (5*0 + 4*1 + 2*3) = 90
@@ -467,4 +475,183 @@ test('Admin mode unlocks editing across all rombels and builds cross-subject led
   const filtered4A = buildAdminLedgerRows(students, subjects, grades, DEFAULT_GRADING_CONFIG, '4A', '1', 'budi');
   assert.equal(filtered4A.length, 1);
   assert.equal(filtered4A[0].student.id, 's2');
+});
+
+test('regular teachers only see and edit grades for their assigned subjects and optional rombels', () => {
+  const subjects = [
+    {
+      id: 'mtk',
+      code: 'MTK',
+      name: 'Matematika',
+      shortName: 'Matematika',
+      rombels: ['1A', '2A'],
+      tpCount: 4,
+      slmCount: 2,
+      tpLabels: ['A', 'B', 'C', 'D'],
+    },
+    {
+      id: 'pjok',
+      code: 'PJOK',
+      name: 'PJOK',
+      shortName: 'PJOK',
+      rombels: ['1A', '2A'],
+      tpCount: 4,
+      slmCount: 2,
+      tpLabels: ['A', 'B', 'C', 'D'],
+    },
+  ];
+
+  const grades = {
+    '1_1A_mtk_s1': { id: '1_1A_mtk_s1', studentId: 's1', rombel: '1A', subjectId: 'mtk', semester: '1' as const },
+    '1_1A_pjok_s1': { id: '1_1A_pjok_s1', studentId: 's1', rombel: '1A', subjectId: 'pjok', semester: '1' as const },
+    '1_2A_pjok_s2': { id: '1_2A_pjok_s2', studentId: 's2', rombel: '2A', subjectId: 'pjok', semester: '1' as const },
+  };
+
+  const newTeacher = { role: 'teacher' as const, assignedSubjectIds: [], assignedRombels: [] };
+  assert.deepEqual(filterSubjectsForTeacher(subjects, false, newTeacher), []);
+  assert.deepEqual(filterGradesForTeacher(grades, false, newTeacher), {});
+  assert.equal(canEditSubjectGrade('pjok', '1A', subjects, false, newTeacher), false);
+
+  const pjokTeacher = { role: 'teacher' as const, assignedSubjectIds: ['pjok'], assignedRombels: ['1A'] };
+  const pjokSubjects = filterSubjectsForTeacher(subjects, false, pjokTeacher, ['1A', '2A']);
+  assert.equal(pjokSubjects.length, 1);
+  assert.equal(pjokSubjects[0].id, 'pjok');
+  assert.deepEqual(pjokSubjects[0].rombels, ['1A']);
+
+  const pjokGrades = filterGradesForTeacher(grades, false, pjokTeacher);
+  assert.deepEqual(Object.keys(pjokGrades), ['1_1A_pjok_s1']);
+  assert.equal(canEditSubjectGrade('pjok', '1A', subjects, false, pjokTeacher), true);
+  assert.equal(canEditSubjectGrade('pjok', '2A', subjects, false, pjokTeacher), false);
+  assert.equal(canEditSubjectGrade('mtk', '1A', subjects, false, pjokTeacher), false);
+
+  // Admin always sees and edits all subjects and grades
+  assert.equal(filterSubjectsForTeacher(subjects, true, newTeacher).length, 2);
+  assert.equal(Object.keys(filterGradesForTeacher(grades, true, newTeacher)).length, 3);
+  assert.equal(canEditSubjectGrade('mtk', '1A', subjects, true, newTeacher), true);
+});
+
+test('teachers can manage and grade subjects they authored, and students sort alphabetically per class', () => {
+  const subjectsWithAuthors = [
+    {
+      id: 'mtk',
+      code: 'MTK',
+      name: 'Matematika',
+      shortName: 'Matematika',
+      authorId: 'admin_1',
+      rombels: ['1A', '1B'],
+      tpCount: 4,
+      slmCount: 2,
+      tpLabels: ['A', 'B', 'C', 'D'],
+    },
+    {
+      id: 'pjok_guru1',
+      code: 'PJOK',
+      name: 'PJOK',
+      shortName: 'PJOK',
+      authorId: 'guru_1',
+      rombels: ['1A', '1B'],
+      tpCount: 4,
+      slmCount: 2,
+      tpLabels: ['A', 'B', 'C', 'D'],
+    },
+  ];
+  const grades = {
+    '1_1A_mtk_s1': { id: '1_1A_mtk_s1', studentId: 's1', rombel: '1A', subjectId: 'mtk', semester: '1' as const },
+    '1_1A_pjok_guru1_s1': { id: '1_1A_pjok_guru1_s1', studentId: 's1', rombel: '1A', subjectId: 'pjok_guru1', semester: '1' as const },
+  };
+  const guru1Member = { role: 'teacher' as const, assignedSubjectIds: [], assignedRombels: [] };
+
+  const visibleForGuru1 = filterSubjectsForTeacher(
+    subjectsWithAuthors,
+    false,
+    guru1Member,
+    ['1A', '1B'],
+    'guru_1',
+  );
+  assert.deepEqual(visibleForGuru1.map((s) => s.id), ['pjok_guru1']);
+  assert.deepEqual(
+    Object.keys(filterGradesForTeacher(grades, false, guru1Member, subjectsWithAuthors, 'guru_1')),
+    ['1_1A_pjok_guru1_s1'],
+  );
+  assert.equal(canEditSubjectGrade('pjok_guru1', '1A', subjectsWithAuthors, false, guru1Member, 'guru_1'), true);
+  assert.equal(canEditSubjectGrade('mtk', '1A', subjectsWithAuthors, false, guru1Member, 'guru_1'), false);
+
+  const restrictedGuru1 = { role: 'teacher' as const, assignedSubjectIds: ['mtk'], assignedRombels: ['1A'] };
+  assert.equal(canEditSubjectGrade('mtk', '1A', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), true);
+  assert.equal(canEditSubjectGrade('mtk', '1B', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), false);
+  assert.equal(canEditSubjectGrade('pjok_guru1', '1B', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), true);
+
+  const unsorted: Student[] = [
+    { id: '1B_2', nis: '2', name: 'ZAINAL', gender: 'L', rombel: '1B' },
+    { id: '1A_3', nis: '3', name: 'CITRA', gender: 'P', rombel: '1A' },
+    { id: '1A_1', nis: '1', name: 'AHMAD', gender: 'L', rombel: '1A' },
+    { id: '1A_2', nis: '2', name: 'BUDI', gender: 'L', rombel: '1A' },
+    { id: '1B_1', nis: '1', name: 'ANI', gender: 'P', rombel: '1B' },
+  ];
+  const sorted = sortStudentsAlphabetically(unsorted);
+  assert.deepEqual(
+    sorted.map((s) => `${s.rombel}:${s.name}`),
+    ['1A:AHMAD', '1A:BUDI', '1A:CITRA', '1B:ANI', '1B:ZAINAL'],
+  );
+});
+
+test('dynamic KKTP counts per TP normalize, update TP average, and compute grade summary cleanly', () => {
+  assert.deepEqual(normalizeTpKktpCounts(undefined, 3), [1, 1, 1]);
+  assert.deepEqual(normalizeTpKktpCounts([2, 3, 12, 0], 4), [2, 3, 8, 1]);
+
+  const subject: SubjectInfo = {
+    id: 'ipa',
+    code: 'IPAS',
+    name: 'Ilmu Pengetahuan Alam dan Sosial',
+    shortName: 'IPAS',
+    tpCount: 3,
+    slmCount: 2,
+    tpLabels: ['TP A', 'TP B', 'TP C'],
+    tpKktpCounts: [2, 3, 1],
+    gradeConfigs: {
+      4: {
+        tpCount: 3,
+        slmCount: 2,
+        tpLabels: ['Tumbuhan', 'Energi', 'Gaya'],
+        tpKktpCounts: [2, 3, 1],
+      },
+    },
+  };
+
+  const resolved4A = resolveSubjectForRombel(subject, '4A');
+  assert.deepEqual(resolved4A.tpKktpCounts, [2, 3, 1]);
+
+  // Legacy grade with formative.tp3 = 90 but no kktpScores seeds KKTP 1 seamlessly
+  const legacyGrade = {
+    attendance: { sakit: 0, ijin: 0, alfa: 0 },
+    participation: { keaktifan: null, sikap: null },
+    formative: { tp1: null, tp2: null, tp3: 90, tp4: null },
+    summative: { slm1: null, slm2: null, sas: null },
+  };
+  assert.deepEqual(getKktpScoresForTp(legacyGrade, 'tp3', 1), [90]);
+  assert.deepEqual(getKktpScoresForTp(legacyGrade, 'tp1', 2), [null, null]);
+
+  // Update TP 1 KKTP 1 = 80 and KKTP 2 = 90 => TP 1 average = 85
+  const step1 = applyKktpScoreUpdate(legacyGrade, 'tp1', 0, 2, 80);
+  const step2 = applyKktpScoreUpdate(
+    { ...legacyGrade, formative: step1.formative, kktpScores: step1.kktpScores },
+    'tp1',
+    1,
+    2,
+    90,
+  );
+  assert.equal(step2.formative.tp1, 85);
+  assert.deepEqual(step2.kktpScores.tp1, [80, 90]);
+
+  // Update TP 2 with 3 KKTPs: 70, 80, 90 => TP 2 average = 80
+  let curGrade = { ...legacyGrade, formative: step2.formative, kktpScores: step2.kktpScores };
+  for (const [idx, val] of [70, 80, 90].entries()) {
+    const upd = applyKktpScoreUpdate(curGrade, 'tp2', idx, 3, val);
+    curGrade = { ...curGrade, formative: upd.formative, kktpScores: upd.kktpScores };
+  }
+  assert.equal(curGrade.formative.tp2, 80);
+
+  // Average of TP1 (85), TP2 (80), TP3 (90) => round(255 / 3) = 85
+  const summary = computeGradeSummary('Budi', subject, curGrade, DEFAULT_GRADING_CONFIG, '4A');
+  assert.equal(summary.rataFormatif, 85);
 });

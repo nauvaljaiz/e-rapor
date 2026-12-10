@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Search, SlidersHorizontal } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal } from 'lucide-react';
 import type {
   GradeLevel,
   GradingConfig,
   RombelId,
+  SchoolMemberRecord,
   SchoolProfile,
   Semester,
   Student,
@@ -11,6 +12,8 @@ import type {
   SubjectInfo,
 } from '../types/rapor';
 import {
+  applyKktpScoreUpdate,
+  calculateAverage,
   calculateClassAttendanceStats,
   canEditSubjectGrade,
   clampAttendanceCount,
@@ -20,13 +23,17 @@ import {
   formatRombelsListSummary,
   getAssignedRombels,
   getEffectiveAdminRombels,
+  getKktpScoresForTp,
   getSchoolRombelsFromStudents,
   getSlmKeys,
   getSubjectsForRombel,
   getTpKeys,
   isSubjectAssignedToRombel,
+  normalizeTpKktpCounts,
   resolveSubjectForRombel,
+  sortStudentsAlphabetically,
 } from '../utils/grading';
+import { formatCloudErrorMessage } from '../services/raporStorage';
 import { downloadRekapMapelPdf } from '../utils/pdfGenerator';
 
 interface GradebookSheetProps {
@@ -42,10 +49,14 @@ interface GradebookSheetProps {
   onChangeSubject: (subjectId: string) => void;
   onChangeSemester: (semester: Semester) => void;
   onUpdateGrade: (updated: StudentSubjectGrade) => void;
+  onSaveGrades?: (records: StudentSubjectGrade[]) => Promise<void>;
   onOpenStudentRapor: (studentId: string) => void;
   onOpenSubjectModal: () => void;
   onOpenSettings: () => void;
   isAdmin?: boolean;
+  isSignedIn?: boolean;
+  currentMember?: SchoolMemberRecord | null;
+  currentUserUid?: string;
 }
 
 const GRADE_LEVELS: GradeLevel[] = [1, 2, 3, 4, 5, 6];
@@ -63,13 +74,31 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   onChangeSubject,
   onChangeSemester,
   onUpdateGrade,
+  onSaveGrades,
   onOpenStudentRapor,
   onOpenSubjectModal,
   onOpenSettings,
   isAdmin = false,
+  isSignedIn = false,
+  currentMember,
+  currentUserUid,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [draftGrades, setDraftGrades] = useState<Record<string, StudentSubjectGrade>>({});
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+  const [isSavingGrades, setIsSavingGrades] = useState(false);
+
+  const effectiveGrades = useMemo(
+    () => ({ ...grades, ...draftGrades }),
+    [grades, draftGrades],
+  );
+
+  useEffect(() => {
+    setConfirmSaveOpen(false);
+    setValidationError(null);
+  }, [selectedRombel, selectedSubjectId, selectedSemester]);
 
   const activeGradeLevel = (Number(selectedRombel.charAt(0)) || 1) as GradeLevel;
   const activeSuffix = selectedRombel ? selectedRombel.slice(1) : 'A';
@@ -105,12 +134,27 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
   const canGradeCurrentSelection = useMemo(() => {
     if (!activeSubject) return false;
-    return canEditSubjectGrade(activeSubject.id, selectedRombel, subjects, isAdmin);
-  }, [activeSubject, selectedRombel, subjects, isAdmin]);
+    return canEditSubjectGrade(
+      activeSubject.id,
+      selectedRombel,
+      subjects,
+      isAdmin,
+      currentMember,
+      currentUserUid,
+    );
+  }, [activeSubject, selectedRombel, subjects, isAdmin, currentMember, currentUserUid]);
 
   const tpKeys = useMemo(
     () => getTpKeys(resolvedActiveSubject?.tpCount ?? 4),
     [resolvedActiveSubject?.tpCount],
+  );
+  const tpKktpCounts = useMemo(
+    () => normalizeTpKktpCounts(resolvedActiveSubject?.tpKktpCounts, tpKeys.length),
+    [resolvedActiveSubject?.tpKktpCounts, tpKeys.length],
+  );
+  const totalFormatifCols = useMemo(
+    () => tpKktpCounts.reduce((acc, c) => acc + (c > 1 ? c + 1 : 1), 0),
+    [tpKktpCounts],
   );
   const slmKeys = useMemo(
     () => getSlmKeys(resolvedActiveSubject?.slmCount ?? 2),
@@ -118,7 +162,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   );
 
   const classStudents = useMemo(() => {
-    return students.filter((s) => s.rombel === selectedRombel);
+    return sortStudentsAlphabetically(students.filter((s) => s.rombel === selectedRombel));
   }, [students, selectedRombel]);
 
   const filteredStudents = useMemo(() => {
@@ -137,12 +181,12 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     return filteredStudents.map((student) => {
       const key = `${selectedSemester}_${selectedRombel}_${resolvedActiveSubject.id}_${student.id}`;
       const record =
-        grades[key] ||
+        effectiveGrades[key] ||
         createEmptyGrade(student.id, selectedRombel, resolvedActiveSubject.id, selectedSemester);
       const summary = computeGradeSummary(student.name, resolvedActiveSubject, record, config);
       return { student, record, summary };
     });
-  }, [filteredStudents, grades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
+  }, [filteredStudents, effectiveGrades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
 
   const classStats = useMemo(() => {
     if (!resolvedActiveSubject) {
@@ -158,7 +202,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     const allRecords = classStudents.map((student) => {
       const key = `${selectedSemester}_${selectedRombel}_${resolvedActiveSubject.id}_${student.id}`;
       return (
-        grades[key] ||
+        effectiveGrades[key] ||
         createEmptyGrade(student.id, selectedRombel, resolvedActiveSubject.id, selectedSemester)
       );
     });
@@ -183,15 +227,34 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       gradedCount: validScores.length,
       avgFinal,
     };
-  }, [classStudents, grades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
+  }, [classStudents, effectiveGrades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
+
+  const dirtyList = useMemo(() => Object.values(draftGrades), [draftGrades]);
+
+  const stageDraftGrade = (updated: StudentSubjectGrade) => {
+    setFeedbackMessage(null);
+    setConfirmSaveOpen(false);
+    setDraftGrades((prev) => ({
+      ...prev,
+      [updated.id]: updated,
+    }));
+  };
 
   const handleAttendanceChange = (
     record: StudentSubjectGrade,
     field: 'sakit' | 'ijin' | 'alfa',
     raw: string,
   ) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 365 || !Number.isInteger(n)) {
+        setValidationError(`Jumlah absensi (${field}) harus bilangan bulat antara 0 sampai 365 hari.`);
+        return;
+      }
+    }
+    setValidationError(null);
     const parsed = raw === '' ? 0 : clampAttendanceCount(Number(raw));
-    onUpdateGrade({
+    stageDraftGrade({
       ...record,
       attendance: {
         ...record.attendance,
@@ -205,8 +268,16 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     field: 'keaktifan' | 'sikap',
     raw: string,
   ) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
+        setValidationError(`Nilai ${field} harus bilangan bulat antara 0 sampai 100.`);
+        return;
+      }
+    }
+    setValidationError(null);
     const parsed = raw === '' ? null : clampScore(Number(raw));
-    onUpdateGrade({
+    stageDraftGrade({
       ...record,
       participation: {
         ...(record.participation || { keaktifan: null, sikap: null }),
@@ -215,18 +286,29 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     });
   };
 
-  const handleFormativeChange = (
+  const handleKktpChange = (
     record: StudentSubjectGrade,
     field: `tp${number}`,
+    kktpIdx: number,
+    kktpCount: number,
     raw: string,
   ) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
+        setValidationError(
+          `Nilai ${field.toUpperCase()} KKTP ${kktpIdx + 1} harus bilangan bulat antara 0 sampai 100.`,
+        );
+        return;
+      }
+    }
+    setValidationError(null);
     const parsed = raw === '' ? null : clampScore(Number(raw));
-    onUpdateGrade({
+    const updatedScores = applyKktpScoreUpdate(record, field, kktpIdx, kktpCount, parsed);
+    stageDraftGrade({
       ...record,
-      formative: {
-        ...record.formative,
-        [field]: parsed,
-      },
+      formative: updatedScores.formative,
+      kktpScores: updatedScores.kktpScores,
     });
   };
 
@@ -235,14 +317,101 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     field: `slm${number}` | 'sas',
     raw: string,
   ) => {
+    if (raw !== '') {
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
+        setValidationError(`Nilai ${field.toUpperCase()} harus bilangan bulat antara 0 sampai 100.`);
+        return;
+      }
+    }
+    setValidationError(null);
     const parsed = raw === '' ? null : clampScore(Number(raw));
-    onUpdateGrade({
+    stageDraftGrade({
       ...record,
       summative: {
         ...record.summative,
         [field]: parsed,
       },
     });
+  };
+
+  const validateGradeRecord = (rec: StudentSubjectGrade): string | null => {
+    const attFields = [
+      ['Sakit', rec.attendance.sakit],
+      ['Ijin', rec.attendance.ijin],
+      ['Alfa', rec.attendance.alfa],
+    ] as const;
+    for (const [label, val] of attFields) {
+      if (!Number.isInteger(val) || val < 0 || val > 365) {
+        return `Absensi ${label} tidak valid (harus 0–365).`;
+      }
+    }
+    const scoresToCheck: Array<[string, number | null | undefined]> = [
+      ['Keaktifan', rec.participation?.keaktifan],
+      ['Sikap', rec.participation?.sikap],
+      ['SAS', rec.summative.sas],
+      ...tpKeys.map((k) => [k.toUpperCase(), rec.formative[k]] as [string, number | null | undefined]),
+      ...slmKeys.map((k) => [k.toUpperCase(), rec.summative[k]] as [string, number | null | undefined]),
+    ];
+    for (const [label, val] of scoresToCheck) {
+      if (val !== null && val !== undefined && (!Number.isInteger(val) || val < 0 || val > 100)) {
+        return `Nilai ${label} tidak valid (harus 0–100).`;
+      }
+    }
+    if (rec.kktpScores) {
+      for (const [tpIdx, key] of tpKeys.entries()) {
+        const count = tpKktpCounts[tpIdx] ?? 1;
+        const arr = rec.kktpScores[key];
+        if (Array.isArray(arr)) {
+          for (let kIdx = 0; kIdx < count; kIdx++) {
+            const kVal = arr[kIdx];
+            if (kVal !== null && kVal !== undefined && (!Number.isInteger(kVal) || kVal < 0 || kVal > 100)) {
+              return `Nilai ${key.toUpperCase()} KKTP ${kIdx + 1} tidak valid (harus 0–100).`;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const handleRequestSaveGrades = () => {
+    if (dirtyList.length === 0) {
+      setValidationError('Belum ada perubahan nilai untuk disimpan.');
+      return;
+    }
+    for (const rec of dirtyList) {
+      const err = validateGradeRecord(rec);
+      if (err) {
+        setValidationError(err);
+        return;
+      }
+    }
+    setValidationError(null);
+    setConfirmSaveOpen(true);
+  };
+
+  const handleConfirmSaveGrades = async () => {
+    if (dirtyList.length === 0 || isSavingGrades) return;
+    setIsSavingGrades(true);
+    setValidationError(null);
+    try {
+      if (onSaveGrades) {
+        await onSaveGrades(dirtyList);
+      } else {
+        for (const rec of dirtyList) {
+          onUpdateGrade(rec);
+        }
+      }
+      const savedCount = dirtyList.length;
+      setDraftGrades({});
+      setConfirmSaveOpen(false);
+      setFeedbackMessage(`Berhasil memvalidasi & menyimpan ${savedCount} data nilai siswa.`);
+    } catch (err) {
+      setValidationError(`Gagal menyimpan nilai ke cloud: ${formatCloudErrorMessage(err)}`);
+    } finally {
+      setIsSavingGrades(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -259,7 +428,11 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       'Nilai Kehadiran',
       'Keaktifan dan Partisipasi',
       'Sikap dan Perilaku',
-      ...tpKeys.map((k) => k.toUpperCase()),
+      ...tpKeys.flatMap((k, tpIdx) => {
+        const count = tpKktpCounts[tpIdx] ?? 1;
+        const kCols = Array.from({ length: count }, (_, kIdx) => `${k.toUpperCase()}_KKTP${kIdx + 1}`);
+        return count > 1 ? [...kCols, `${k.toUpperCase()}_RATA`] : kCols;
+      }),
       'Rata Formatif',
       ...slmKeys.map((k) => k.toUpperCase()),
       'Rata Sumatif',
@@ -274,7 +447,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       ...classStudents.map((student, idx) => {
         const key = `${selectedSemester}_${selectedRombel}_${resolvedActiveSubject.id}_${student.id}`;
         const g =
-          grades[key] ||
+          effectiveGrades[key] ||
           createEmptyGrade(student.id, selectedRombel, resolvedActiveSubject.id, selectedSemester);
         const s = computeGradeSummary(student.name, resolvedActiveSubject, g, config);
         return [
@@ -289,7 +462,13 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
           s.nilaiKehadiran,
           g.participation?.keaktifan ?? '',
           g.participation?.sikap ?? '',
-          ...tpKeys.map((k) => g.formative[k] ?? ''),
+          ...tpKeys.flatMap((k, tpIdx) => {
+            const count = tpKktpCounts[tpIdx] ?? 1;
+            const kVals = getKktpScoresForTp(g, k, count);
+            const avgTp = calculateAverage(kVals);
+            const formatted = kVals.map((v) => v ?? '');
+            return count > 1 ? [...formatted, avgTp ?? ''] : formatted;
+          }),
           s.rataFormatif ?? '',
           ...slmKeys.map((k) => g.summative[k] ?? ''),
           s.rataSumatif ?? '',
@@ -319,7 +498,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       school,
       selectedSemester,
       config,
-      grades,
+      effectiveGrades,
     );
     setFeedbackMessage(`PDF ${filename} berhasil dibuat.`);
   };
@@ -473,7 +652,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   className="inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                  Atur Mapel
+                  {isAdmin ? 'Atur Mapel' : 'Buat / Atur Mapel Saya'}
                 </button>
               </div>
             </div>
@@ -631,6 +810,15 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
           )}
           <button
             type="button"
+            onClick={handleRequestSaveGrades}
+            disabled={!activeSubject || dirtyList.length === 0 || isSavingGrades}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Save className="w-4 h-4" aria-hidden="true" />
+            {dirtyList.length > 0 ? `Simpan Nilai (${dirtyList.length})` : 'Simpan Nilai'}
+          </button>
+          <button
+            type="button"
             onClick={handleExportCsv}
             disabled={!activeSubject}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
@@ -650,6 +838,45 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
         </div>
       </div>
 
+      {validationError && (
+        <div
+          role="alert"
+          className="bg-rose-50 border border-rose-200 text-rose-900 px-4 py-2.5 rounded-xl text-xs font-medium"
+        >
+          {validationError}
+        </div>
+      )}
+
+      {confirmSaveOpen && (
+        <div
+          role="dialog"
+          aria-label="Konfirmasi Simpan Nilai"
+          className="bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <div className="font-medium text-emerald-950">
+            Validasi nilai berhasil. Yakin ingin menyimpan <span className="font-bold">{dirtyList.length} perubahan data nilai</span> siswa Kelas {selectedRombel} ({resolvedActiveSubject?.shortName})?
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isSavingGrades}
+              onClick={() => setConfirmSaveOpen(false)}
+              className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={isSavingGrades}
+              onClick={() => void handleConfirmSaveGrades()}
+              className="px-3.5 py-1.5 font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
+            >
+              {isSavingGrades ? 'Menyimpan...' : 'Ya, Simpan Nilai'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Spreadsheet Gradebook Table */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {students.length === 0 ? (
@@ -658,36 +885,44 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               Belum Ada Data Siswa di Sekolah Ini
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Impor seluruh data siswa dari file Excel (.XLSX) atau tambahkan siswa secara manual, lalu atur mata pelajaran untuk mulai mengisi nilai.
+              {isAdmin
+                ? 'Impor seluruh data siswa dari file Excel (.XLSX) atau tambahkan siswa secara manual, lalu atur mata pelajaran untuk mulai mengisi nilai.'
+                : 'Admin belum mengimpor data siswa ke sekolah ini. Klik Sinkronkan Cloud di atas setelah Admin mengimpor data siswa.'}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
-              >
-                <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-                Impor / Tambah Siswa
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSubjectModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100"
-              >
-                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-                Atur Mapel &amp; Kelas
-              </button>
-            </div>
+            {isAdmin && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
+                >
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                  Impor / Tambah Siswa
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSubjectModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100"
+                >
+                  <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                  Atur Mapel &amp; Kelas
+                </button>
+              </div>
+            )}
           </div>
         ) : !resolvedActiveSubject || !canGradeCurrentSelection ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm font-medium text-slate-800">
-              {selectedRombel
-                ? `Rombel ${selectedRombel} atau mata pelajaran ini belum ditetapkan sebagai tanggung jawab mengajar.`
-                : 'Belum ada mata pelajaran aktif yang ditetapkan.'}
+              {!isAdmin && isSignedIn
+                ? 'Belum ada mata pelajaran tanggung jawab untuk akun Anda.'
+                : selectedRombel
+                  ? `Rombel ${selectedRombel} atau mata pelajaran ini belum ditetapkan sebagai tanggung jawab mengajar.`
+                  : 'Belum ada mata pelajaran aktif yang ditetapkan.'}
             </p>
-            <p className="text-xs text-slate-500">
-              Guru hanya dapat mengisi nilai pada mapel dan kelas yang ditugaskan. Atur daftar mata pelajaran untuk mulai mengisi nilai.
+            <p className="text-xs text-slate-500 max-w-lg mx-auto">
+              {!isAdmin && isSignedIn
+                ? `Akun Anda sudah otomatis masuk ke sekolah ini (${students.length} siswa tersinkron). Anda dapat membuat mata pelajaran tanggung jawab Anda sendiri atau menunggu Admin menugaskannya di Panel Admin.`
+                : 'Guru hanya dapat mengisi nilai pada mapel dan kelas yang ditugaskan. Atur daftar mata pelajaran untuk mulai mengisi nilai.'}
             </p>
             <button
               type="button"
@@ -695,7 +930,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
             >
               <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-              Atur Mapel & Kelas
+              {isAdmin ? 'Atur Mapel & Kelas' : 'Buat / Atur Mapel Saya'}
             </button>
           </div>
         ) : rowModels.length === 0 ? (
@@ -713,25 +948,25 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
                   <th
-                    rowSpan={2}
+                    rowSpan={3}
                     className="px-1.5 py-2.5 text-center font-semibold border-r border-slate-200 w-8"
                   >
                     No
                   </th>
                   <th
-                    rowSpan={2}
+                    rowSpan={3}
                     className="px-2 py-2.5 text-left font-semibold border-r border-slate-200 whitespace-nowrap"
                   >
                     Nomor Induk
                   </th>
                   <th
-                    rowSpan={2}
+                    rowSpan={3}
                     className="px-2.5 py-2.5 text-left font-semibold border-r border-slate-200 min-w-[164px]"
                   >
                     Nama Murid
                   </th>
                   <th
-                    rowSpan={2}
+                    rowSpan={3}
                     className="px-1 py-2.5 text-center font-semibold border-r border-slate-200 w-8"
                   >
                     JK
@@ -749,7 +984,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     Partisipasi & Sikap
                   </th>
                   <th
-                    colSpan={tpKeys.length + 1}
+                    colSpan={totalFormatifCols + 1}
                     className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-sky-50/70 text-sky-900"
                   >
                     Asesmen Formatif ({resolvedActiveSubject.shortName} · {tpKeys.length} TP)
@@ -761,7 +996,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     Asesmen Sumatif ({slmKeys.length} SLM)
                   </th>
                   <th
-                    rowSpan={2}
+                    rowSpan={3}
                     className="px-2 py-2.5 text-center font-semibold border-r border-slate-200 bg-indigo-50/80 text-indigo-950 whitespace-nowrap"
                     title="Sumatif Akhir Semester (terpisah dari Asesmen Sumatif)"
                   >
@@ -776,53 +1011,61 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 </tr>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   {/* Absensi */}
-                  <th className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Sakit">
+                  <th rowSpan={2} className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Sakit">
                     S
                   </th>
-                  <th className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Ijin">
+                  <th rowSpan={2} className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Ijin">
                     I
                   </th>
-                  <th className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Alfa">
+                  <th rowSpan={2} className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Alfa">
                     A
                   </th>
-                  <th className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap" title="Hadir (Hari)">
+                  <th rowSpan={2} className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap" title="Hadir (Hari)">
                     Hadir
                   </th>
-                  <th className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap" title="Nilai Kehadiran">
+                  <th rowSpan={2} className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap" title="Nilai Kehadiran">
                     N.Hadir
                   </th>
 
                   {/* Partisipasi & Sikap */}
                   <th
+                    rowSpan={2}
                     className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 leading-tight max-w-[74px]"
                     title="Keaktifan dan Partisipasi"
                   >
                     Keaktifan & Partisipasi
                   </th>
                   <th
+                    rowSpan={2}
                     className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 leading-tight max-w-[68px]"
                     title="Sikap dan Perilaku"
                   >
                     Sikap & Perilaku
                   </th>
 
-                  {/* Formatif Dinamis */}
-                  {tpKeys.map((field, tpIdx) => (
-                    <th
-                      key={field}
-                      className="px-1 py-2 text-center font-medium border-r border-slate-200 whitespace-nowrap"
-                      title={resolvedActiveSubject.tpLabels[tpIdx] || `Tujuan Pembelajaran ${tpIdx + 1}`}
-                    >
-                      TP {tpIdx + 1}
-                    </th>
-                  ))}
-                  <th className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/40 text-sky-900">
+                  {/* Formatif Dinamis (Header TP & Jumlah KKTP) */}
+                  {tpKeys.map((field, tpIdx) => {
+                    const count = tpKktpCounts[tpIdx] ?? 1;
+                    return (
+                      <th
+                        key={field}
+                        colSpan={count > 1 ? count + 1 : 1}
+                        className="px-1 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/50 text-sky-900"
+                        title={resolvedActiveSubject.tpLabels[tpIdx] || `Tujuan Pembelajaran ${tpIdx + 1}`}
+                      >
+                        <div>TP {tpIdx + 1}</div>
+                        <div className="text-[9px] font-normal text-sky-700">{count} KKTP</div>
+                      </th>
+                    );
+                  })}
+                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/40 text-sky-900">
                     Rata-F
                   </th>
 
                   {/* Sumatif Dinamis */}
                   {slmKeys.map((field, slmIdx) => (
                     <th
+                      rowSpan={2}
                       key={field}
                       className="px-1 py-2 text-center font-medium border-r border-slate-200 whitespace-nowrap"
                       title={`Sumatif Lingkup Materi ${slmIdx + 1}`}
@@ -830,20 +1073,46 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       SLM {slmIdx + 1}
                     </th>
                   ))}
-                  <th className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-teal-50/40 text-teal-900">
+                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-teal-50/40 text-teal-900">
                     Rata-S
                   </th>
 
                   {/* Akhir */}
-                  <th className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 text-slate-900">
+                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 text-slate-900">
                     Akhir
                   </th>
-                  <th className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 text-slate-900">
+                  <th rowSpan={2} className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 text-slate-900">
                     Pred
                   </th>
-                  <th className="px-1.5 py-2 text-center font-semibold whitespace-nowrap bg-slate-100 text-slate-900">
+                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold whitespace-nowrap bg-slate-100 text-slate-900">
                     Rapor
                   </th>
+                </tr>
+                <tr className="bg-sky-50/30 border-b border-slate-200 text-[10px] text-slate-600">
+                  {tpKeys.map((field, tpIdx) => {
+                    const count = tpKktpCounts[tpIdx] ?? 1;
+                    return (
+                      <React.Fragment key={field}>
+                        {Array.from({ length: count }, (_, kIdx) => (
+                          <th
+                            key={`${field}-k${kIdx}`}
+                            className="px-1 py-1 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                            title={`${resolvedActiveSubject.tpLabels[tpIdx] || `TP ${tpIdx + 1}`} · KKTP ${kIdx + 1}`}
+                          >
+                            K{kIdx + 1}
+                          </th>
+                        ))}
+                        {count > 1 && (
+                          <th
+                            className="px-1 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-100/50 text-sky-900"
+                            title={`Rata-rata TP ${tpIdx + 1} dari ${count} KKTP`}
+                          >
+                            TP{tpIdx + 1}
+                          </th>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -941,23 +1210,40 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                         />
                       </td>
 
-                      {/* Formatif inputs */}
-                      {tpKeys.map((field, tpIdx) => (
-                        <td key={field} className="p-0.5 border-r border-slate-200 text-center">
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            placeholder="-"
-                            value={record.formative[field] ?? ''}
-                            aria-label={`Formatif TP ${tpIdx + 1} - ${student.name}`}
-                            onChange={(e) =>
-                              handleFormativeChange(record, field, e.target.value)
-                            }
-                            className="w-9 h-7 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded placeholder:text-slate-300 focus:outline-none focus:border-sky-700 focus:ring-1 focus:ring-sky-700"
-                          />
-                        </td>
-                      ))}
+                      {/* Formatif inputs (KKTP dinamis per TP) */}
+                      {tpKeys.map((field, tpIdx) => {
+                        const count = tpKktpCounts[tpIdx] ?? 1;
+                        const kktpVals = getKktpScoresForTp(record, field, count);
+                        const tpAvg = calculateAverage(kktpVals);
+                        return (
+                          <React.Fragment key={field}>
+                            {kktpVals.map((val, kIdx) => (
+                              <td key={`${field}-k${kIdx}`} className="p-0.5 border-r border-slate-200 text-center">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  placeholder="-"
+                                  value={val ?? ''}
+                                  aria-label={`Formatif TP ${tpIdx + 1} KKTP ${kIdx + 1} - ${student.name}`}
+                                  onChange={(e) =>
+                                    handleKktpChange(record, field, kIdx, count, e.target.value)
+                                  }
+                                  className="w-9 h-7 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded placeholder:text-slate-300 focus:outline-none focus:border-sky-700 focus:ring-1 focus:ring-sky-700"
+                                />
+                              </td>
+                            ))}
+                            {count > 1 && (
+                              <td
+                                title={`Rata-rata TP ${tpIdx + 1}`}
+                                className="px-1 py-1.5 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/50 border-r border-slate-200"
+                              >
+                                {tpAvg ?? '—'}
+                              </td>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
                       <td
                         data-testid={`rata-formatif-${student.nis}`}
                         className="px-1.5 py-1.5 text-center font-mono tabular-nums font-semibold text-sky-900 bg-sky-50/40 border-r border-slate-200"

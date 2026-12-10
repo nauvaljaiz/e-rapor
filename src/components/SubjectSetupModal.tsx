@@ -8,6 +8,7 @@ import type {
 } from '../types/rapor';
 import {
   ALL_ROMBELS,
+  clampKktpCount,
   clampSlmCount,
   clampTpCount,
   compareRombelIds,
@@ -15,6 +16,7 @@ import {
   formatSubjectTpSlmSummary,
   getEffectiveRombelsForSubject,
   getSubjectActiveGrades,
+  normalizeTpKktpCounts,
   resolveSubjectForRombel,
   SUBJECTS,
 } from '../utils/grading';
@@ -22,11 +24,14 @@ import {
 interface SubjectSetupModalProps {
   isOpen: boolean;
   subjects: SubjectInfo[];
+  allExistingSubjectIds?: string[];
   availableRombels?: RombelId[];
   isTeacherSignedIn: boolean;
+  isAdmin?: boolean;
+  currentUserUid?: string;
   teacherName?: string | null;
   onClose: () => void;
-  onSaveSubjects: (nextSubjects: SubjectInfo[]) => void;
+  onSaveSubjects: (nextSubjects: SubjectInfo[]) => Promise<void> | void;
 }
 
 const GRADE_LEVELS: GradeLevel[] = [1, 2, 3, 4, 5, 6];
@@ -72,6 +77,7 @@ function buildFullGradeConfigs(subject: SubjectInfo): Record<GradeLevel, Subject
       tpCount: resolved.tpCount,
       slmCount: resolved.slmCount,
       tpLabels: [...resolved.tpLabels],
+      tpKktpCounts: normalizeTpKktpCounts(resolved.tpKktpCounts, resolved.tpCount),
       teacherName: explicitTeacher,
     };
   }
@@ -81,8 +87,11 @@ function buildFullGradeConfigs(subject: SubjectInfo): Record<GradeLevel, Subject
 export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
   isOpen,
   subjects,
+  allExistingSubjectIds = [],
   availableRombels,
   isTeacherSignedIn,
+  isAdmin = true,
+  currentUserUid,
   teacherName,
   onClose,
   onSaveSubjects,
@@ -92,6 +101,9 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
   const [activeConfigGrade, setActiveConfigGrade] = useState<GradeLevel>(1);
   const [formError, setFormError] = useState<string | null>(null);
   const [showTpNames, setShowTpNames] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [confirmSaveList, setConfirmSaveList] = useState<SubjectInfo[] | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const effectivePoolRombels = useMemo(
     () =>
@@ -103,22 +115,32 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const cloned = subjects.map((s) => ({
-      ...s,
-      teacherName: s.teacherName?.trim() || '',
-      rombels: [...getEffectiveRombelsForSubject(s, effectivePoolRombels)],
-      tpCount: clampTpCount(s.tpCount),
-      slmCount: clampSlmCount(s.slmCount),
-      tpLabels: [...(s.tpLabels || [])],
-      gradeConfigs: buildFullGradeConfigs(s),
-    }));
+    const ownedSubjects = isAdmin
+      ? subjects
+      : subjects.filter((s) => !s.authorId || (currentUserUid && s.authorId === currentUserUid));
+    const cloned = ownedSubjects.map((s) => {
+      const tpCount = clampTpCount(s.tpCount);
+      return {
+        ...s,
+        teacherName: s.teacherName?.trim() || '',
+        rombels: [...getEffectiveRombelsForSubject(s, effectivePoolRombels)],
+        tpCount,
+        slmCount: clampSlmCount(s.slmCount),
+        tpLabels: [...(s.tpLabels || [])],
+        tpKktpCounts: normalizeTpKktpCounts(s.tpKktpCounts, tpCount),
+        gradeConfigs: buildFullGradeConfigs(s),
+      };
+    });
     setDrafts(cloned);
     const first = cloned[0];
     setSelectedId(first?.id || '');
     setActiveConfigGrade(first ? getSubjectActiveGrades(first)[0] : 1);
     setFormError(null);
     setShowTpNames(false);
-  }, [isOpen, subjects, effectivePoolRombels]);
+    setPendingDeleteId(null);
+    setConfirmSaveList(null);
+    setIsSaving(false);
+  }, [isOpen, subjects, effectivePoolRombels, isAdmin, currentUserUid]);
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === selectedId) || drafts[0] || null,
@@ -136,16 +158,23 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
           'Tujuan Pembelajaran 3',
           'Tujuan Pembelajaran 4',
         ],
+        tpKktpCounts: [1, 1, 1, 1],
         teacherName: '',
       };
     }
     const existing = activeDraft.gradeConfigs?.[activeConfigGrade];
-    if (existing) return existing;
+    if (existing) {
+      return {
+        ...existing,
+        tpKktpCounts: normalizeTpKktpCounts(existing.tpKktpCounts, existing.tpCount),
+      };
+    }
     const resolved = resolveSubjectForRombel(activeDraft, activeConfigGrade);
     return {
       tpCount: resolved.tpCount,
       slmCount: resolved.slmCount,
       tpLabels: [...resolved.tpLabels],
+      tpKktpCounts: normalizeTpKktpCounts(resolved.tpKktpCounts, resolved.tpCount),
       teacherName: '',
     };
   }, [activeDraft, activeConfigGrade]);
@@ -182,7 +211,7 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
   };
 
   const handleAddSubject = () => {
-    const existingIds = new Set(drafts.map((d) => d.id));
+    const existingIds = new Set([...allExistingSubjectIds, ...drafts.map((d) => d.id)]);
     const idx = drafts.length;
     const defaultName = `Mata Pelajaran ${idx + 1}`;
     const newId = createUniqueSubjectId(`mapel_${idx + 1}`, existingIds);
@@ -199,19 +228,24 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
       name: defaultName,
       shortName: defaultName,
       teacherName: baseTeacher,
+      ...(currentUserUid ? { authorId: currentUserUid } : {}),
       rombels: [],
       tpCount: 4,
       slmCount: 2,
       tpLabels: defaultTpLabels,
+      tpKktpCounts: [1, 1, 1, 1],
     };
     newSubject.gradeConfigs = buildFullGradeConfigs(newSubject);
     setDrafts((prev) => [...prev, newSubject]);
     setSelectedId(newId);
     setActiveConfigGrade(1);
     setFormError(null);
+    setConfirmSaveList(null);
   };
 
   const handleStartCustomList = () => {
+    const existingIds = new Set([...allExistingSubjectIds, ...drafts.map((d) => d.id)]);
+    const newId = createUniqueSubjectId('mapel_1', existingIds);
     const defaultTpLabels = [
       'Tujuan Pembelajaran 1',
       'Tujuan Pembelajaran 2',
@@ -220,28 +254,38 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
     ];
     const baseTeacher = isTeacherSignedIn && teacherName ? teacherName.trim() : '';
     const starter: SubjectInfo = {
-      id: 'mapel_1',
+      id: newId,
       code: 'MP1',
       name: '',
       shortName: '',
       teacherName: baseTeacher,
+      ...(currentUserUid ? { authorId: currentUserUid } : {}),
       rombels: [],
       tpCount: 4,
       slmCount: 2,
       tpLabels: defaultTpLabels,
+      tpKktpCounts: [1, 1, 1, 1],
     };
     starter.gradeConfigs = buildFullGradeConfigs(starter);
     setDrafts([starter]);
     setSelectedId(starter.id);
     setActiveConfigGrade(1);
     setFormError(null);
+    setConfirmSaveList(null);
   };
 
   const handleLoadDefaultSubjects = () => {
+    const takenIds = new Set(
+      isAdmin ? [] : allExistingSubjectIds.filter((id) => !drafts.some((d) => d.id === id)),
+    );
     const seeded = SUBJECTS.map((s) => {
+      const uniqueId = takenIds.has(s.id) ? createUniqueSubjectId(s.id, takenIds) : s.id;
+      takenIds.add(uniqueId);
       const item: SubjectInfo = {
         ...s,
-        teacherName: '',
+        id: uniqueId,
+        teacherName: isTeacherSignedIn && teacherName && !isAdmin ? teacherName.trim() : '',
+        ...(currentUserUid ? { authorId: currentUserUid } : {}),
         rombels: [...getEffectiveRombelsForSubject(s, effectivePoolRombels)],
         tpLabels: [...s.tpLabels],
       };
@@ -254,11 +298,14 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
       setActiveConfigGrade(getSubjectActiveGrades(seeded[0])[0] || 1);
     }
     setFormError(null);
+    setConfirmSaveList(null);
   };
 
-  const handleDeleteSubject = (id: string) => {
+  const handleConfirmDeleteSubject = (id: string) => {
     const next = drafts.filter((d) => d.id !== id);
     setDrafts(next);
+    setPendingDeleteId(null);
+    setConfirmSaveList(null);
     if (selectedId === id) {
       if (next[0]) {
         setSelectedId(next[0].id);
@@ -314,7 +361,17 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
       const nextLabels = Array.from({ length: count }, (_, idx) => {
         return prevCfg.tpLabels[idx] || `Tujuan Pembelajaran ${idx + 1}`;
       });
-      return { ...prevCfg, tpCount: count, tpLabels: nextLabels };
+      const nextKktpCounts = normalizeTpKktpCounts(prevCfg.tpKktpCounts, count);
+      return { ...prevCfg, tpCount: count, tpLabels: nextLabels, tpKktpCounts: nextKktpCounts };
+    });
+  };
+
+  const handleChangeTpKktpCount = (tpIdx: number, nextVal: number) => {
+    const count = clampKktpCount(nextVal);
+    updateActiveGradeConfig((prevCfg) => {
+      const current = normalizeTpKktpCounts(prevCfg.tpKktpCounts, prevCfg.tpCount);
+      current[tpIdx] = count;
+      return { ...prevCfg, tpKktpCounts: current };
     });
   };
 
@@ -328,12 +385,14 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
     updateActiveDraft((prev) => {
       const fullConfigs = buildFullGradeConfigs(prev);
       const source = fullConfigs[activeConfigGrade];
+      const sourceKktp = normalizeTpKktpCounts(source.tpKktpCounts, source.tpCount);
       const nextConfigs = {} as Record<GradeLevel, SubjectGradeConfig>;
       for (const lvl of GRADE_LEVELS) {
         nextConfigs[lvl] = {
           tpCount: source.tpCount,
           slmCount: source.slmCount,
           tpLabels: [...source.tpLabels],
+          tpKktpCounts: [...sourceKktp],
           teacherName: fullConfigs[lvl].teacherName || '',
         };
       }
@@ -342,6 +401,7 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
         tpCount: source.tpCount,
         slmCount: source.slmCount,
         tpLabels: [...source.tpLabels],
+        tpKktpCounts: [...sourceKktp],
         gradeConfigs: nextConfigs,
       };
     });
@@ -349,17 +409,31 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const seenNames = new Set<string>();
     for (let i = 0; i < drafts.length; i++) {
       const item = drafts[i];
-      if (!item.name.trim()) {
+      const trimmedName = item.name.trim();
+      if (!trimmedName) {
         setSelectedId(item.id);
         setFormError(`Nama mata pelajaran ke-${i + 1} wajib diisi.`);
+        return;
+      }
+      const lowerName = trimmedName.toLowerCase();
+      if (seenNames.has(lowerName)) {
+        setSelectedId(item.id);
+        setFormError(`Nama mata pelajaran "${trimmedName}" duplikat. Gunakan nama yang berbeda.`);
+        return;
+      }
+      seenNames.add(lowerName);
+      if (!item.code.trim()) {
+        setSelectedId(item.id);
+        setFormError(`Kode mata pelajaran "${trimmedName}" wajib diisi.`);
         return;
       }
       const rombels = item.rombels || [];
       if (rombels.length === 0) {
         setSelectedId(item.id);
-        setFormError(`Pilih minimal 1 kelas/rombel untuk "${item.name}".`);
+        setFormError(`Pilih minimal 1 kelas/rombel untuk "${trimmedName}".`);
         return;
       }
     }
@@ -382,11 +456,13 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
           const lbl = cfg.tpLabels[tIdx]?.trim();
           return (lbl || `Tujuan Pembelajaran ${tIdx + 1}`).slice(0, 80);
         });
+        const tpKktpCounts = normalizeTpKktpCounts(cfg.tpKktpCounts, tpCount);
         const gradeTeacher = (cfg.teacherName || '').trim().slice(0, 100);
         cleanGradeConfigs[lvl] = {
           tpCount,
           slmCount,
           tpLabels,
+          tpKktpCounts,
           ...(gradeTeacher ? { teacherName: gradeTeacher } : {}),
         };
       }
@@ -401,15 +477,31 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
         name: cleanName,
         shortName: cleanShort,
         teacherName: cleanTeacher,
+        ...(item.authorId || currentUserUid ? { authorId: item.authorId || currentUserUid } : {}),
         rombels: item.rombels && item.rombels.length > 0 ? item.rombels : ALL_ROMBELS,
         tpCount: primaryCfg.tpCount,
         slmCount: primaryCfg.slmCount,
         tpLabels: [...primaryCfg.tpLabels],
+        tpKktpCounts: [...(primaryCfg.tpKktpCounts || normalizeTpKktpCounts(undefined, primaryCfg.tpCount))],
         gradeConfigs: cleanGradeConfigs,
       };
     });
 
-    onSaveSubjects(normalized);
+    setFormError(null);
+    setConfirmSaveList(normalized);
+  };
+
+  const handleConfirmSave = async () => {
+    if (!confirmSaveList || isSaving) return;
+    setIsSaving(true);
+    try {
+      await onSaveSubjects(confirmSaveList);
+      setConfirmSaveList(null);
+    } catch {
+      setFormError('Gagal menyimpan daftar mata pelajaran ke cloud.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const activeRombels = activeDraft?.rombels || [];
@@ -530,7 +622,7 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDeleteSubject(item.id)}
+                      onClick={() => setPendingDeleteId(item.id)}
                       aria-label={`Hapus mapel ${item.name}`}
                       className="p-1.5 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors shrink-0"
                     >
@@ -540,6 +632,29 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
                 );
               }))}
             </div>
+            {pendingDeleteId && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs space-y-2">
+                <div className="font-semibold text-rose-900">
+                  Yakin hapus mapel &quot;{drafts.find((d) => d.id === pendingDeleteId)?.name || 'ini'}&quot;?
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmDeleteSubject(pendingDeleteId)}
+                    className="px-2.5 py-1 font-medium text-white bg-rose-700 rounded hover:bg-rose-800"
+                  >
+                    Ya, Hapus Mapel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteId(null)}
+                    className="px-2.5 py-1 font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Right column: Active Subject Detail Editor */}
@@ -919,6 +1034,63 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
                     </div>
 
                     <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-xs font-semibold text-slate-800">
+                          Jumlah KKTP per TP — Kelas {activeConfigGrade}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Dinamis per TP (1–8 KKTP)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mb-2">
+                        Setiap TP memiliki input KKTP masing-masing. Jika lebih dari 1 KKTP, nilai TP dihitung otomatis dari rata-rata KKTP-nya.
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                        {Array.from({ length: activeGradeConfig.tpCount }, (_, tIdx) => {
+                          const kktpVal = activeGradeConfig.tpKktpCounts?.[tIdx] ?? 1;
+                          return (
+                            <div
+                              key={tIdx}
+                              className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold text-slate-800 truncate">
+                                  TP {tIdx + 1}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {kktpVal} KKTP
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleChangeTpKktpCount(tIdx, kktpVal - 1)}
+                                  disabled={kktpVal <= 1}
+                                  aria-label={`Kurangi KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                  className="w-6 h-6 border border-slate-300 bg-slate-50 rounded text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                                >
+                                  -
+                                </button>
+                                <span className="w-5 text-center font-mono text-xs font-semibold text-sky-900">
+                                  {kktpVal}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleChangeTpKktpCount(tIdx, kktpVal + 1)}
+                                  disabled={kktpVal >= 8}
+                                  aria-label={`Tambah KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                  className="w-6 h-6 border border-slate-300 bg-slate-50 rounded text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
                       <label
                         htmlFor="subject-grade-teacher-input"
                         className="block text-xs font-medium text-slate-700 mb-1"
@@ -999,25 +1171,56 @@ export const SubjectSetupModal: React.FC<SubjectSetupModalProps> = ({
 
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs text-slate-500">
-            Kolom TP, SLM, dan nama guru mapel pada halaman Input Nilai otomatis menyesuaikan setiap tingkat kelas.
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 transition-colors"
-            >
-              <Check className="w-4 h-4" aria-hidden="true" />
-              Simpan &amp; Sinkronkan ke Input Nilai
-            </button>
-          </div>
+          {confirmSaveList ? (
+            <>
+              <span className="text-xs font-semibold text-sky-900">
+                Validasi berhasil. Simpan {confirmSaveList.length} mata pelajaran dan sinkronkan ke cloud?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setConfirmSaveList(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+                >
+                  Kembali Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleConfirmSave()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                >
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                  {isSaving ? 'Menyimpan...' : 'Ya, Simpan Mapel'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="text-xs text-slate-500">
+                {isAdmin
+                  ? 'Kolom TP, SLM, dan nama guru mapel pada halaman Input Nilai otomatis menyesuaikan setiap tingkat kelas.'
+                  : 'Anda hanya dapat mengelola & mengisi nilai untuk mata pelajaran tanggung jawab Anda sendiri.'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 transition-colors"
+                >
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                  Simpan &amp; Sinkronkan ke Input Nilai
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </form>
     </div>

@@ -12,6 +12,7 @@ export interface SubjectGradeConfig {
   tpCount: number;
   slmCount: number;
   tpLabels: string[];
+  tpKktpCounts?: number[];
   teacherName?: string;
 }
 
@@ -21,12 +22,14 @@ export interface SubjectInfo {
   name: string;
   shortName: string;
   teacherName?: string;
+  authorId?: string;
   grades?: GradeLevel[];
   rombels?: RombelId[];
   minGrade?: GradeLevel;
   tpCount: number;
   slmCount: number;
   tpLabels: string[];
+  tpKktpCounts?: number[];
   gradeConfigs?: Partial<Record<GradeLevel, SubjectGradeConfig>>;
 }
 
@@ -74,6 +77,7 @@ export interface StudentSubjectGrade {
   attendance: AttendanceRecord;
   participation: ParticipationAttitudeScores;
   formative: FormativeScores;
+  kktpScores?: Partial<Record<`tp${number}`, Array<number | null>>>;
   summative: SummativeScores;
   customDescription?: string;
   updatedAt?: string;
@@ -134,6 +138,23 @@ export interface AdminUserRecord {
   email: string;
   displayName: string;
   addedBy: string;
+}
+
+export interface SchoolMemberRecord {
+  uid: string;
+  email?: string;
+  displayName: string;
+  role: 'admin' | 'teacher';
+  assignedSubjectIds: string[];
+  assignedRombels: RombelId[];
+}
+
+export interface SchoolInviteRecord {
+  id: string;
+  email: string;
+  schoolId: string;
+  schoolName: string;
+  role: 'admin' | 'teacher';
 }
 
 export interface PredikatInfo {

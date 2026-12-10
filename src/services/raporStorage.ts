@@ -5,11 +5,14 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
@@ -18,6 +21,8 @@ import type {
   GradeLevel,
   GradingConfig,
   RombelId,
+  SchoolInviteRecord,
+  SchoolMemberRecord,
   SchoolProfile,
   SchoolWorkspaceSummary,
   Semester,
@@ -38,11 +43,75 @@ import {
   DEFAULT_SCHOOL_PROFILE,
   getEffectiveRombelsForSubject,
   isValidRombelId,
+  normalizeTpKktpCounts,
+  sortStudentsAlphabetically,
   SUBJECTS,
 } from '../utils/grading';
 
 const LOCAL_STORAGE_KEY = 'erapor_sd_workspace_v1';
+const LOCAL_OWNER_KEY = 'erapor_sd_workspace_owner_v1';
 export const PRIMARY_ADMIN_EMAIL = 'nauvaljaiz.hk@gmail.com';
+export const SINGLE_SCHOOL_ID = 'main_school';
+
+export function getLocalWorkspaceOwnerUid(): string {
+  try {
+    return localStorage.getItem(LOCAL_OWNER_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setLocalWorkspaceOwnerUid(uid: string): void {
+  try {
+    if (uid) {
+      localStorage.setItem(LOCAL_OWNER_KEY, uid);
+    } else {
+      localStorage.removeItem(LOCAL_OWNER_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getManualLinkedSchoolId(uid: string): string {
+  try {
+    return localStorage.getItem(`erapor_linked_school_${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setManualLinkedSchoolId(uid: string, schoolId: string): void {
+  try {
+    if (schoolId) {
+      localStorage.setItem(`erapor_linked_school_${uid}`, schoolId);
+    } else {
+      localStorage.removeItem(`erapor_linked_school_${uid}`);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getAdminLastSchoolId(uid: string): string {
+  try {
+    return localStorage.getItem(`erapor_admin_last_school_${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminLastSchoolId(uid: string, schoolId: string): void {
+  try {
+    if (schoolId) {
+      localStorage.setItem(`erapor_admin_last_school_${uid}`, schoolId);
+    } else {
+      localStorage.removeItem(`erapor_admin_last_school_${uid}`);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export function isBootstrappedAdminEmail(email: string | null | undefined): boolean {
   return Boolean(email && email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL);
@@ -57,11 +126,29 @@ export interface RaporWorkspaceState {
   school: SchoolProfile;
 }
 
+function sanitizeKktpScores(
+  rawKktp: unknown,
+): Partial<Record<`tp${number}`, Array<number | null>>> | undefined {
+  if (!rawKktp || typeof rawKktp !== 'object' || Array.isArray(rawKktp)) return undefined;
+  const out: Partial<Record<`tp${number}`, Array<number | null>>> = {};
+  let hasAny = false;
+  for (let i = 1; i <= 10; i++) {
+    const key = `tp${i}` as `tp${number}`;
+    const arr = (rawKktp as Record<string, unknown>)[key];
+    if (Array.isArray(arr)) {
+      out[key] = arr.slice(0, 8).map((v) => clampScore(typeof v === 'number' ? v : null));
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
 function normalizeGradeConfigs(
   rawConfigs: unknown,
   fallbackTpCount: number,
   fallbackSlmCount: number,
   fallbackTpLabels: string[],
+  fallbackTpKktpCounts?: number[],
 ): Partial<Record<GradeLevel, SubjectGradeConfig>> | undefined {
   if (!rawConfigs || typeof rawConfigs !== 'object') return undefined;
   const record = rawConfigs as Record<string, unknown>;
@@ -78,12 +165,14 @@ function normalizeGradeConfigs(
       const lbl = Array.isArray(obj.tpLabels) ? String(obj.tpLabels[i] || '').trim() : '';
       return (lbl || fallbackTpLabels[i] || `Tujuan Pembelajaran ${i + 1}`).slice(0, 80);
     });
+    const tpKktpCounts = normalizeTpKktpCounts(obj.tpKktpCounts, tpCount, fallbackTpKktpCounts);
     const teacherName =
       typeof obj.teacherName === 'string' ? obj.teacherName.trim().slice(0, 100) : '';
     out[lvl] = {
       tpCount,
       slmCount,
       tpLabels,
+      tpKktpCounts,
       ...(teacherName ? { teacherName } : {}),
     };
     hasAny = true;
@@ -122,7 +211,14 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
   const tpLabels = Array.isArray(raw.tpLabels)
     ? raw.tpLabels.map((l) => String(l || '').slice(0, 80)).slice(0, 10)
     : [];
-  const gradeConfigs = normalizeGradeConfigs(raw.gradeConfigs, tpCount, slmCount, tpLabels);
+  const tpKktpCounts = normalizeTpKktpCounts(raw.tpKktpCounts, tpCount);
+  const gradeConfigs = normalizeGradeConfigs(
+    raw.gradeConfigs,
+    tpCount,
+    slmCount,
+    tpLabels,
+    tpKktpCounts,
+  );
 
   return {
     id: cleanId,
@@ -136,6 +232,7 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
     tpCount,
     slmCount,
     tpLabels,
+    tpKktpCounts,
     ...(gradeConfigs ? { gradeConfigs } : {}),
   };
 }
@@ -203,6 +300,7 @@ export function loadLocalWorkspace(): RaporWorkspaceState {
         }
       }
 
+      const kktpScores = sanitizeKktpScores(g.kktpScores);
       normalizedGrades[k] = {
         ...g,
         participation: g.participation
@@ -212,6 +310,7 @@ export function loadLocalWorkspace(): RaporWorkspaceState {
             }
           : seededDefault,
         formative,
+        ...(kktpScores ? { kktpScores } : {}),
         summative,
       };
     }
@@ -253,7 +352,7 @@ export function loadLocalWorkspace(): RaporWorkspaceState {
     return {
       students:
         Array.isArray(parsed.students) && parsed.students.length > 0
-          ? parsed.students
+          ? sortStudentsAlphabetically(parsed.students)
           : fallback.students,
       subjects: normalizedSubjects,
       grades: normalizedGrades,
@@ -287,6 +386,7 @@ export function resetLocalWorkspace(): RaporWorkspaceState {
   const fresh = createDefaultWorkspaceState();
   try {
     localStorage.removeItem(LOCAL_STORAGE_KEY);
+    localStorage.removeItem(LOCAL_OWNER_KEY);
   } catch (err) {
     console.warn('Gagal membersihkan data lokal:', err);
   }
@@ -447,6 +547,7 @@ export async function ensureCloudSchoolDoc(
   targetSchoolIdRaw: string,
   school: SchoolProfile,
   config: GradingConfig,
+  canCreateIfMissing = true,
 ): Promise<{ school: SchoolProfile; config: GradingConfig }> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const path = `schools/${schoolId}`;
@@ -464,17 +565,15 @@ export async function ensureCloudSchoolDoc(
   }
 
   if (!snap.exists()) {
-    const ownerEmail =
-      schoolId === sanitizeId(currentUser.uid)
-        ? (currentUser.email || '').trim().slice(0, 120)
-        : (school.ownerEmail || '').trim().slice(0, 120);
-    const ownerName =
-      schoolId === sanitizeId(currentUser.uid)
-        ? (currentUser.displayName || '').trim().slice(0, 100)
-        : (school.ownerName || '').trim().slice(0, 100);
+    if (!canCreateIfMissing) {
+      return { school, config };
+    }
+    const ownerUid = sanitizeId(currentUser.uid);
+    const ownerEmail = (currentUser.email || school.ownerEmail || '').trim().slice(0, 120);
+    const ownerName = (currentUser.displayName || school.ownerName || '').trim().slice(0, 100);
     try {
       await setDoc(doc(db, 'schools', schoolId), {
-        ownerId: schoolId,
+        ownerId: ownerUid,
         ownerEmail,
         ownerName,
         schoolName: (school.schoolName.trim() || 'Sekolah Dasar').slice(0, 120),
@@ -563,7 +662,13 @@ export async function ensureCloudSchoolDoc(
   };
 }
 
-export async function loadCloudOverrides(targetSchoolIdRaw: string): Promise<{
+export async function loadCloudOverrides(
+  targetSchoolIdRaw: string,
+  options?: {
+    assignedSubjectIds?: string[];
+    authorUid?: string;
+  },
+): Promise<{
   subjects: SubjectInfo[];
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
@@ -592,7 +697,14 @@ export async function loadCloudOverrides(targetSchoolIdRaw: string): Promise<{
         : [];
       const tpCount = clampTpCount(typeof d.tpCount === 'number' ? d.tpCount : 4);
       const slmCount = clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2);
-      const gradeConfigs = normalizeGradeConfigs(d.gradeConfigs, tpCount, slmCount, tpLabels);
+      const tpKktpCounts = normalizeTpKktpCounts(d.tpKktpCounts, tpCount);
+      const gradeConfigs = normalizeGradeConfigs(
+        d.gradeConfigs,
+        tpCount,
+        slmCount,
+        tpLabels,
+        tpKktpCounts,
+      );
       const defaultMatch = SUBJECTS.find((s) => s.id === docSnap.id);
       subjectRows.push({
         sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : 99,
@@ -601,14 +713,16 @@ export async function loadCloudOverrides(targetSchoolIdRaw: string): Promise<{
           code: String(d.code || docSnap.id.toUpperCase()).slice(0, 16),
           name: String(d.name || docSnap.id).slice(0, 100),
           shortName: String(d.shortName || d.name || docSnap.id).slice(0, 40),
-          teacherName:
-            typeof d.teacherName === 'string'
-              ? d.teacherName.trim().slice(0, 100)
-              : defaultMatch?.teacherName || '',
-          rombels: rombels.length > 0 ? rombels : ALL_ROMBELS,
+            teacherName:
+              typeof d.teacherName === 'string'
+                ? d.teacherName.trim().slice(0, 100)
+                : defaultMatch?.teacherName || '',
+            authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+            rombels: rombels.length > 0 ? rombels : ALL_ROMBELS,
           tpCount,
           slmCount,
           tpLabels,
+          tpKktpCounts,
           ...(gradeConfigs ? { gradeConfigs } : {}),
         },
       });
@@ -637,92 +751,137 @@ export async function loadCloudOverrides(targetSchoolIdRaw: string): Promise<{
     handleFirestoreError(error, OperationType.LIST, studentsPath);
   }
 
-  try {
-    const gSnap = await getDocs(query(collection(db, gradesPath), limit(5000)));
-    gSnap.forEach((docSnap) => {
-      const d = docSnap.data();
-      const formative: FormativeScores = {
-        tp1: clampScore(d.tp1),
-        tp2: clampScore(d.tp2),
-        tp3: clampScore(d.tp3),
-        tp4: clampScore(d.tp4),
-      };
-      for (let i = 5; i <= 10; i++) {
-        const key = `tp${i}` as `tp${number}`;
-        if (key in d && d[key] !== undefined) {
-          formative[key] = clampScore(d[key]);
-        }
-      }
+  const assignedSubjectIds = options?.assignedSubjectIds;
+  const authorUid = options?.authorUid;
+  const shouldScopeGrades = Array.isArray(assignedSubjectIds);
+  const scopedSubjectIds = shouldScopeGrades
+    ? Array.from(
+        new Set([
+          ...(assignedSubjectIds || []),
+          ...(authorUid ? subjects.filter((s) => s.authorId === authorUid).map((s) => s.id) : []),
+        ]),
+      )
+    : [];
 
-      const summative: SummativeScores = {
-        slm1: clampScore(d.slm1),
-        slm2: clampScore(d.slm2),
-        sas: clampScore(d.sas),
-      };
-      for (let i = 3; i <= 8; i++) {
-        const key = `slm${i}` as `slm${number}`;
-        if (key in d && d[key] !== undefined) {
-          summative[key] = clampScore(d[key]);
-        }
+  const mapGradeDoc = (docId: string, d: Record<string, unknown>) => {
+    const formative: FormativeScores = {
+      tp1: clampScore(d.tp1 as number | null | undefined),
+      tp2: clampScore(d.tp2 as number | null | undefined),
+      tp3: clampScore(d.tp3 as number | null | undefined),
+      tp4: clampScore(d.tp4 as number | null | undefined),
+    };
+    for (let i = 5; i <= 10; i++) {
+      const key = `tp${i}` as `tp${number}`;
+      if (key in d && d[key] !== undefined) {
+        formative[key] = clampScore(d[key] as number | null | undefined);
       }
+    }
 
-      grades[docSnap.id] = {
-        id: docSnap.id,
-        studentId: String(d.studentId || ''),
-        rombel: (d.rombel || '1A') as RombelId,
-        subjectId: String(d.subjectId || ''),
-        semester: d.semester === '2' ? '2' : '1',
-        attendance: {
-          sakit: clampAttendanceCount(d.sakit),
-          ijin: clampAttendanceCount(d.ijin),
-          alfa: clampAttendanceCount(d.alfa),
-        },
-        participation: {
-          keaktifan: clampScore(d.keaktifan),
-          sikap: clampScore(d.sikap),
-        },
-        formative,
-        summative,
-        customDescription: typeof d.customDescription === 'string' ? d.customDescription : '',
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, gradesPath);
+    const summative: SummativeScores = {
+      slm1: clampScore(d.slm1 as number | null | undefined),
+      slm2: clampScore(d.slm2 as number | null | undefined),
+      sas: clampScore(d.sas as number | null | undefined),
+    };
+    for (let i = 3; i <= 8; i++) {
+      const key = `slm${i}` as `slm${number}`;
+      if (key in d && d[key] !== undefined) {
+        summative[key] = clampScore(d[key] as number | null | undefined);
+      }
+    }
+
+    const attSakit = typeof d.sakit === 'number' ? d.sakit : undefined;
+    const attIjin = typeof d.ijin === 'number' ? d.ijin : undefined;
+    const attAlfa = typeof d.alfa === 'number' ? d.alfa : undefined;
+
+    const kktpScores = sanitizeKktpScores(d.kktpScores);
+    grades[docId] = {
+      id: docId,
+      studentId: String(d.studentId || ''),
+      rombel: (d.rombel || '1A') as RombelId,
+      subjectId: String(d.subjectId || ''),
+      semester: d.semester === '2' ? '2' : '1',
+      attendance: {
+        sakit: clampAttendanceCount(attSakit),
+        ijin: clampAttendanceCount(attIjin),
+        alfa: clampAttendanceCount(attAlfa),
+      },
+      participation: {
+        keaktifan: clampScore(d.keaktifan as number | null | undefined),
+        sikap: clampScore(d.sikap as number | null | undefined),
+      },
+      formative,
+      ...(kktpScores ? { kktpScores } : {}),
+      summative,
+      customDescription: typeof d.customDescription === 'string' ? d.customDescription : '',
+    };
+  };
+
+  if (!shouldScopeGrades) {
+    try {
+      const gSnap = await getDocs(query(collection(db, gradesPath), limit(5000)));
+      gSnap.forEach((docSnap) => {
+        mapGradeDoc(docSnap.id, docSnap.data());
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, gradesPath);
+    }
+  } else if (scopedSubjectIds.length > 0) {
+    for (const sid of scopedSubjectIds) {
+      const cleanSid = sanitizeSubjectId(sid);
+      try {
+        const gSnap = await getDocs(
+          query(collection(db, gradesPath), where('subjectId', '==', cleanSid), limit(2500)),
+        );
+        gSnap.forEach((docSnap) => {
+          mapGradeDoc(docSnap.id, docSnap.data());
+        });
+      } catch (error) {
+        console.warn(`Gagal memuat nilai mapel ${cleanSid}:`, error);
+      }
+    }
   }
 
-  try {
-    const nSnap = await getDocs(query(collection(db, notesPath), limit(2000)));
-    nSnap.forEach((docSnap) => {
-      const d = docSnap.data();
-      notes[docSnap.id] = {
-        id: docSnap.id,
-        studentId: String(d.studentId || ''),
-        rombel: (d.rombel || '1A') as RombelId,
-        semester: d.semester === '2' ? '2' : '1',
-        catatanWali: String(d.catatanWali || ''),
-        ekstrakurikuler: String(d.ekstrakurikuler || ''),
-        predikatEkskul: String(d.predikatEkskul || ''),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, notesPath);
+  if (!shouldScopeGrades || scopedSubjectIds.length > 0) {
+    try {
+      const nSnap = await getDocs(query(collection(db, notesPath), limit(2000)));
+      nSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        notes[docSnap.id] = {
+          id: docSnap.id,
+          studentId: String(d.studentId || ''),
+          rombel: (d.rombel || '1A') as RombelId,
+          semester: d.semester === '2' ? '2' : '1',
+          catatanWali: String(d.catatanWali || ''),
+          ekstrakurikuler: String(d.ekstrakurikuler || ''),
+          predikatEkskul: String(d.predikatEkskul || ''),
+        };
+      });
+    } catch (error) {
+      if (!shouldScopeGrades) {
+        handleFirestoreError(error, OperationType.LIST, notesPath);
+      }
+      console.warn('Catatan rapor dilewati:', error);
+    }
   }
 
-  return { subjects, students, grades, notes };
+  return { subjects, students: sortStudentsAlphabetically(students), grades, notes };
 }
 
 export async function saveCloudSubjects(
   targetSchoolIdRaw: string,
   subjects: SubjectInfo[],
+  ownedByUid?: string,
 ): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const actorUid = getVerifiedActorUid(schoolId);
   const subjectsPath = `schools/${schoolId}/subjects`;
 
-  let existingIds = new Set<string>();
+  const existingAuthorMap = new Map<string, string>();
   try {
     const existingSnap = await getDocs(query(collection(db, subjectsPath), limit(100)));
-    existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    existingSnap.docs.forEach((d) => {
+      existingAuthorMap.set(d.id, String(d.data().authorId || ''));
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, subjectsPath);
   }
@@ -733,6 +892,11 @@ export async function saveCloudSubjects(
     const sub = subjects[idx];
     const subjectId = sanitizeSubjectId(sub.id);
     targetIds.add(subjectId);
+    const existingOwner = existingAuthorMap.get(subjectId);
+    if (ownedByUid && existingOwner && existingOwner !== ownedByUid) {
+      continue;
+    }
+
     const docPath = `${subjectsPath}/${subjectId}`;
     const ref = doc(db, 'schools', schoolId, 'subjects', subjectId);
 
@@ -744,12 +908,14 @@ export async function saveCloudSubjects(
       const lbl = sub.tpLabels?.[i]?.trim();
       return (lbl || `Tujuan Pembelajaran ${i + 1}`).slice(0, 80);
     });
+    const tpKktpCounts = normalizeTpKktpCounts(sub.tpKktpCounts, tpCount);
 
     const normalizedGradeConfigs = normalizeGradeConfigs(
       sub.gradeConfigs,
       tpCount,
       slmCount,
       tpLabels,
+      tpKktpCounts,
     );
     const firestoreGradeConfigs: Record<string, SubjectGradeConfig> = {};
     if (normalizedGradeConfigs) {
@@ -770,13 +936,14 @@ export async function saveCloudSubjects(
       tpCount,
       slmCount,
       tpLabels,
+      tpKktpCounts,
       gradeConfigs: firestoreGradeConfigs,
       sortOrder: Math.max(0, Math.min(200, idx)),
       updatedAt: serverTimestamp(),
     };
 
     try {
-      if (!existingIds.has(subjectId)) {
+      if (!existingAuthorMap.has(subjectId)) {
         await setDoc(ref, {
           ...basePayload,
           authorId: actorUid,
@@ -790,8 +957,11 @@ export async function saveCloudSubjects(
     }
   }
 
-  for (const oldId of existingIds) {
+  for (const [oldId, oldOwner] of existingAuthorMap.entries()) {
     if (!targetIds.has(oldId)) {
+      if (ownedByUid && oldOwner !== ownedByUid) {
+        continue;
+      }
       const docPath = `${subjectsPath}/${oldId}`;
       try {
         await deleteDoc(doc(db, 'schools', schoolId, 'subjects', oldId));
@@ -901,7 +1071,9 @@ export async function syncCloudStudentsRoster(
   const batchItems: Array<{ type: 'set' | 'update' | 'delete'; studentId: string; student?: Student }> = [];
 
   for (const student of nextStudents) {
-    const studentId = sanitizeId(student.id);
+    if (!isValidRombelId(student.rombel)) continue;
+    const studentId = sanitizeId(student.id || `${student.rombel}_${student.nis}`);
+    if (!studentId) continue;
     targetIds.add(studentId);
     batchItems.push({
       type: existingIds.has(studentId) ? 'update' : 'set',
@@ -928,12 +1100,16 @@ export async function syncCloudStudentsRoster(
         batch.delete(ref);
       } else if (item.student) {
         const s = item.student;
+        const cleanNis = sanitizeId(s.nis || item.studentId).slice(0, 32) || 'SISWA';
+        const cleanNik = typeof s.nik === 'string' ? s.nik.trim().slice(0, 40) : '';
+        const cleanName = (s.name || '').trim().slice(0, 120) || 'Siswa';
+        const cleanGender = s.gender === 'L' ? 'L' : 'P';
         if (item.type === 'set') {
           batch.set(ref, {
-            nis: sanitizeId(s.nis).slice(0, 32),
-            ...(s.nik ? { nik: s.nik.trim().slice(0, 40) } : {}),
-            name: s.name.trim().slice(0, 120),
-            gender: s.gender,
+            nis: cleanNis,
+            ...(cleanNik ? { nik: cleanNik } : {}),
+            name: cleanName,
+            gender: cleanGender,
             rombel: s.rombel,
             authorId: actorUid,
             createdAt: serverTimestamp(),
@@ -941,10 +1117,10 @@ export async function syncCloudStudentsRoster(
           });
         } else {
           batch.update(ref, {
-            nis: sanitizeId(s.nis).slice(0, 32),
-            ...(s.nik ? { nik: s.nik.trim().slice(0, 40) } : {}),
-            name: s.name.trim().slice(0, 120),
-            gender: s.gender,
+            nis: cleanNis,
+            ...(cleanNik ? { nik: cleanNik } : {}),
+            name: cleanName,
+            gender: cleanGender,
             rombel: s.rombel,
             updatedAt: serverTimestamp(),
           });
@@ -959,6 +1135,609 @@ export async function syncCloudStudentsRoster(
   }
 }
 
+export function subscribeCloudStudents(
+  targetSchoolIdRaw: string,
+  onStudents: (students: Student[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const q = query(collection(db, 'schools', schoolId, 'students'), limit(2000));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const next: Student[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        next.push({
+          id: docSnap.id,
+          nis: String(d.nis || ''),
+          ...(typeof d.nik === 'string' && d.nik ? { nik: d.nik } : {}),
+          name: String(d.name || ''),
+          gender: d.gender === 'L' ? 'L' : 'P',
+          rombel: (d.rombel || '1A') as RombelId,
+        });
+      });
+      onStudents(sortStudentsAlphabetically(next));
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+  );
+}
+
+export function subscribeCloudSubjects(
+  targetSchoolIdRaw: string,
+  onSubjects: (subjects: SubjectInfo[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const q = query(collection(db, 'schools', schoolId, 'subjects'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: Array<{ sortOrder: number; subject: SubjectInfo }> = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const rombels = Array.isArray(d.rombels)
+          ? d.rombels.filter((r): r is RombelId => isValidRombelId(r))
+          : [];
+        const tpLabels = Array.isArray(d.tpLabels)
+          ? d.tpLabels.map((l) => String(l || '').slice(0, 80))
+          : [];
+        const tpCount = clampTpCount(typeof d.tpCount === 'number' ? d.tpCount : 4);
+        const slmCount = clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2);
+        const tpKktpCounts = normalizeTpKktpCounts(d.tpKktpCounts, tpCount);
+        const gradeConfigs = normalizeGradeConfigs(
+          d.gradeConfigs,
+          tpCount,
+          slmCount,
+          tpLabels,
+          tpKktpCounts,
+        );
+        const defaultMatch = SUBJECTS.find((s) => s.id === docSnap.id);
+        rows.push({
+          sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : 99,
+          subject: {
+            id: docSnap.id,
+            code: String(d.code || docSnap.id.toUpperCase()).slice(0, 16),
+            name: String(d.name || docSnap.id).slice(0, 100),
+            shortName: String(d.shortName || d.name || docSnap.id).slice(0, 40),
+            teacherName:
+              typeof d.teacherName === 'string'
+                ? d.teacherName.trim().slice(0, 100)
+                : defaultMatch?.teacherName || '',
+            authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+            rombels: rombels.length > 0 ? rombels : ALL_ROMBELS,
+            tpCount,
+            slmCount,
+            tpLabels,
+            tpKktpCounts,
+            ...(gradeConfigs ? { gradeConfigs } : {}),
+          },
+        });
+      });
+      rows.sort((a, b) => a.sortOrder - b.sortOrder);
+      onSubjects(rows.map((r) => r.subject));
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+  );
+}
+
+function parseMemberRecord(id: string, d: Record<string, unknown>): SchoolMemberRecord {
+  const assignedSubjectIds = Array.isArray(d.assignedSubjectIds)
+    ? d.assignedSubjectIds.map((s) => String(s || '').trim()).filter((s) => s.length > 0)
+    : [];
+  const assignedRombels = Array.isArray(d.assignedRombels)
+    ? d.assignedRombels.filter((r): r is RombelId => isValidRombelId(r))
+    : [];
+  return {
+    uid: String(d.uid || id),
+    email: typeof d.email === 'string' ? d.email : undefined,
+    displayName: String(d.displayName || d.email || d.uid || id),
+    role: d.role === 'admin' ? 'admin' : 'teacher',
+    assignedSubjectIds,
+    assignedRombels,
+  };
+}
+
+export function subscribeTeacherMember(
+  targetSchoolIdRaw: string,
+  memberUidRaw: string,
+  onMember: (member: SchoolMemberRecord | null) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = sanitizeId(memberUidRaw);
+  return onSnapshot(
+    doc(db, 'schools', schoolId, 'members', memberId),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        onMember(null);
+        return;
+      }
+      onMember(parseMemberRecord(docSnap.id, docSnap.data()));
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+  );
+}
+
+export async function ensureCurrentTeacherMember(
+  targetSchoolIdRaw: string,
+  userUidRaw: string,
+  userEmailRaw: string | null | undefined,
+  userDisplayNameRaw: string | null | undefined,
+  isAdmin: boolean,
+): Promise<SchoolMemberRecord> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = sanitizeId(userUidRaw);
+  const cleanEmail = (userEmailRaw || '').trim().toLowerCase().slice(0, 120);
+  const cleanName = (userDisplayNameRaw || cleanEmail || memberId).trim().slice(0, 100);
+  const ref = doc(db, 'schools', schoolId, 'members', memberId);
+
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    const role: 'admin' | 'teacher' = isAdmin ? 'admin' : 'teacher';
+    await setDoc(ref, {
+      uid: memberId,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      displayName: cleanName,
+      role,
+      assignedSubjectIds: [],
+      assignedRombels: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      uid: memberId,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      displayName: cleanName,
+      role,
+      assignedSubjectIds: [],
+      assignedRombels: [],
+    };
+  }
+
+  const existing = parseMemberRecord(snap.id, snap.data());
+  if (
+    (cleanName && existing.displayName !== cleanName) ||
+    (cleanEmail && existing.email !== cleanEmail)
+  ) {
+    try {
+      await updateDoc(ref, {
+        displayName: cleanName,
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore optional profile sync failure
+    }
+  }
+  return {
+    ...existing,
+    displayName: cleanName || existing.displayName,
+    email: cleanEmail || existing.email,
+  };
+}
+
+export async function updateSchoolMemberAssignment(
+  targetSchoolIdRaw: string,
+  memberUidRaw: string,
+  assignedSubjectIds: string[],
+  assignedRombels: RombelId[],
+  role?: 'admin' | 'teacher',
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = sanitizeId(memberUidRaw);
+  const ref = doc(db, 'schools', schoolId, 'members', memberId);
+  const cleanSubjects = Array.from(
+    new Set(assignedSubjectIds.map((s) => sanitizeSubjectId(s)).filter((s) => s.length > 0)),
+  ).slice(0, 50);
+  const cleanRombels = Array.from(
+    new Set(assignedRombels.filter((r) => isValidRombelId(r))),
+  ).slice(0, 60);
+
+  await updateDoc(ref, {
+    ...(role ? { role } : {}),
+    assignedSubjectIds: cleanSubjects,
+    assignedRombels: cleanRombels,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function ensureSingleSchoolMigratedForAdmin(
+  adminUidRaw: string,
+): Promise<boolean> {
+  const adminUid = sanitizeId(adminUidRaw);
+  const mainRef = doc(db, 'schools', SINGLE_SCHOOL_ID);
+  const mainSnap = await getDoc(mainRef);
+  const mainStudentsSnap = await getDocs(
+    query(collection(db, `schools/${SINGLE_SCHOOL_ID}/students`), limit(1)),
+  );
+  if (mainSnap.exists() && !mainStudentsSnap.empty) {
+    return false;
+  }
+
+  const allSchools = await listAllCloudSchools();
+  const candidates = allSchools
+    .filter((ws) => ws.schoolId !== SINGLE_SCHOOL_ID)
+    .sort((a, b) => {
+      if (a.schoolId === adminUid) return -1;
+      if (b.schoolId === adminUid) return 1;
+      const aPri = a.ownerEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL ? 0 : 1;
+      const bPri = b.ownerEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL ? 0 : 1;
+      return aPri - bPri;
+    });
+
+  let sourceSchoolId = '';
+  let sourceOverrides: Awaited<ReturnType<typeof loadCloudOverrides>> | null = null;
+  let sourceMeta: { school: SchoolProfile; config: GradingConfig } | null = null;
+
+  for (const cand of candidates) {
+    const stuSnap = await getDocs(
+      query(collection(db, `schools/${cand.schoolId}/students`), limit(1)),
+    );
+    if (!stuSnap.empty) {
+      sourceSchoolId = cand.schoolId;
+      const defaults = createDefaultWorkspaceState();
+      sourceMeta = await ensureCloudSchoolDoc(cand.schoolId, defaults.school, DEFAULT_GRADING_CONFIG, false);
+      sourceOverrides = await loadCloudOverrides(cand.schoolId);
+      break;
+    }
+  }
+
+  if (!sourceSchoolId || !sourceOverrides || !sourceMeta) {
+    return false;
+  }
+
+  if (!mainSnap.exists()) {
+    await ensureCloudSchoolDoc(SINGLE_SCHOOL_ID, sourceMeta.school, sourceMeta.config, true);
+  }
+  if (sourceOverrides.students.length > 0) {
+    await syncCloudStudentsRoster(SINGLE_SCHOOL_ID, sourceOverrides.students, false);
+  }
+  if (sourceOverrides.subjects.length > 0) {
+    await saveCloudSubjects(SINGLE_SCHOOL_ID, sourceOverrides.subjects);
+  }
+  for (const g of Object.values(sourceOverrides.grades)) {
+    await saveCloudGrade(SINGLE_SCHOOL_ID, g);
+  }
+  for (const n of Object.values(sourceOverrides.notes)) {
+    await saveCloudRaporNote(SINGLE_SCHOOL_ID, n, n.semester);
+  }
+  return true;
+}
+
+export async function listSchoolMembers(targetSchoolIdRaw: string): Promise<SchoolMemberRecord[]> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return [];
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const path = `schools/${schoolId}/members`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(200)));
+    const list: SchoolMemberRecord[] = [];
+    snap.forEach((docSnap) => {
+      list.push(parseMemberRecord(docSnap.id, docSnap.data()));
+    });
+    list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return list;
+  } catch (error) {
+    console.warn(`Gagal memuat anggota sekolah ${schoolId}:`, error);
+    return [];
+  }
+}
+
+export async function addSchoolMemberAndLink(
+  targetSchoolIdRaw: string,
+  memberUidRaw: string,
+  displayNameRaw: string,
+  role: 'admin' | 'teacher' = 'teacher',
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = sanitizeId(memberUidRaw.trim());
+  if (!schoolId || !memberId) return;
+  const cleanName = (displayNameRaw.trim() || memberId).slice(0, 100);
+  const memberRef = doc(db, 'schools', schoolId, 'members', memberId);
+  const memberSnap = await getDoc(memberRef);
+  if (!memberSnap.exists()) {
+    await setDoc(memberRef, {
+      uid: memberId,
+      displayName: cleanName,
+      role,
+      createdAt: serverTimestamp(),
+    });
+  } else {
+    await updateDoc(memberRef, {
+      displayName: cleanName,
+      role,
+    });
+  }
+
+  try {
+    await setDoc(doc(db, 'userWorkspaces', memberId), {
+      uid: memberId,
+      schoolId,
+      role,
+      updatedBy: currentUser.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    // Safe fallback if Firestore rules for userWorkspaces haven't been deployed yet
+    console.warn('Tautan otomatis userWorkspaces belum tersedia di rules:', err);
+  }
+}
+
+export async function removeSchoolMemberAndLink(
+  targetSchoolIdRaw: string,
+  memberUidRaw: string,
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = sanitizeId(memberUidRaw.trim());
+  if (!schoolId || !memberId) return;
+  await deleteDoc(doc(db, 'schools', schoolId, 'members', memberId));
+  try {
+    const linkRef = doc(db, 'userWorkspaces', memberId);
+    const linkSnap = await getDoc(linkRef);
+    if (linkSnap.exists() && linkSnap.data().schoolId === schoolId) {
+      await deleteDoc(linkRef);
+    }
+  } catch {
+    // ignore if rules not deployed
+  }
+}
+
+export async function listSchoolInvites(targetSchoolIdRaw: string): Promise<SchoolInviteRecord[]> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return [];
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'invites'), where('schoolId', '==', schoolId), limit(200)),
+    );
+    const list: SchoolInviteRecord[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        email: String(d.email || ''),
+        schoolId: String(d.schoolId || schoolId),
+        schoolName: String(d.schoolName || 'Sekolah Dasar'),
+        role: d.role === 'admin' ? 'admin' : 'teacher',
+      });
+    });
+    return list;
+  } catch (error) {
+    console.warn('Gagal memuat daftar undangan sekolah:', error);
+    return [];
+  }
+}
+
+export async function createSchoolInvite(
+  targetSchoolIdRaw: string,
+  schoolNameRaw: string,
+  emailRaw: string,
+  role: 'admin' | 'teacher' = 'teacher',
+): Promise<SchoolInviteRecord> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('Akun belum login atau email belum terverifikasi.');
+  }
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const cleanEmail = emailRaw.trim().toLowerCase().slice(0, 120);
+  const cleanSchoolName = (schoolNameRaw.trim() || 'Sekolah Dasar').slice(0, 120);
+  const inviteId = sanitizeId(`inv_${schoolId.slice(0, 32)}_${cleanEmail}`).slice(0, 128);
+  await setDoc(doc(db, 'invites', inviteId), {
+    email: cleanEmail,
+    schoolId,
+    schoolName: cleanSchoolName,
+    role,
+    invitedBy: currentUser.uid,
+    createdAt: serverTimestamp(),
+  });
+  return {
+    id: inviteId,
+    email: cleanEmail,
+    schoolId,
+    schoolName: cleanSchoolName,
+    role,
+  };
+}
+
+export async function deleteSchoolInvite(inviteIdRaw: string): Promise<void> {
+  const inviteId = sanitizeId(inviteIdRaw);
+  if (!inviteId) return;
+  await deleteDoc(doc(db, 'invites', inviteId));
+}
+
+export async function linkManualSchoolForCurrentUser(targetSchoolIdRaw: string): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('Silakan masuk dengan akun Google terlebih dahulu.');
+  }
+  const schoolId = sanitizeId(targetSchoolIdRaw.trim());
+  if (!schoolId) {
+    throw new Error('ID Sekolah tidak valid.');
+  }
+  const snap = await getDoc(doc(db, 'schools', schoolId));
+  if (!snap.exists()) {
+    throw new Error('Ruang kerja sekolah dengan ID tersebut tidak ditemukan.');
+  }
+  setManualLinkedSchoolId(currentUser.uid, schoolId);
+  try {
+    await setDoc(doc(db, 'userWorkspaces', sanitizeId(currentUser.uid)), {
+      uid: sanitizeId(currentUser.uid),
+      schoolId,
+      role: 'teacher',
+      updatedBy: currentUser.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Manual local link still persists even if userWorkspaces rules aren't deployed
+  }
+  return schoolId;
+}
+
+export async function pushStudentsRosterToSchool(
+  targetSchoolIdRaw: string,
+  students: Student[],
+  replaceAll: boolean,
+  subjects?: SubjectInfo[],
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  if (!schoolId) return;
+  await syncCloudStudentsRoster(schoolId, students, replaceAll);
+  if (subjects && subjects.length > 0) {
+    try {
+      const existingSubjectsSnap = await getDocs(
+        query(collection(db, `schools/${schoolId}/subjects`), limit(1)),
+      );
+      if (existingSubjectsSnap.empty) {
+        await saveCloudSubjects(schoolId, subjects);
+      }
+    } catch {
+      // ignore optional subject seed failure
+    }
+  }
+}
+
+export async function resolveUserTargetSchoolId(
+  userUidRaw: string,
+  userEmailRaw: string | null | undefined,
+  userDisplayNameRaw: string | null | undefined,
+  isAdmin: boolean,
+): Promise<{
+  schoolId: string;
+  linkMode: 'own' | 'shared' | 'invited' | 'admin';
+}> {
+  const userUid = sanitizeId(userUidRaw);
+  const cleanEmail = (userEmailRaw || '').trim().toLowerCase();
+  const cleanName = (userDisplayNameRaw || cleanEmail || userUid).trim().slice(0, 100);
+
+  if (isAdmin) {
+    const lastAdminSchool = getAdminLastSchoolId(userUid);
+    if (lastAdminSchool) {
+      try {
+        const lastSnap = await getDoc(doc(db, 'schools', lastAdminSchool));
+        if (lastSnap.exists()) {
+          return { schoolId: lastAdminSchool, linkMode: 'admin' };
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      const ownStudentsSnap = await getDocs(
+        query(collection(db, `schools/${userUid}/students`), limit(1)),
+      );
+      if (!ownStudentsSnap.empty) {
+        return { schoolId: userUid, linkMode: 'own' };
+      }
+      const allSchools = await listAllCloudSchools();
+      const ordered = [...allSchools].sort((a, b) => {
+        const aPri = a.ownerEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL ? 0 : 1;
+        const bPri = b.ownerEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL ? 0 : 1;
+        return aPri - bPri;
+      });
+      for (const candidate of ordered) {
+        if (candidate.schoolId === userUid) continue;
+        const stuSnap = await getDocs(
+          query(collection(db, `schools/${candidate.schoolId}/students`), limit(1)),
+        );
+        if (!stuSnap.empty) {
+          setAdminLastSchoolId(userUid, candidate.schoolId);
+          return { schoolId: candidate.schoolId, linkMode: 'admin' };
+        }
+      }
+    } catch {
+      // ignore fallback to own
+    }
+    return { schoolId: userUid, linkMode: 'own' };
+  }
+
+  // Non-admin teacher: 1) Check userWorkspaces/{uid}
+  try {
+    const linkSnap = await getDoc(doc(db, 'userWorkspaces', userUid));
+    if (linkSnap.exists()) {
+      const linkedSchoolId = sanitizeId(String(linkSnap.data().schoolId || ''));
+      if (linkedSchoolId) {
+        const schoolSnap = await getDoc(doc(db, 'schools', linkedSchoolId));
+        if (schoolSnap.exists()) {
+          return { schoolId: linkedSchoolId, linkMode: 'shared' };
+        }
+      }
+    }
+  } catch {
+    // userWorkspaces may not exist or rules may not be deployed yet
+  }
+
+  // 2) Check pending email invite in /invites
+  if (cleanEmail) {
+    try {
+      const inviteSnap = await getDocs(
+        query(collection(db, 'invites'), where('email', '==', cleanEmail), limit(5)),
+      );
+      if (!inviteSnap.empty) {
+        const firstDoc = inviteSnap.docs[0];
+        const inv = firstDoc.data();
+        const targetSchoolId = sanitizeId(String(inv.schoolId || ''));
+        const role = inv.role === 'admin' ? 'admin' : 'teacher';
+        if (targetSchoolId) {
+          const memberRef = doc(db, 'schools', targetSchoolId, 'members', userUid);
+          const memberSnap = await getDoc(memberRef);
+          if (!memberSnap.exists()) {
+            await setDoc(memberRef, {
+              uid: userUid,
+              displayName: cleanName,
+              role,
+              inviteId: firstDoc.id,
+              createdAt: serverTimestamp(),
+            });
+          }
+          await setDoc(doc(db, 'userWorkspaces', userUid), {
+            uid: userUid,
+            schoolId: targetSchoolId,
+            role,
+            updatedBy: userUid,
+            updatedAt: serverTimestamp(),
+          });
+          try {
+            await deleteDoc(doc(db, 'invites', firstDoc.id));
+          } catch {
+            // optional cleanup
+          }
+          return { schoolId: targetSchoolId, linkMode: 'invited' };
+        }
+      }
+    } catch (err) {
+      console.warn('Pemeriksaan undangan sekolah dilewati:', err);
+    }
+  }
+
+  // 3) Check manual linked schoolId stored in localStorage
+  const manualLinkedId = getManualLinkedSchoolId(userUid);
+  if (manualLinkedId) {
+    try {
+      const schoolSnap = await getDoc(doc(db, 'schools', manualLinkedId));
+      if (schoolSnap.exists()) {
+        return { schoolId: manualLinkedId, linkMode: 'shared' };
+      }
+    } catch {
+      // clear invalid/unlinked manual school id
+      setManualLinkedSchoolId(userUid, '');
+    }
+  }
+
+  return { schoolId: userUid, linkMode: 'own' };
+}
+
 export async function deleteCloudStudent(targetSchoolIdRaw: string, studentIdRaw: string): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const studentId = sanitizeId(studentIdRaw);
@@ -970,6 +1749,35 @@ export async function deleteCloudStudent(targetSchoolIdRaw: string, studentIdRaw
   }
 }
 
+export function formatCloudErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  let detail = raw;
+  let pathInfo = '';
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      operationType?: string;
+      path?: string | null;
+    };
+    if (parsed && typeof parsed.error === 'string' && parsed.error) {
+      detail = parsed.error;
+    }
+    if (parsed?.operationType || parsed?.path) {
+      pathInfo = ` [${[parsed.operationType, parsed.path].filter(Boolean).join(' ')}]`;
+    }
+  } catch {
+    // plain error string
+  }
+  const lower = detail.toLowerCase();
+  if (lower.includes('permission') || lower.includes('insufficient')) {
+    return `Izin Firestore ditolak${pathInfo}: ${detail}. Pastikan aturan Firestore terbaru sudah ter-deploy lewat "npm run deploy:firebase".`;
+  }
+  if (lower.includes('offline') || lower.includes('network') || lower.includes('unavailable')) {
+    return `Koneksi ke server cloud terganggu / offline${pathInfo}. Nilai tersimpan di perangkat ini.`;
+  }
+  return `${detail || 'Terjadi kesalahan saat menyinkronkan ke cloud.'}${pathInfo}`;
+}
+
 export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSubjectGrade): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const actorUid = getVerifiedActorUid(schoolId);
@@ -978,6 +1786,7 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
   try {
     const ref = doc(db, 'schools', schoolId, 'grades', gradeId);
     const snap = await getDoc(ref);
+    const kktpScores = sanitizeKktpScores(grade.kktpScores);
     const payloadFields: Record<string, unknown> = {
       sakit: clampAttendanceCount(grade.attendance.sakit),
       ijin: clampAttendanceCount(grade.attendance.ijin),
@@ -994,6 +1803,7 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
       tp8: clampScore(grade.formative.tp8),
       tp9: clampScore(grade.formative.tp9),
       tp10: clampScore(grade.formative.tp10),
+      ...(kktpScores ? { kktpScores } : {}),
       slm1: clampScore(grade.summative.slm1),
       slm2: clampScore(grade.summative.slm2),
       slm3: clampScore(grade.summative.slm3),
@@ -1023,6 +1833,18 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveCloudGradesBatch(
+  targetSchoolIdRaw: string,
+  gradesList: StudentSubjectGrade[],
+): Promise<void> {
+  if (gradesList.length === 0) return;
+  const CHUNK_SIZE = 10;
+  for (let i = 0; i < gradesList.length; i += CHUNK_SIZE) {
+    const slice = gradesList.slice(i, i + CHUNK_SIZE);
+    await Promise.all(slice.map((g) => saveCloudGrade(targetSchoolIdRaw, g)));
   }
 }
 

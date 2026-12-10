@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Download, FileSpreadsheet, Plus, RotateCcw, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
+import { BookOpen, Download, FileSpreadsheet, Plus, RotateCcw, Save, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
 import type {
   Gender,
   GradingConfig,
   RombelId,
+  SchoolMemberRecord,
   SchoolProfile,
   Student,
   SubjectInfo,
@@ -15,6 +16,7 @@ import {
   getSchoolRombelsFromStudents,
   normalizeRombelLabel,
   parseAttendanceCsv,
+  sortStudentsAlphabetically,
 } from '../utils/grading';
 import {
   downloadStudentsXlsxTemplate,
@@ -25,6 +27,7 @@ import {
 interface StudentsAndSettingsViewProps {
   students: Student[];
   subjects: SubjectInfo[];
+  visibleSubjects?: SubjectInfo[];
   config: GradingConfig;
   school: SchoolProfile;
   selectedRombel: RombelId;
@@ -40,11 +43,18 @@ interface StudentsAndSettingsViewProps {
   onUpdateSchool: (next: SchoolProfile) => void;
   onOpenSubjectModal: () => void;
   onResetDemoData: () => void;
+  isAdmin?: boolean;
+  currentUserUid?: string;
+  currentUserEmail?: string | null;
+  currentMember?: SchoolMemberRecord | null;
+  isSyncingCloud?: boolean;
+  onSyncCloud?: () => void;
 }
 
 export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = ({
   students,
   subjects,
+  visibleSubjects,
   config,
   school,
   selectedRombel,
@@ -57,6 +67,12 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
   onUpdateSchool,
   onOpenSubjectModal,
   onResetDemoData,
+  isAdmin = true,
+  currentUserUid,
+  currentUserEmail,
+  currentMember,
+  isSyncingCloud = false,
+  onSyncCloud,
 }) => {
   const [nis, setNis] = useState('');
   const [name, setName] = useState('');
@@ -69,7 +85,22 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
   const [xlsxFileName, setXlsxFileName] = useState<string>('');
   const [xlsxMode, setXlsxMode] = useState<'replace' | 'merge'>('replace');
   const [confirmClearLocal, setConfirmClearLocal] = useState(false);
+  const [pendingDeleteStudent, setPendingDeleteStudent] = useState<Student | null>(null);
+  const [configDraft, setConfigDraft] = useState<GradingConfig>(config);
+  const [schoolDraft, setSchoolDraft] = useState<SchoolProfile>(school);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsStatus, setSettingsStatus] = useState<string | null>(null);
+  const [confirmSaveSettings, setConfirmSaveSettings] = useState(false);
   const xlsxInputRef = useRef<HTMLInputElement | null>(null);
+  const displayedSubjects = isAdmin ? subjects : visibleSubjects || [];
+
+  useEffect(() => {
+    setConfigDraft(config);
+  }, [config]);
+
+  useEffect(() => {
+    setSchoolDraft(school);
+  }, [school]);
 
   useEffect(() => {
     if (selectedRombel) {
@@ -80,12 +111,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
   const schoolRombels = useMemo(() => getSchoolRombelsFromStudents(students), [students]);
 
   const assignedRombels = useMemo(() => {
-    const list = getAssignedRombels(subjects, schoolRombels);
-    return list.length > 0 ? list : schoolRombels;
+    if (schoolRombels.length > 0) return schoolRombels;
+    return getAssignedRombels(subjects, schoolRombels);
   }, [subjects, schoolRombels]);
 
   const classStudents = useMemo(
-    () => (selectedRombel ? students.filter((s) => s.rombel === selectedRombel) : []),
+    () =>
+      selectedRombel
+        ? sortStudentsAlphabetically(students.filter((s) => s.rombel === selectedRombel))
+        : [],
     [students, selectedRombel],
   );
 
@@ -205,12 +239,62 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
   };
 
   const totalBobot =
-    config.bobotKehadiran +
-    config.bobotKeaktifan +
-    config.bobotSikap +
-    config.bobotFormatif +
-    config.bobotSumatif +
-    config.bobotSas;
+    configDraft.bobotKehadiran +
+    configDraft.bobotKeaktifan +
+    configDraft.bobotSikap +
+    configDraft.bobotFormatif +
+    configDraft.bobotSumatif +
+    configDraft.bobotSas;
+
+  const isSettingsDirty =
+    JSON.stringify(configDraft) !== JSON.stringify(config) ||
+    JSON.stringify(schoolDraft) !== JSON.stringify(school);
+
+  const handleRequestSaveSettings = () => {
+    setSettingsStatus(null);
+    if (!Number.isInteger(configDraft.hariEfektif) || configDraft.hariEfektif < 1 || configDraft.hariEfektif > 365) {
+      setSettingsError('Jumlah Hari Efektif harus antara 1 sampai 365 hari.');
+      return;
+    }
+    if (
+      configDraft.potonganSakit < 0 || configDraft.potonganSakit > 20 ||
+      configDraft.potonganIjin < 0 || configDraft.potonganIjin > 20 ||
+      configDraft.potonganAlfa < 0 || configDraft.potonganAlfa > 20
+    ) {
+      setSettingsError('Potongan absensi (Sakit/Ijin/Alfa) harus antara 0 sampai 20.');
+      return;
+    }
+    if (totalBobot !== 100) {
+      setSettingsError(`Total Bobot Nilai Akhir harus tepat 100% (saat ini ${totalBobot}%).`);
+      return;
+    }
+    if (!Number.isInteger(configDraft.kkm) || configDraft.kkm < 0 || configDraft.kkm > 100) {
+      setSettingsError('KKM harus antara 0 sampai 100.');
+      return;
+    }
+    if (!schoolDraft.schoolName.trim()) {
+      setSettingsError('Nama Sekolah wajib diisi.');
+      return;
+    }
+    if (!schoolDraft.academicYear.trim()) {
+      setSettingsError('Tahun Ajaran wajib diisi.');
+      return;
+    }
+    setSettingsError(null);
+    setConfirmSaveSettings(true);
+  };
+
+  const handleConfirmSaveSettings = () => {
+    onUpdateConfig(configDraft);
+    onUpdateSchool({
+      ...schoolDraft,
+      schoolName: schoolDraft.schoolName.trim(),
+      academicYear: schoolDraft.academicYear.trim(),
+    });
+    setConfirmSaveSettings(false);
+    setSettingsError(null);
+    setSettingsStatus('Pengaturan penilaian dan identitas sekolah berhasil divalidasi & disimpan.');
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -271,8 +355,9 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
           </div>
         )}
 
-        {/* Impor Seluruh Data Siswa Excel (.xlsx) */}
-        <div className="border border-sky-200 bg-sky-50/40 rounded-xl p-4 space-y-3">
+        {/* Impor Seluruh Data Siswa Excel (.xlsx) — Khusus Admin */}
+        {isAdmin ? (
+          <div className="border border-sky-200 bg-sky-50/40 rounded-xl p-4 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-sky-800 text-white flex items-center justify-center shrink-0 mt-0.5">
@@ -420,8 +505,14 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
             </div>
           )}
         </div>
+        ) : (
+          <div className="border border-sky-200 bg-sky-50/40 rounded-xl px-4 py-3 text-xs text-sky-950">
+            Data seluruh siswa sekolah tersinkron otomatis dari Admin ({students.length} siswa aktif). Pengelolaan impor/hapus data siswa dan pengaturan sekolah hanya dapat diubah oleh Admin.
+          </div>
+        )}
 
-        {/* Form Tambah Siswa */}
+        {/* Form Tambah Siswa — Khusus Admin */}
+        {isAdmin && (
         <form
           onSubmit={handleAddSubmit}
           className="border-y border-slate-200 bg-slate-50/70 -mx-5 px-5 py-4 space-y-3"
@@ -495,6 +586,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
             </div>
           </div>
         </form>
+        )}
 
         {/* Tabel Daftar Siswa Rombel */}
         <div className="border border-slate-200 rounded-lg overflow-hidden max-h-[340px] overflow-y-auto">
@@ -529,14 +621,18 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                     <td className="px-3 py-2 font-medium text-slate-900">{student.name}</td>
                     <td className="px-3 py-2 text-center text-slate-600">{student.gender}</td>
                     <td className="px-3 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onDeleteStudent(student.id)}
-                        aria-label={`Hapus ${student.name}`}
-                        className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteStudent(student)}
+                          aria-label={`Hapus ${student.name}`}
+                          className="inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">—</span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -545,7 +641,41 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
           </table>
         </div>
 
-        {/* Impor CSV Sesuai Format Spreadsheet */}
+        {pendingDeleteStudent && isAdmin && (
+          <div
+            role="alertdialog"
+            aria-label="Konfirmasi Hapus Siswa"
+            className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+          >
+            <div className="text-rose-950">
+              Yakin ingin menghapus siswa <span className="font-bold">{pendingDeleteStudent.name}</span> (NIS {pendingDeleteStudent.nis} · Kelas {pendingDeleteStudent.rombel})? Data yang dihapus tidak dapat dikembalikan.
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteStudent(null)}
+                className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingDeleteStudent;
+                  setPendingDeleteStudent(null);
+                  onDeleteStudent(target.id);
+                  setStatusMessage(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
+                }}
+                className="px-3 py-1.5 font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800"
+              >
+                Ya, Hapus Siswa
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Impor CSV Sesuai Format Spreadsheet — Khusus Admin */}
+        {isAdmin && (
         <div className="pt-4 border-t border-slate-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -584,10 +714,67 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
             {selectedRombel ? `Impor ke Kelas ${selectedRombel}` : 'Pilih / Buat Rombel Terlebih Dahulu'}
           </button>
         </div>
+        )}
       </section>
 
-      {/* Kolom Kanan: Mata Pelajaran, Rumus Penilaian & Profil Sekolah */}
+      {/* Kolom Kanan: Sinkronisasi Cloud, Mata Pelajaran, Rumus Penilaian & Profil Sekolah */}
       <section className="lg:col-span-5 space-y-5">
+        {currentUserUid && (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Status Akun &amp; Sinkronisasi Sekolah
+                </h2>
+                <p className="text-slate-500 mt-0.5">
+                  Akun: <span className="font-medium text-slate-800">{currentUserEmail || currentUserUid}</span>
+                  {' · '}
+                  {isAdmin ? 'Admin Sekolah (Akses Penuh)' : 'Guru (Otomatis Tersinkron ke 1 Sekolah)'}
+                </p>
+              </div>
+              {onSyncCloud && (
+                <button
+                  type="button"
+                  disabled={isSyncingCloud}
+                  onClick={onSyncCloud}
+                  className="px-3 py-1.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {isSyncingCloud ? 'Menyinkronkan...' : 'Sinkronkan'}
+                </button>
+              )}
+            </div>
+
+            {!isAdmin && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
+                <div className="font-semibold text-slate-800">
+                  Tanggung Jawab Mata Pelajaran Anda
+                </div>
+                {displayedSubjects.length === 0 ? (
+                  <p className="text-amber-800">
+                    Belum ada mata pelajaran yang ditetapkan untuk akun Anda. Hubungi Admin untuk menetapkan mapel tanggung jawab Anda di Panel Admin.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {displayedSubjects.map((sub) => (
+                      <span
+                        key={sub.id}
+                        className="px-2 py-0.5 bg-sky-50 text-sky-900 border border-sky-200 rounded font-medium"
+                      >
+                        {sub.code} — {sub.shortName}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {currentMember && currentMember.assignedRombels.length > 0 && (
+                  <p className="text-[11px] text-slate-600">
+                    Batas kelas: <span className="font-mono font-semibold">{currentMember.assignedRombels.join(', ')}</span>
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2.5">
@@ -596,10 +783,10 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               </div>
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Mata Pelajaran, Kelas, TP & SLM
+                  {isAdmin ? 'Mata Pelajaran, Kelas, TP & SLM' : 'Mata Pelajaran Tanggung Jawab Anda'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {subjects.length} mata pelajaran aktif dengan konfigurasi kelas, jumlah TP & SLM berbeda tiap mapel.
+                  {displayedSubjects.length} mata pelajaran aktif {isAdmin ? 'dengan konfigurasi kelas, jumlah TP & SLM berbeda tiap mapel.' : 'yang dapat Anda lihat & nilai.'}
                 </p>
               </div>
             </div>
@@ -609,17 +796,19 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              Kelola Mapel
+              {isAdmin ? 'Kelola Mapel' : 'Buat / Atur Mapel Saya'}
             </button>
           </div>
 
           <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[210px] overflow-y-auto">
-            {subjects.length === 0 ? (
+            {displayedSubjects.length === 0 ? (
               <div className="px-3.5 py-4 text-center text-xs text-slate-500">
-                Belum ada mata pelajaran aktif. Klik Kelola Mapel untuk menambahkan mata pelajaran atau memuat template SD.
+                {isAdmin
+                  ? 'Belum ada mata pelajaran aktif. Klik Kelola Mapel untuk menambahkan mata pelajaran atau memuat template SD.'
+                  : 'Belum ada mata pelajaran yang ditugaskan oleh Admin untuk akun ini.'}
               </div>
             ) : (
-              subjects.map((sub) => (
+              displayedSubjects.map((sub) => (
                 <div key={sub.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
                     <div className="font-semibold text-slate-900 truncate">
@@ -639,6 +828,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
         </div>
 
         {/* Tabel 1: Rumus Absensi & Kehadiran */}
+        <fieldset disabled={!isAdmin} className="space-y-5 border-0 p-0 m-0 min-w-0">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -671,13 +861,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={1}
                       max={365}
-                      value={config.hariEfektif}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          hariEfektif: Math.max(1, Number(e.target.value) || 1),
-                        })
-                      }
+                      value={configDraft.hariEfektif}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          hariEfektif: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -695,13 +887,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={20}
-                      value={config.potonganSakit}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          potonganSakit: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.potonganSakit}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          potonganSakit: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -719,13 +913,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={20}
-                      value={config.potonganIjin}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          potonganIjin: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.potonganIjin}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          potonganIjin: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -743,13 +939,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={20}
-                      value={config.potonganAlfa}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          potonganAlfa: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.potonganAlfa}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          potonganAlfa: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -802,13 +1000,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.bobotKehadiran}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          bobotKehadiran: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.bobotKehadiran}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          bobotKehadiran: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -826,13 +1026,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.bobotKeaktifan}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          bobotKeaktifan: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.bobotKeaktifan}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          bobotKeaktifan: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -850,13 +1052,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.bobotSikap}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          bobotSikap: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.bobotSikap}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          bobotSikap: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -874,13 +1078,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.bobotFormatif}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          bobotFormatif: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.bobotFormatif}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          bobotFormatif: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -898,13 +1104,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.bobotSumatif}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          bobotSumatif: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.bobotSumatif}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          bobotSumatif: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -922,13 +1130,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.bobotSas}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          bobotSas: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
+                      value={configDraft.bobotSas}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          bobotSas: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -946,13 +1156,15 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                       type="number"
                       min={0}
                       max={100}
-                      value={config.kkm}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          ...config,
-                          kkm: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                        })
-                      }
+                      value={configDraft.kkm}
+                      onChange={(e) => {
+                        setConfirmSaveSettings(false);
+                        setSettingsStatus(null);
+                        setConfigDraft({
+                          ...configDraft,
+                          kkm: Number(e.target.value) || 0,
+                        });
+                      }}
                       className="w-20 h-8 px-2 text-center font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </td>
@@ -988,9 +1200,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
             <input
               id="sch-name"
               type="text"
-              value={school.schoolName}
+              value={schoolDraft.schoolName}
               placeholder="Contoh: SD Negeri 01 ..."
-              onChange={(e) => onUpdateSchool({ ...school, schoolName: e.target.value })}
+              onChange={(e) => {
+                setConfirmSaveSettings(false);
+                setSettingsStatus(null);
+                setSchoolDraft({ ...schoolDraft, schoolName: e.target.value });
+              }}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg"
             />
           </div>
@@ -1002,9 +1218,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               <input
                 id="sch-npsn"
                 type="text"
-                value={school.npsn}
+                value={schoolDraft.npsn}
                 placeholder="Nomor NPSN"
-                onChange={(e) => onUpdateSchool({ ...school, npsn: e.target.value })}
+                onChange={(e) => {
+                  setConfirmSaveSettings(false);
+                  setSettingsStatus(null);
+                  setSchoolDraft({ ...schoolDraft, npsn: e.target.value });
+                }}
                 className="w-full h-9 px-3 font-mono bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -1015,9 +1235,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               <input
                 id="sch-year"
                 type="text"
-                value={school.academicYear}
+                value={schoolDraft.academicYear}
                 placeholder="2025/2026"
-                onChange={(e) => onUpdateSchool({ ...school, academicYear: e.target.value })}
+                onChange={(e) => {
+                  setConfirmSaveSettings(false);
+                  setSettingsStatus(null);
+                  setSchoolDraft({ ...schoolDraft, academicYear: e.target.value });
+                }}
                 className="w-full h-9 px-3 font-mono bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -1029,9 +1253,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
             <input
               id="sch-addr"
               type="text"
-              value={school.address}
+              value={schoolDraft.address}
               placeholder="Jl. Pendidikan ..."
-              onChange={(e) => onUpdateSchool({ ...school, address: e.target.value })}
+              onChange={(e) => {
+                setConfirmSaveSettings(false);
+                setSettingsStatus(null);
+                setSchoolDraft({ ...schoolDraft, address: e.target.value });
+              }}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg"
             />
           </div>
@@ -1043,9 +1271,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               <input
                 id="sch-head"
                 type="text"
-                value={school.headmasterName}
+                value={schoolDraft.headmasterName}
                 placeholder="Nama & gelar kepala sekolah"
-                onChange={(e) => onUpdateSchool({ ...school, headmasterName: e.target.value })}
+                onChange={(e) => {
+                  setConfirmSaveSettings(false);
+                  setSettingsStatus(null);
+                  setSchoolDraft({ ...schoolDraft, headmasterName: e.target.value });
+                }}
                 className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -1056,9 +1288,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               <input
                 id="sch-nip"
                 type="text"
-                value={school.headmasterNip}
+                value={schoolDraft.headmasterNip}
                 placeholder="NIP (opsional)"
-                onChange={(e) => onUpdateSchool({ ...school, headmasterNip: e.target.value })}
+                onChange={(e) => {
+                  setConfirmSaveSettings(false);
+                  setSettingsStatus(null);
+                  setSchoolDraft({ ...schoolDraft, headmasterNip: e.target.value });
+                }}
                 className="w-full h-9 px-3 font-mono bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -1071,9 +1307,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               <input
                 id="sch-date"
                 type="text"
-                value={school.reportDate}
+                value={schoolDraft.reportDate}
                 placeholder="Contoh: 20 Desember 2025"
-                onChange={(e) => onUpdateSchool({ ...school, reportDate: e.target.value })}
+                onChange={(e) => {
+                  setConfirmSaveSettings(false);
+                  setSettingsStatus(null);
+                  setSchoolDraft({ ...schoolDraft, reportDate: e.target.value });
+                }}
                 className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -1085,14 +1325,16 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                 id="sch-wali"
                 type="text"
                 disabled={!selectedRombel}
-                value={selectedRombel ? school.homeroomTeachers[selectedRombel] || '' : ''}
+                value={selectedRombel ? schoolDraft.homeroomTeachers[selectedRombel] || '' : ''}
                 placeholder={selectedRombel ? `Nama wali kelas ${selectedRombel}` : 'Pilih rombel dahulu'}
                 onChange={(e) => {
                   if (!selectedRombel) return;
-                  onUpdateSchool({
-                    ...school,
+                  setConfirmSaveSettings(false);
+                  setSettingsStatus(null);
+                  setSchoolDraft({
+                    ...schoolDraft,
                     homeroomTeachers: {
-                      ...school.homeroomTeachers,
+                      ...schoolDraft.homeroomTeachers,
                       [selectedRombel]: e.target.value,
                     },
                   });
@@ -1101,6 +1343,56 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
               />
             </div>
           </div>
+
+          {isAdmin && (
+            <div className="pt-3 border-t border-slate-200 space-y-2.5">
+              {settingsError && (
+                <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-900 px-3 py-2 rounded-lg font-medium">
+                  {settingsError}
+                </div>
+              )}
+              {settingsStatus && (
+                <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-3 py-2 rounded-lg font-medium">
+                  {settingsStatus}
+                </div>
+              )}
+              {confirmSaveSettings ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-emerald-950">
+                    Validasi berhasil. Simpan perubahan pengaturan &amp; profil sekolah?
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSaveSettings(false)}
+                      className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmSaveSettings}
+                      className="px-3 py-1.5 font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                    >
+                      Ya, Simpan Pengaturan
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!isSettingsDirty}
+                    onClick={handleRequestSaveSettings}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                    Simpan Pengaturan &amp; Profil Sekolah
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <span className="text-slate-500">Kosongkan cache data lokal di perangkat ini</span>
@@ -1137,6 +1429,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
             )}
           </div>
         </div>
+        </fieldset>
       </section>
     </div>
   );

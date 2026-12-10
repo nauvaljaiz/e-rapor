@@ -150,6 +150,78 @@ export function clampTpCount(val: number | undefined): number {
   return Math.max(1, Math.min(10, Math.round(val)));
 }
 
+export function clampKktpCount(val: number | undefined): number {
+  if (val === undefined || Number.isNaN(val)) return 1;
+  return Math.max(1, Math.min(8, Math.round(val)));
+}
+
+export function normalizeTpKktpCounts(
+  rawCounts: unknown,
+  tpCount: number,
+  fallbackCounts?: number[],
+): number[] {
+  const count = clampTpCount(tpCount);
+  const arr = Array.isArray(rawCounts) ? rawCounts : [];
+  return Array.from({ length: count }, (_, idx) => {
+    const candidate = arr[idx];
+    if (typeof candidate === 'number' && !Number.isNaN(candidate)) {
+      return clampKktpCount(candidate);
+    }
+    const fb = fallbackCounts?.[idx];
+    if (typeof fb === 'number' && !Number.isNaN(fb)) {
+      return clampKktpCount(fb);
+    }
+    return 1;
+  });
+}
+
+export function getKktpScoresForTp(
+  grade: Pick<StudentSubjectGrade, 'formative' | 'kktpScores'> | undefined,
+  tpKey: `tp${number}`,
+  kktpCount = 1,
+): Array<number | null> {
+  const count = clampKktpCount(kktpCount);
+  const existing = grade?.kktpScores?.[tpKey];
+  if (Array.isArray(existing)) {
+    return Array.from({ length: count }, (_, idx) => clampScore(existing[idx] ?? null));
+  }
+  const legacyVal = clampScore(grade?.formative?.[tpKey] ?? null);
+  return Array.from({ length: count }, (_, idx) => (idx === 0 ? legacyVal : null));
+}
+
+export function applyKktpScoreUpdate(
+  grade: Pick<StudentSubjectGrade, 'formative' | 'kktpScores'> | undefined,
+  tpKey: `tp${number}`,
+  kktpIndex: number,
+  kktpCount: number,
+  newValue: number | null,
+): {
+  formative: FormativeScores;
+  kktpScores: Partial<Record<`tp${number}`, Array<number | null>>>;
+} {
+  const count = clampKktpCount(kktpCount);
+  const currentArr = getKktpScoresForTp(grade, tpKey, count);
+  if (kktpIndex >= 0 && kktpIndex < count) {
+    currentArr[kktpIndex] = clampScore(newValue);
+  }
+  const nextKktpScores: Partial<Record<`tp${number}`, Array<number | null>>> = {
+    ...(grade?.kktpScores || {}),
+    [tpKey]: currentArr,
+  };
+  const nextFormative: FormativeScores = {
+    tp1: null,
+    tp2: null,
+    tp3: null,
+    tp4: null,
+    ...(grade?.formative || {}),
+    [tpKey]: calculateAverage(currentArr),
+  };
+  return {
+    formative: nextFormative,
+    kktpScores: nextKktpScores,
+  };
+}
+
 export function clampSlmCount(val: number | undefined): number {
   if (val === undefined || Number.isNaN(val)) return 2;
   return Math.max(0, Math.min(8, Math.round(val)));
@@ -223,6 +295,16 @@ export function normalizeRombelLabel(raw: string): RombelId | null {
     return cleaned;
   }
   return null;
+}
+
+export function sortStudentsAlphabetically(students: Student[]): Student[] {
+  return [...students].sort((a, b) => {
+    const rCmp = compareRombelIds(a.rombel, b.rombel);
+    if (rCmp !== 0) return rCmp;
+    const nCmp = a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+    if (nCmp !== 0) return nCmp;
+    return a.nis.localeCompare(b.nis, undefined, { numeric: true });
+  });
 }
 
 export function compareRombelIds(a: string, b: string): number {
@@ -423,11 +505,13 @@ export function resolveSubjectForRombel(
   const gradeCfg = subject.gradeConfigs?.[grade];
   const baseTeacher = subject.teacherName?.trim() || '';
   if (!gradeCfg) {
+    const baseTpCount = clampTpCount(subject.tpCount);
     return {
       ...subject,
-      tpCount: clampTpCount(subject.tpCount),
+      tpCount: baseTpCount,
       slmCount: clampSlmCount(subject.slmCount),
       tpLabels: [...(subject.tpLabels || [])],
+      tpKktpCounts: normalizeTpKktpCounts(subject.tpKktpCounts, baseTpCount),
       teacherName: baseTeacher,
     };
   }
@@ -438,12 +522,18 @@ export function resolveSubjectForRombel(
     const lbl = gradeCfg.tpLabels?.[idx]?.trim() || fallbackLabels[idx]?.trim();
     return lbl || `Tujuan Pembelajaran ${idx + 1}`;
   });
+  const tpKktpCounts = normalizeTpKktpCounts(
+    gradeCfg.tpKktpCounts,
+    tpCount,
+    subject.tpKktpCounts,
+  );
   const teacherName = gradeCfg.teacherName?.trim() || baseTeacher;
   return {
     ...subject,
     tpCount,
     slmCount,
     tpLabels,
+    tpKktpCounts,
     teacherName,
   };
 }
@@ -568,7 +658,7 @@ export function generateCapaianKompetensi(
 export function computeGradeSummary(
   studentName: string,
   subject: SubjectInfo,
-  grade: Pick<StudentSubjectGrade, 'attendance' | 'formative' | 'summative' | 'customDescription'> & {
+  grade: Pick<StudentSubjectGrade, 'attendance' | 'formative' | 'kktpScores' | 'summative' | 'customDescription'> & {
     participation?: ParticipationAttitudeScores;
   },
   config: GradingConfig = DEFAULT_GRADING_CONFIG,
@@ -581,7 +671,26 @@ export function computeGradeSummary(
   const sikap = clampScore(grade.participation?.sikap ?? null);
 
   const tpKeys = getTpKeys(effectiveSubject.tpCount);
-  const rataFormatif = calculateAverage(tpKeys.map((key) => grade.formative[key] ?? null));
+  const resolvedTpKktpCounts = normalizeTpKktpCounts(
+    effectiveSubject.tpKktpCounts,
+    effectiveSubject.tpCount,
+  );
+  const effectiveFormative: FormativeScores = { ...grade.formative };
+  if (grade.kktpScores) {
+    tpKeys.forEach((key, idx) => {
+      const kktpVals = grade.kktpScores?.[key];
+      if (Array.isArray(kktpVals)) {
+        const activeVals = kktpVals.slice(0, resolvedTpKktpCounts[idx]).map((v) => clampScore(v ?? null));
+        const avg = calculateAverage(activeVals);
+        if (avg !== null) {
+          effectiveFormative[key] = avg;
+        } else if (activeVals.length > 0) {
+          effectiveFormative[key] = null;
+        }
+      }
+    });
+  }
+  const rataFormatif = calculateAverage(tpKeys.map((key) => effectiveFormative[key] ?? null));
 
   const slmKeys = getSlmKeys(effectiveSubject.slmCount);
   const rataSumatif = calculateAverage(slmKeys.map((key) => grade.summative[key] ?? null));
@@ -633,7 +742,7 @@ export function computeGradeSummary(
   const deskripsi =
     grade.customDescription && grade.customDescription.trim().length > 0
       ? grade.customDescription.trim()
-      : generateCapaianKompetensi(studentName, effectiveSubject, grade.formative, nilaiRapor);
+      : generateCapaianKompetensi(studentName, effectiveSubject, effectiveFormative, nilaiRapor);
 
   return {
     hadir,
@@ -794,11 +903,113 @@ export function canEditSubjectGrade(
   rombel: RombelId,
   subjects: SubjectInfo[],
   isAdmin: boolean,
+  teacherMember?: {
+    role?: 'admin' | 'teacher';
+    assignedSubjectIds?: string[];
+    assignedRombels?: RombelId[];
+  } | null,
+  currentUserUid?: string,
 ): boolean {
-  if (isAdmin) {
+  if (isAdmin || teacherMember?.role === 'admin') {
     return Boolean(subjectId && rombel);
   }
-  return isSubjectAssignedToRombel(subjectId, rombel, subjects);
+  if (!isSubjectAssignedToRombel(subjectId, rombel, subjects)) {
+    return false;
+  }
+  if (teacherMember === undefined && currentUserUid === undefined) {
+    return true;
+  }
+  const targetSubject = subjects.find((s) => s.id === subjectId);
+  const isAuthor = Boolean(currentUserUid && targetSubject?.authorId === currentUserUid);
+  if (teacherMember) {
+    const allowedSubjects = teacherMember.assignedSubjectIds || [];
+    if (!allowedSubjects.includes(subjectId) && !isAuthor) {
+      return false;
+    }
+    const allowedRombels = teacherMember.assignedRombels || [];
+    if (!isAuthor && allowedRombels.length > 0 && !allowedRombels.includes(rombel)) {
+      return false;
+    }
+  } else if (!isAuthor) {
+    return false;
+  }
+  return true;
+}
+
+export function filterSubjectsForTeacher(
+  subjects: SubjectInfo[],
+  isAdmin: boolean,
+  teacherMember?: {
+    role?: 'admin' | 'teacher';
+    assignedSubjectIds?: string[];
+    assignedRombels?: RombelId[];
+  } | null,
+  availableRombels: RombelId[] = ALL_ROMBELS,
+  currentUserUid?: string,
+): SubjectInfo[] {
+  if (isAdmin || teacherMember?.role === 'admin') {
+    return subjects;
+  }
+  const assignedSubIds = new Set(teacherMember?.assignedSubjectIds || []);
+  const assignedRombels = teacherMember?.assignedRombels || [];
+  const hasRombelRestriction = assignedRombels.length > 0;
+
+  const filtered: SubjectInfo[] = [];
+  for (const subject of subjects) {
+    const isAuthor = Boolean(currentUserUid && subject.authorId === currentUserUid);
+    if (!assignedSubIds.has(subject.id) && !isAuthor) continue;
+    if (isAuthor || !hasRombelRestriction) {
+      filtered.push(subject);
+      continue;
+    }
+    const effective = getEffectiveRombelsForSubject(subject, availableRombels);
+    const intersected = effective.filter((r) => assignedRombels.includes(r));
+    if (intersected.length > 0) {
+      filtered.push({
+        ...subject,
+        rombels: intersected,
+      });
+    }
+  }
+  return filtered;
+}
+
+export function filterGradesForTeacher<
+  T extends { subjectId: string; rombel: RombelId },
+>(
+  grades: Record<string, T>,
+  isAdmin: boolean,
+  teacherMember?: {
+    role?: 'admin' | 'teacher';
+    assignedSubjectIds?: string[];
+    assignedRombels?: RombelId[];
+  } | null,
+  subjects: SubjectInfo[] = [],
+  currentUserUid?: string,
+): Record<string, T> {
+  if (isAdmin || teacherMember?.role === 'admin') {
+    return grades;
+  }
+  const assignedSubIds = new Set(teacherMember?.assignedSubjectIds || []);
+  if (currentUserUid) {
+    for (const s of subjects) {
+      if (s.authorId === currentUserUid) {
+        assignedSubIds.add(s.id);
+      }
+    }
+  }
+  if (assignedSubIds.size === 0) {
+    return {};
+  }
+  const assignedRombels = teacherMember?.assignedRombels || [];
+  const hasRombelRestriction = assignedRombels.length > 0;
+  const out: Record<string, T> = {};
+  for (const [k, g] of Object.entries(grades)) {
+    if (!assignedSubIds.has(g.subjectId)) continue;
+    if (hasRombelRestriction && !assignedRombels.includes(g.rombel)) continue;
+    out[k] = g;
+  }
+  return out;
 }
 
 export function getEffectiveAdminRombels(
@@ -850,7 +1061,9 @@ export function buildAdminLedgerRows(
     .sort((a, b) => {
       const rCmp = compareRombelIds(a.rombel, b.rombel);
       if (rCmp !== 0) return rCmp;
-      return a.name.localeCompare(b.name);
+      const nCmp = a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+      if (nCmp !== 0) return nCmp;
+      return a.nis.localeCompare(b.nis, undefined, { numeric: true });
     });
 
   return filteredStudents.map((student) => {

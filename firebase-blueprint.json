@@ -308,6 +308,10 @@
         "sas": {
           "type": "integer"
         },
+        "kktpScores": {
+          "type": "object",
+          "description": "Map of tp1..tp10 to arrays of dynamic KKTP scores (0-100)"
+        },
         "customDescription": {
           "type": "string",
           "maxLength": 500
@@ -446,6 +450,13 @@
             "type": "string"
           }
         },
+        "tpKktpCounts": {
+          "type": "array",
+          "description": "Dynamic KKTP count (1-8) per TP",
+          "items": {
+            "type": "integer"
+          }
+        },
         "gradeConfigs": {
           "type": "object",
           "description": "Optional per-grade-level (1-6) overrides for tpCount, slmCount, tpLabels, and teacherName"
@@ -524,6 +535,12 @@
         "$ref": "#/entities/RaporNote"
       },
       "description": "Homeroom teacher notes and extracurricular records per student"
+    },
+    "/userWorkspaces/{uid}": {
+      "description": "Maps a verified user UID to a shared school workspace ID"
+    },
+    "/invites/{inviteId}": {
+      "description": "Email-based school invitations allowing verified teachers to join a shared school workspace"
     }
   }
 }
