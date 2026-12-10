@@ -1,0 +1,473 @@
+{
+  "entities": {
+    "School": {
+      "title": "School",
+      "description": "School workspace metadata, grading weights, and leadership details",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the primary school administrator",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "npsn": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "headmasterName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "headmasterNip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reportDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "hariEfektif": {
+          "type": "integer"
+        },
+        "potonganSakit": {
+          "type": "integer"
+        },
+        "potonganIjin": {
+          "type": "integer"
+        },
+        "potonganAlfa": {
+          "type": "integer"
+        },
+        "bobotKehadiran": {
+          "type": "integer"
+        },
+        "bobotKeaktifan": {
+          "type": "integer"
+        },
+        "bobotSikap": {
+          "type": "integer"
+        },
+        "bobotFormatif": {
+          "type": "integer"
+        },
+        "bobotSumatif": {
+          "type": "integer"
+        },
+        "bobotSas": {
+          "type": "integer"
+        },
+        "kkm": {
+          "type": "integer"
+        },
+        "homeroomTeachers": {
+          "type": "object",
+          "description": "Map of rombel ID to homeroom teacher name (max 60 entries)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "schoolName",
+        "academicYear",
+        "semester",
+        "hariEfektif",
+        "bobotKehadiran",
+        "bobotKeaktifan",
+        "bobotSikap",
+        "bobotFormatif",
+        "bobotSumatif",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolMember": {
+      "title": "SchoolMember",
+      "description": "Authorized teacher or admin member inside a school workspace",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "teacher"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Elementary school student belonging to an active rombel",
+      "type": "object",
+      "properties": {
+        "nis": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nik": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["L", "P"]
+        },
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nis", "name", "gender", "rombel", "authorId", "createdAt", "updatedAt"]
+    },
+    "SubjectGrade": {
+      "title": "SubjectGrade",
+      "description": "Attendance, formative, and summative scores for a student in a subject and semester",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "sakit": {
+          "type": "integer"
+        },
+        "ijin": {
+          "type": "integer"
+        },
+        "alfa": {
+          "type": "integer"
+        },
+        "keaktifan": {
+          "type": "integer"
+        },
+        "sikap": {
+          "type": "integer"
+        },
+        "tp1": {
+          "type": "integer"
+        },
+        "tp2": {
+          "type": "integer"
+        },
+        "tp3": {
+          "type": "integer"
+        },
+        "tp4": {
+          "type": "integer"
+        },
+        "tp5": {
+          "type": "integer"
+        },
+        "tp6": {
+          "type": "integer"
+        },
+        "tp7": {
+          "type": "integer"
+        },
+        "tp8": {
+          "type": "integer"
+        },
+        "tp9": {
+          "type": "integer"
+        },
+        "tp10": {
+          "type": "integer"
+        },
+        "slm1": {
+          "type": "integer"
+        },
+        "slm2": {
+          "type": "integer"
+        },
+        "slm3": {
+          "type": "integer"
+        },
+        "slm4": {
+          "type": "integer"
+        },
+        "slm5": {
+          "type": "integer"
+        },
+        "slm6": {
+          "type": "integer"
+        },
+        "slm7": {
+          "type": "integer"
+        },
+        "slm8": {
+          "type": "integer"
+        },
+        "sas": {
+          "type": "integer"
+        },
+        "customDescription": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentId",
+        "rombel",
+        "subjectId",
+        "semester",
+        "sakit",
+        "ijin",
+        "alfa",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RaporNote": {
+      "title": "RaporNote",
+      "description": "Homeroom teacher remarks and extracurricular record for a student's report card",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "catatanWali": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "ekstrakurikuler": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "predikatEkskul": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentId",
+        "rombel",
+        "semester",
+        "catatanWali",
+        "ekstrakurikuler",
+        "predikatEkskul",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubjectConfig": {
+      "title": "SubjectConfig",
+      "description": "Teacher-configured subject metadata, target rombels, TP count, and SLM count",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "shortName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "rombels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[1-6][A-Z0-9]{1,9}$"
+          }
+        },
+        "tpCount": {
+          "type": "integer"
+        },
+        "slmCount": {
+          "type": "integer"
+        },
+        "tpLabels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gradeConfigs": {
+          "type": "object",
+          "description": "Optional per-grade-level (1-6) overrides for tpCount, slmCount, tpLabels, and teacherName"
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "shortName",
+        "rombels",
+        "tpCount",
+        "slmCount",
+        "tpLabels",
+        "sortOrder",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/schools/{schoolId}": {
+      "schema": {
+        "$ref": "#/entities/School"
+      },
+      "description": "School profile and grading configuration owned by a verified school admin"
+    },
+    "/schools/{schoolId}/members/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/SchoolMember"
+      },
+      "description": "Authorized teachers and administrators for the school workspace"
+    },
+    "/schools/{schoolId}/subjects/{subjectId}": {
+      "schema": {
+        "$ref": "#/entities/SubjectConfig"
+      },
+      "description": "Teacher-configured subjects, target rombels, and TP/SLM counts per school"
+    },
+    "/schools/{schoolId}/students/{studentId}": {
+      "schema": {
+        "$ref": "#/entities/Student"
+      },
+      "description": "Student roster entries per active rombel"
+    },
+    "/schools/{schoolId}/grades/{gradeId}": {
+      "schema": {
+        "$ref": "#/entities/SubjectGrade"
+      },
+      "description": "Subject-level attendance, formative, and summative scores per student"
+    },
+    "/schools/{schoolId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/RaporNote"
+      },
+      "description": "Homeroom teacher notes and extracurricular records per student"
+    }
+  }
+}

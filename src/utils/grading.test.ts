@@ -1,0 +1,393 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ALL_ROMBELS,
+  DEFAULT_GRADING_CONFIG,
+  DEFAULT_SCHOOL_PROFILE,
+  calculateAttendance,
+  calculateAverage,
+  calculateClassAttendanceStats,
+  computeGradeSummary,
+  formatRombelRangeLabel,
+  getAssignedRombels,
+  getPredikat,
+  getSchoolRombelsFromStudents,
+  getSubjectsForRombel,
+  isValidRombelId,
+  parseAttendanceCsv,
+  SUBJECTS,
+} from './grading';
+import type { Student } from '../types/rapor';
+
+test('attendance calculation matches attached spreadsheet formulas', () => {
+  // Row 1: S=5, I=4, A=2 => H=89, Nilai Kehadiran = 100 - (5*0 + 4*1 + 2*3) = 90
+  const row1 = calculateAttendance({ sakit: 5, ijin: 4, alfa: 2 }, DEFAULT_GRADING_CONFIG);
+  assert.equal(row1.hadir, 89);
+  assert.equal(row1.nilaiKehadiran, 90);
+
+  // Row 2: S=50, I=7, A=1 => H=42, Nilai Kehadiran = 100 - (50*0 + 7*1 + 1*3) = 90
+  const row2 = calculateAttendance({ sakit: 50, ijin: 7, alfa: 1 }, DEFAULT_GRADING_CONFIG);
+  assert.equal(row2.hadir, 42);
+  assert.equal(row2.nilaiKehadiran, 90);
+
+  // Perfect attendance => H=100, Nilai Kehadiran=100
+  const perfect = calculateAttendance({ sakit: 0, ijin: 0, alfa: 0 }, DEFAULT_GRADING_CONFIG);
+  assert.equal(perfect.hadir, 100);
+  assert.equal(perfect.nilaiKehadiran, 100);
+});
+
+test('attendance, participation, attitude, formative, summative, and final report score auto-calculate accurately', () => {
+  const mtk = SUBJECTS.find((s) => s.id === 'mtk')!;
+  const summary = computeGradeSummary(
+    'SISWA PERTAMA',
+    mtk,
+    {
+      attendance: { sakit: 0, ijin: 1, alfa: 0 }, // nilaiKehadiran = 99, hadir = 99
+      participation: { keaktifan: 89, sikap: 70 },
+      formative: { tp1: 88, tp2: 92, tp3: null, tp4: null }, // avg = 90
+      summative: { slm1: 90, slm2: null, sas: 94 }, // rataSumatif = 90 (SLM only), sas = 94
+    },
+    DEFAULT_GRADING_CONFIG,
+  );
+
+  assert.equal(summary.hadir, 99);
+  assert.equal(summary.nilaiKehadiran, 99);
+  assert.equal(summary.keaktifan, 89);
+  assert.equal(summary.sikap, 70);
+  assert.equal(summary.rataFormatif, 90);
+  assert.equal(summary.rataSumatif, 90);
+  assert.equal(summary.sas, 94);
+  // 10%*99 + 10%*89 + 10%*70 + 30%*90 + 20%*90 + 20%*94 = 89.6 => 90
+  assert.equal(summary.nilaiRapor, 90);
+  assert.equal(summary.predikat.kode, 'A');
+  assert.equal(summary.predikat.label, 'Sangat Baik');
+});
+
+test('partial calculation works when only academic scores are present (ignores null keaktifan/sikap)', () => {
+  const mtk = SUBJECTS.find((s) => s.id === 'mtk')!;
+  const summary = computeGradeSummary(
+    'SISWA KEDUA',
+    mtk,
+    {
+      attendance: { sakit: 50, ijin: 7, alfa: 1 }, // nilaiKehadiran = 90
+      participation: { keaktifan: null, sikap: null },
+      formative: { tp1: 90, tp2: 90, tp3: null, tp4: null },
+      summative: { slm1: 90, slm2: null, sas: null },
+    },
+    DEFAULT_GRADING_CONFIG,
+  );
+  // Active weights: 10% + 30% + 20% = 60%; all 90 -> 90
+  assert.equal(summary.nilaiRapor, 90);
+  assert.equal(summary.predikat.kode, 'A');
+});
+
+test('ungraded student returns null nilaiRapor instead of misleading attendance score', () => {
+  const mtk = SUBJECTS.find((s) => s.id === 'mtk')!;
+  const summary = computeGradeSummary(
+    'SISWA KETIGA',
+    mtk,
+    {
+      attendance: { sakit: 0, ijin: 0, alfa: 0 },
+      participation: { keaktifan: null, sikap: null },
+      formative: { tp1: null, tp2: null, tp3: null, tp4: null },
+      summative: { slm1: null, slm2: null, sas: null },
+    },
+    DEFAULT_GRADING_CONFIG,
+  );
+
+  assert.equal(summary.nilaiRapor, null);
+  assert.equal(summary.predikat.kode, '-');
+});
+
+test('predikat boundaries match Kurikulum Merdeka thresholds', () => {
+  assert.equal(getPredikat(90).kode, 'A');
+  assert.equal(getPredikat(89).kode, 'B');
+  assert.equal(getPredikat(80).kode, 'B');
+  assert.equal(getPredikat(79).kode, 'C');
+  assert.equal(getPredikat(70).kode, 'C');
+  assert.equal(getPredikat(69).kode, 'D');
+  assert.equal(getPredikat(null).kode, '-');
+});
+
+test('CSV parser handles user spreadsheet format correctly', () => {
+  const sampleCsv = `Rekapitulasi Kehadiran Murid,,,,,,,,,,,,,
+,,,,,,,,,,,,,
+No,Nomor Induk,Nama Murid,JK,ABSENSI,,,,KEHADIRAN,,Persentase Nilai Kehadiran,,,Jumlah Hari Efektif
+,,,,S,I,A,HADIR (H),,,Sakit,0%,,
+1,232401001,SISWA CONTOH SATU,P,5,4,2,89,90,,Ijin,1%,,
+2,232401006,SISWA CONTOH DUA,L,50,7,1,42,90,,Alfa,3%,,
+3,232401057,SISWA CONTOH TIGA,P,,,,,,,Total,100%,,`;
+
+  const parsed = parseAttendanceCsv(sampleCsv);
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].nis, '232401001');
+  assert.equal(parsed[0].name, 'SISWA CONTOH SATU');
+  assert.equal(parsed[0].gender, 'P');
+  assert.deepEqual(parsed[0].attendance, { sakit: 5, ijin: 4, alfa: 2 });
+  assert.deepEqual(parsed[2].attendance, { sakit: 0, ijin: 0, alfa: 0 });
+});
+
+test('production defaults start clean without static students or dummy teacher names', () => {
+  assert.deepEqual(getSchoolRombelsFromStudents([]), []);
+  assert.equal(formatRombelRangeLabel([]), 'Belum ada rombel');
+  assert.deepEqual(getAssignedRombels([], []), []);
+
+  // School profile defaults are clean and neutral
+  assert.equal(DEFAULT_SCHOOL_PROFILE.schoolName, 'Sekolah Dasar');
+  assert.equal(DEFAULT_SCHOOL_PROFILE.npsn, '');
+  assert.equal(DEFAULT_SCHOOL_PROFILE.address, '');
+  assert.equal(DEFAULT_SCHOOL_PROFILE.headmasterName, '');
+  assert.equal(DEFAULT_SCHOOL_PROFILE.headmasterNip, '');
+  assert.deepEqual(DEFAULT_SCHOOL_PROFILE.homeroomTeachers, {});
+
+  // Template subjects ship without hardcoded personal teacher names
+  for (const sub of SUBJECTS) {
+    assert.equal(sub.teacherName, '');
+  }
+
+  // Dynamic rombel extraction & validation supports custom rombels like 1E
+  assert.equal(isValidRombelId('1A'), true);
+  assert.equal(isValidRombelId('1E'), true);
+  assert.equal(isValidRombelId('7A'), false);
+  assert.equal(isValidRombelId(''), false);
+
+  const sampleStudents: Student[] = [
+    { id: '1', nis: '101', name: 'MURID A', gender: 'L', rombel: '1E' },
+    { id: '2', nis: '102', name: 'MURID B', gender: 'P', rombel: '1A' },
+    { id: '3', nis: '103', name: 'MURID C', gender: 'L', rombel: '4B' },
+  ];
+  assert.deepEqual(getSchoolRombelsFromStudents(sampleStudents), ['1A', '1E', '4B']);
+  assert.equal(formatRombelRangeLabel(['1A', '1E', '4B']), '3 Rombel (1A–4B)');
+
+  // IPAS still only applies to grades 3-6
+  assert.equal(getSubjectsForRombel('1A').some((s) => s.id === 'ipas'), false);
+  assert.equal(getSubjectsForRombel('4B').some((s) => s.id === 'ipas'), true);
+
+  const stats = calculateClassAttendanceStats([
+    { sakit: 5, ijin: 4, alfa: 2 },
+    { sakit: 50, ijin: 7, alfa: 1 },
+  ]);
+  assert.equal(stats.avgNilaiKehadiran, 90);
+});
+
+test('calculateAverage ignores null entries', () => {
+  assert.equal(calculateAverage([80, null, 90, null]), 85);
+  assert.equal(calculateAverage([null, null]), null);
+});
+
+test('custom subject TP count, SLM count, and class/rombel filtering compute accurately', () => {
+  const customSubjects = [
+    {
+      id: 'seni_rupa',
+      code: 'SR',
+      name: 'Seni Rupa',
+      shortName: 'Seni Rupa',
+      rombels: ['1A' as const, '4A' as const, '4B' as const],
+      tpCount: 6,
+      slmCount: 3,
+      tpLabels: ['Garis', 'Warna', 'Bentuk', 'Tekstur', 'Komposisi', 'Karya'],
+    },
+    {
+      id: 'coding_sd',
+      code: 'KOD',
+      name: 'Koding Dasar',
+      shortName: 'Koding',
+      grades: [5 as const, 6 as const],
+      tpCount: 2,
+      slmCount: 1,
+      tpLabels: ['Logika', 'Proyek'],
+    },
+  ];
+
+  assert.equal(getSubjectsForRombel('1A', customSubjects).length, 1);
+  assert.equal(getSubjectsForRombel('2A', customSubjects).length, 0);
+  assert.equal(getSubjectsForRombel('5B', customSubjects)[0].id, 'coding_sd');
+
+  const seni = customSubjects[0];
+  const summarySeni = computeGradeSummary(
+    'SISWA SENI',
+    seni,
+    {
+      attendance: { sakit: 0, ijin: 0, alfa: 0 },
+      participation: { keaktifan: 90, sikap: 90 },
+      formative: { tp1: 80, tp2: 80, tp3: 90, tp4: 90, tp5: 100, tp6: 100 }, // avg = 90
+      summative: { slm1: 80, slm2: 90, slm3: 100, sas: 90 }, // rataSumatif = 90, sas = 90
+    },
+    DEFAULT_GRADING_CONFIG,
+  );
+  assert.equal(summarySeni.rataFormatif, 90);
+  assert.equal(summarySeni.rataSumatif, 90);
+  assert.equal(summarySeni.sas, 90);
+  assert.equal(summarySeni.nilaiRapor, 91); // 10%*100 + 10%*90 + 10%*90 + 30%*90 + 20%*90 + 20%*90 = 91
+});
+
+test('SAS is separated from Asesmen Sumatif (rataSumatif excludes SAS and nilaiRapor weights SAS independently)', () => {
+  const mtk = SUBJECTS.find((s) => s.id === 'mtk')!;
+  const summary = computeGradeSummary(
+    'SISWA SAS',
+    mtk,
+    {
+      attendance: { sakit: 0, ijin: 0, alfa: 0 }, // 100
+      participation: { keaktifan: 80, sikap: 80 },
+      formative: { tp1: 80, tp2: 80, tp3: null, tp4: null }, // 80
+      summative: { slm1: 80, slm2: 80, sas: 100 }, // rataSumatif MUST stay 80, NOT 87
+    },
+    DEFAULT_GRADING_CONFIG,
+  );
+  assert.equal(summary.rataSumatif, 80);
+  assert.equal(summary.sas, 100);
+  // 10%*100 + 10%*80 + 10%*80 + 30%*80 + 20%*80 + 20%*100 = 10 + 8 + 8 + 24 + 16 + 20 = 86
+  assert.equal(summary.nilaiRapor, 86);
+});
+
+test('teacher can only access assigned rombels and subjects under their responsibility', async () => {
+  const { getAssignedRombels, isSubjectAssignedToRombel } = await import('./grading');
+  const teacherSubjects = [
+    {
+      id: 'mtk',
+      code: 'MTK',
+      name: 'Matematika',
+      shortName: 'Matematika',
+      rombels: ['4A', '4B'] as const,
+      tpCount: 5,
+      slmCount: 2,
+      tpLabels: [],
+    },
+    {
+      id: 'ipas',
+      code: 'IPAS',
+      name: 'IPAS',
+      shortName: 'IPAS',
+      rombels: ['4A'] as const,
+      tpCount: 4,
+      slmCount: 2,
+      tpLabels: [],
+    },
+  ];
+
+  const catalog = teacherSubjects.map((s) => ({ ...s, rombels: [...s.rombels] }));
+  assert.deepEqual(getAssignedRombels(catalog), ['4A', '4B']);
+  assert.equal(isSubjectAssignedToRombel('mtk', '4A', catalog), true);
+  assert.equal(isSubjectAssignedToRombel('mtk', '4B', catalog), true);
+  assert.equal(isSubjectAssignedToRombel('ipas', '4A', catalog), true);
+  assert.equal(isSubjectAssignedToRombel('ipas', '4B', catalog), false);
+  assert.equal(isSubjectAssignedToRombel('mtk', '1A', catalog), false);
+  assert.equal(isSubjectAssignedToRombel('bindo', '4A', catalog), false);
+});
+
+test('per-grade TP, SLM, TP labels, and teacherName resolve accurately per rombel', async () => {
+  const { resolveSubjectForRombel, formatSubjectTpSlmSummary } = await import('./grading');
+  const mtkMultiGrade = {
+    id: 'mtk',
+    code: 'MTK',
+    name: 'Matematika',
+    shortName: 'Matematika',
+    teacherName: 'Guru A, S.Pd.',
+    rombels: ['1A' as const, '4A' as const],
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['TP A', 'TP B', 'TP C', 'TP D'],
+    gradeConfigs: {
+      1: {
+        tpCount: 2,
+        slmCount: 1,
+        tpLabels: ['Bilangan 1-20', 'Penjumlahan Dasar'],
+      },
+      4: {
+        tpCount: 5,
+        slmCount: 3,
+        tpLabels: ['Bilangan Cacah', 'Pecahan', 'Geometri', 'Pengukuran', 'Statistika'],
+        teacherName: 'Guru B, S.Pd.',
+      },
+    },
+  };
+
+  const resolved1A = resolveSubjectForRombel(mtkMultiGrade, '1A');
+  assert.equal(resolved1A.tpCount, 2);
+  assert.equal(resolved1A.slmCount, 1);
+  assert.equal(resolved1A.teacherName, 'Guru A, S.Pd.');
+  assert.deepEqual(resolved1A.tpLabels, ['Bilangan 1-20', 'Penjumlahan Dasar']);
+
+  const resolved4A = resolveSubjectForRombel(mtkMultiGrade, '4A');
+  assert.equal(resolved4A.tpCount, 5);
+  assert.equal(resolved4A.slmCount, 3);
+  assert.equal(resolved4A.teacherName, 'Guru B, S.Pd.');
+  assert.equal(resolved4A.tpLabels.length, 5);
+
+  const sum1A = computeGradeSummary(
+    'SISWA KELAS 1',
+    mtkMultiGrade,
+    {
+      attendance: { sakit: 0, ijin: 0, alfa: 0 },
+      participation: { keaktifan: 90, sikap: 90 },
+      formative: { tp1: 80, tp2: 100, tp3: 50, tp4: 50 }, // Grade 1 only uses tp1..tp2 => avg 90
+      summative: { slm1: 80, slm2: 40, sas: 90 }, // Grade 1 only uses slm1 => 80
+    },
+    DEFAULT_GRADING_CONFIG,
+    '1A',
+  );
+  assert.equal(sum1A.rataFormatif, 90);
+  assert.equal(sum1A.rataSumatif, 80);
+
+  assert.equal(formatSubjectTpSlmSummary(mtkMultiGrade), '2–5 TP · 1–3 SLM (tiap tingkat)');
+});
+
+test('XLSX student workbook parser handles exact user format and adjusts rombels dynamically', async () => {
+  const XLSX = await import('xlsx');
+  const {
+    normalizeRombelLabel,
+    getSchoolRombelsFromStudents,
+    syncSubjectsToAvailableRombels,
+    getAssignedRombels,
+  } = await import('./grading');
+  const {
+    parseStudentsWorkbookBuffer,
+    buildStudentsXlsxTemplateBytes,
+  } = await import('./xlsxImport');
+
+  assert.equal(normalizeRombelLabel('Kelas 1A'), '1A');
+  assert.equal(normalizeRombelLabel('kelas 2 b'), '2B');
+  assert.equal(normalizeRombelLabel('Kelas 1E'), '1E');
+  assert.equal(normalizeRombelLabel('Kelas IV C'), '4C');
+  assert.equal(normalizeRombelLabel('Kelas 3'), '3A');
+
+  const aoa = [
+    ['no', 'NIK', 'Nama Siswa', 'JK', 'rombel kelas'],
+    [1, '3198422330 /\n262701042', 'SISWA SATU', 'L', 'Kelas 1A'],
+    [2, '3204213885 /\n262701056', 'Siswa Dua', 'L', 'Kelas 1A'],
+    [3, '3198117235 /\n262701087', 'SISWA\nTIGA', 'L', 'Kelas 1E'],
+    [4, '3204674720 / 262701039', 'SISWA EMPAT', 'L', 'Kelas 3A'],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Data');
+  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const parsed = parseStudentsWorkbookBuffer(buf);
+  assert.equal(parsed.students.length, 4);
+  assert.deepEqual(parsed.rombels, ['1A', '1E', '3A']);
+  assert.equal(parsed.countsByRombel['1A'], 2);
+  assert.equal(parsed.countsByRombel['1E'], 1);
+  assert.equal(parsed.countsByRombel['3A'], 1);
+  assert.equal(parsed.students[0].nik, '3198422330');
+  assert.equal(parsed.students[0].nis, '262701042');
+  assert.equal(parsed.students[0].rombel, '1A');
+  assert.equal(parsed.students[2].name, 'SISWA TIGA');
+  assert.equal(parsed.students[2].rombel, '1E');
+
+  const schoolRombels = getSchoolRombelsFromStudents(parsed.students);
+  assert.deepEqual(schoolRombels, ['1A', '1E', '3A']);
+
+  const syncedSubjects = syncSubjectsToAvailableRombels(SUBJECTS, schoolRombels, ALL_ROMBELS);
+  const mtk = syncedSubjects.find((s) => s.id === 'mtk')!;
+  const ipas = syncedSubjects.find((s) => s.id === 'ipas')!;
+  assert.deepEqual(mtk.rombels, ['1A', '1E', '3A']);
+  assert.deepEqual(ipas.rombels, ['3A']);
+  assert.deepEqual(getAssignedRombels(syncedSubjects, schoolRombels), ['1A', '1E', '3A']);
+
+  // Template round-trip test
+  const templateBytes = buildStudentsXlsxTemplateBytes();
+  const templateParsed = parseStudentsWorkbookBuffer(templateBytes);
+  assert.equal(templateParsed.students.length, 5);
+  assert.deepEqual(templateParsed.rombels, ['1A', '1B', '2A']);
+});

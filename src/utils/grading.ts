@@ -1,0 +1,790 @@
+import type {
+  AttendanceRecord,
+  ComputedGradeSummary,
+  FormativeScores,
+  Gender,
+  GradeLevel,
+  GradingConfig,
+  ParticipationAttitudeScores,
+  PredikatInfo,
+  RombelId,
+  SchoolProfile,
+  Student,
+  StudentSubjectGrade,
+  SubjectInfo,
+  SummativeScores,
+} from '../types/rapor';
+
+export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
+  schoolName: 'Sekolah Dasar',
+  npsn: '',
+  address: '',
+  academicYear: '2025/2026',
+  semester: '1',
+  headmasterName: '',
+  headmasterNip: '',
+  reportDate: '',
+  homeroomTeachers: {},
+};
+
+export const DEFAULT_GRADING_CONFIG: GradingConfig = {
+  hariEfektif: 100,
+  potonganSakit: 0,
+  potonganIjin: 1,
+  potonganAlfa: 3,
+  bobotKehadiran: 10,
+  bobotKeaktifan: 10,
+  bobotSikap: 10,
+  bobotFormatif: 30,
+  bobotSumatif: 20,
+  bobotSas: 20,
+  kkm: 70,
+};
+
+export const ALL_ROMBELS: RombelId[] = [
+  '1A', '1B', '1C', '1D',
+  '2A', '2B', '2C', '2D',
+  '3A', '3B', '3C', '3D',
+  '4A', '4B', '4C', '4D',
+  '5A', '5B', '5C', '5D',
+  '6A', '6B', '6C', '6D',
+];
+
+export const SUBJECTS: SubjectInfo[] = [
+  {
+    id: 'pai',
+    code: 'PAI',
+    name: 'Pendidikan Agama dan Budi Pekerti',
+    shortName: 'Agama & Budi Pekerti',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Akhlak Mulia', 'Ibadah Harian', 'Pemahaman Kitab', 'Sikap Sosial'],
+  },
+  {
+    id: 'pancasila',
+    code: 'PP',
+    name: 'Pendidikan Pancasila',
+    shortName: 'Pend. Pancasila',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Nilai Pancasila', 'Aturan & Norma', 'Bhinneka Tunggal Ika', 'Gotong Royong'],
+  },
+  {
+    id: 'bindo',
+    code: 'BIN',
+    name: 'Bahasa Indonesia',
+    shortName: 'Bahasa Indonesia',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Menyimak Cerita', 'Membaca Pemahaman', 'Berbicara Santun', 'Menulis Kalimat'],
+  },
+  {
+    id: 'mtk',
+    code: 'MTK',
+    name: 'Matematika',
+    shortName: 'Matematika',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Bilangan & Hitung', 'Pengukuran', 'Bangun Datar/Ruang', 'Pemecahan Masalah'],
+  },
+  {
+    id: 'ipas',
+    code: 'IPAS',
+    name: 'Ilmu Pengetahuan Alam dan Sosial',
+    shortName: 'IPAS',
+    teacherName: '',
+    minGrade: 3,
+    grades: [3, 4, 5, 6],
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Makhluk Hidup', 'Energi & Materi', 'Lingkungan Sekitar', 'Keragaman Budaya'],
+  },
+  {
+    id: 'pjok',
+    code: 'PJOK',
+    name: 'Pendidikan Jasmani, Olahraga, dan Kesehatan',
+    shortName: 'PJOK',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Gerak Dasar', 'Kebugaran Jasmani', 'Permainan Bola', 'Pola Hidup Sehat'],
+  },
+  {
+    id: 'seni',
+    code: 'SBdP',
+    name: 'Seni Budaya dan Prakarya',
+    shortName: 'Seni Budaya',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Seni Rupa', 'Seni Musik', 'Seni Tari', 'Karya Kreatif'],
+  },
+  {
+    id: 'bing',
+    code: 'BIG',
+    name: 'Bahasa Inggris',
+    shortName: 'Bahasa Inggris',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Kosakata Dasar', 'Listening', 'Speaking', 'Reading & Writing'],
+  },
+  {
+    id: 'mulok',
+    code: 'MLK',
+    name: 'Muatan Lokal (Bahasa Daerah)',
+    shortName: 'Muatan Lokal',
+    teacherName: '',
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: ['Kosakata Daerah', 'Tata Krama', 'Membaca Aksara', 'Bercerita'],
+  },
+];
+
+export function clampTpCount(val: number | undefined): number {
+  if (val === undefined || Number.isNaN(val)) return 4;
+  return Math.max(1, Math.min(10, Math.round(val)));
+}
+
+export function clampSlmCount(val: number | undefined): number {
+  if (val === undefined || Number.isNaN(val)) return 2;
+  return Math.max(0, Math.min(8, Math.round(val)));
+}
+
+export function getTpKeys(tpCount = 4): Array<`tp${number}`> {
+  const count = clampTpCount(tpCount);
+  const keys: Array<`tp${number}`> = [];
+  for (let i = 1; i <= count; i++) {
+    keys.push(`tp${i}`);
+  }
+  return keys;
+}
+
+export function getSlmKeys(slmCount = 2): Array<`slm${number}`> {
+  const count = clampSlmCount(slmCount);
+  const keys: Array<`slm${number}`> = [];
+  for (let i = 1; i <= count; i++) {
+    keys.push(`slm${i}`);
+  }
+  return keys;
+}
+
+export function getSubjectsForRombel(
+  rombel: RombelId,
+  subjects: SubjectInfo[] = SUBJECTS,
+): SubjectInfo[] {
+  const grade = Number(rombel.charAt(0)) as GradeLevel;
+  return subjects.filter((s) => {
+    if (s.rombels && s.rombels.length > 0) {
+      return s.rombels.includes(rombel);
+    }
+    if (s.grades && s.grades.length > 0) {
+      return s.grades.includes(grade);
+    }
+    return !s.minGrade || grade >= s.minGrade;
+  });
+}
+
+export function normalizeRombelLabel(raw: string): RombelId | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let cleaned = raw
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .toUpperCase();
+  if (!cleaned) return null;
+
+  // Strip common prefixes like "ROMBEL KELAS", "KELAS", "KLS", "ROMBEL", "TINGKAT"
+  cleaned = cleaned
+    .replace(/^(ROMBEL\s+KELAS|KELAS|KLS|ROMBEL|TINGKAT)\s*[:.\-]?\s*/i, '')
+    .trim();
+
+  // Convert leading Roman numerals (VI, IV, V, III, II, I) to Arabic grade 1..6
+  cleaned = cleaned
+    .replace(/^VI(?=[\s.\-/A-Z0-9]|$)/, '6')
+    .replace(/^IV(?=[\s.\-/A-Z0-9]|$)/, '4')
+    .replace(/^V(?=[\s.\-/A-Z0-9]|$)/, '5')
+    .replace(/^III(?=[\s.\-/A-Z0-9]|$)/, '3')
+    .replace(/^II(?=[\s.\-/A-Z0-9]|$)/, '2')
+    .replace(/^I(?=[\s.\-/A-Z0-9]|$)/, '1');
+
+  // Remove spaces, hyphens, dots, slashes
+  cleaned = cleaned.replace(/[\s.\-_/]+/g, '');
+
+  // Single digit 1..6 without suffix defaults to e.g. 1A
+  if (/^[1-6]$/.test(cleaned)) {
+    return `${cleaned}A`;
+  }
+
+  if (/^[1-6][A-Z0-9]{1,9}$/.test(cleaned)) {
+    return cleaned;
+  }
+  return null;
+}
+
+export function compareRombelIds(a: string, b: string): number {
+  const gradeA = Number(a.charAt(0)) || 0;
+  const gradeB = Number(b.charAt(0)) || 0;
+  if (gradeA !== gradeB) return gradeA - gradeB;
+  return a.slice(1).localeCompare(b.slice(1), undefined, { numeric: true });
+}
+
+export function isValidRombelId(val: unknown): val is RombelId {
+  return typeof val === 'string' && /^[1-6][A-Z0-9]{1,9}$/.test(val);
+}
+
+export function getSchoolRombelsFromStudents(students: Student[]): RombelId[] {
+  const set = new Set<RombelId>();
+  for (const s of students) {
+    if (s.rombel && isValidRombelId(s.rombel)) {
+      set.add(s.rombel);
+    }
+  }
+  return Array.from(set).sort(compareRombelIds);
+}
+
+export function formatRombelRangeLabel(rombels: RombelId[]): string {
+  if (rombels.length === 0) return 'Belum ada rombel';
+  if (rombels.length === 1) return `1 Rombel (${rombels[0]})`;
+  return `${rombels.length} Rombel (${rombels[0]}–${rombels[rombels.length - 1]})`;
+}
+
+export function getEffectiveRombelsForSubject(
+  subject: SubjectInfo,
+  availableRombels: RombelId[] = ALL_ROMBELS,
+): RombelId[] {
+  if (subject.rombels && subject.rombels.length > 0) {
+    return [...subject.rombels].sort(compareRombelIds);
+  }
+  if (subject.grades && subject.grades.length > 0) {
+    return availableRombels
+      .filter((r) => subject.grades!.includes(Number(r.charAt(0)) as GradeLevel))
+      .sort(compareRombelIds);
+  }
+  if (subject.minGrade) {
+    return availableRombels
+      .filter((r) => Number(r.charAt(0)) >= subject.minGrade!)
+      .sort(compareRombelIds);
+  }
+  return [...availableRombels].sort(compareRombelIds);
+}
+
+export function getAssignedRombels(
+  subjects: SubjectInfo[],
+  availableRombels?: RombelId[],
+): RombelId[] {
+  const pool =
+    availableRombels !== undefined
+      ? availableRombels.length > 0
+        ? availableRombels
+        : []
+      : ALL_ROMBELS;
+  const assignedSet = new Set<RombelId>();
+  for (const subject of subjects) {
+    for (const r of getEffectiveRombelsForSubject(subject, pool.length > 0 ? pool : ALL_ROMBELS)) {
+      assignedSet.add(r);
+    }
+  }
+  if (availableRombels && availableRombels.length > 0) {
+    const filtered = availableRombels.filter((r) => assignedSet.has(r));
+    return (filtered.length > 0 ? filtered : [...availableRombels]).sort(compareRombelIds);
+  }
+  return Array.from(assignedSet).sort(compareRombelIds);
+}
+
+export function syncSubjectsToAvailableRombels(
+  subjects: SubjectInfo[],
+  nextAvailableRombels: RombelId[],
+  previousAvailableRombels?: RombelId[],
+): SubjectInfo[] {
+  const targetPool =
+    nextAvailableRombels.length > 0
+      ? [...nextAvailableRombels].sort(compareRombelIds)
+      : [...ALL_ROMBELS];
+  const prevPool =
+    previousAvailableRombels && previousAvailableRombels.length > 0
+      ? previousAvailableRombels
+      : ALL_ROMBELS;
+
+  return subjects.map((subject) => {
+    const currentEffective = getEffectiveRombelsForSubject(subject, prevPool);
+    const minGrade =
+      subject.minGrade ?? (subject.id === 'ipas' ? (3 as GradeLevel) : undefined);
+
+    const expectedFullForSubject = prevPool.filter((r) => {
+      const grade = Number(r.charAt(0)) as GradeLevel;
+      if (subject.grades && subject.grades.length > 0) {
+        return subject.grades.includes(grade);
+      }
+      if (minGrade) {
+        return grade >= minGrade;
+      }
+      return true;
+    });
+
+    const coveredAllPrevious =
+      expectedFullForSubject.length > 0 &&
+      expectedFullForSubject.every((r) => currentEffective.includes(r));
+
+    if (coveredAllPrevious) {
+      const matched = targetPool.filter((r) => {
+        const grade = Number(r.charAt(0)) as GradeLevel;
+        if (subject.grades && subject.grades.length > 0) {
+          return subject.grades.includes(grade);
+        }
+        if (minGrade) {
+          return grade >= minGrade;
+        }
+        return true;
+      });
+      return {
+        ...subject,
+        rombels: matched.length > 0 ? matched : currentEffective,
+      };
+    }
+
+    const activeGrades = new Set(
+      currentEffective.map((r) => Number(r.charAt(0)) as GradeLevel),
+    );
+    const matchedByGrade = targetPool.filter((r) =>
+      activeGrades.has(Number(r.charAt(0)) as GradeLevel),
+    );
+    return {
+      ...subject,
+      rombels: matchedByGrade.length > 0 ? matchedByGrade : currentEffective,
+    };
+  });
+}
+
+export function isSubjectAssignedToRombel(
+  subjectId: string,
+  rombel: RombelId,
+  subjects: SubjectInfo[],
+): boolean {
+  const found = subjects.find((s) => s.id === subjectId);
+  if (!found) return false;
+  return getEffectiveRombelsForSubject(found).includes(rombel);
+}
+
+export function formatRombelsListSummary(
+  active: RombelId[],
+  availableRombels: RombelId[] = ALL_ROMBELS,
+): string {
+  const sorted = [...active].sort(compareRombelIds);
+  if (sorted.length === 0) return 'Belum dipilih';
+
+  const pool = availableRombels.length > 0 ? [...availableRombels].sort(compareRombelIds) : ALL_ROMBELS;
+  if (sorted.length === pool.length && pool.every((r) => sorted.includes(r))) {
+    return pool.length === 1
+      ? `Semua Kelas (${pool[0]})`
+      : `Semua Kelas (${pool[0]}–${pool[pool.length - 1]})`;
+  }
+
+  const parts: string[] = [];
+  for (const lvl of [1, 2, 3, 4, 5, 6] as GradeLevel[]) {
+    const forLevel = sorted.filter((r) => Number(r.charAt(0)) === lvl);
+    const poolLevel = pool.filter((r) => Number(r.charAt(0)) === lvl);
+    if (forLevel.length > 0 && poolLevel.length >= 2 && forLevel.length === poolLevel.length) {
+      parts.push(`Kls ${lvl}`);
+    } else if (forLevel.length > 0) {
+      parts.push(forLevel.join(', '));
+    }
+  }
+  return parts.join(', ');
+}
+
+export function formatSubjectRombelsSummary(
+  subject: SubjectInfo,
+  availableRombels: RombelId[] = ALL_ROMBELS,
+): string {
+  return formatRombelsListSummary(
+    getEffectiveRombelsForSubject(subject, availableRombels),
+    availableRombels,
+  );
+}
+
+export function getGradeLevelFromRombel(rombelOrGrade: RombelId | GradeLevel): GradeLevel {
+  if (typeof rombelOrGrade === 'number') {
+    return rombelOrGrade;
+  }
+  const parsed = Number(rombelOrGrade.charAt(0));
+  if (parsed >= 1 && parsed <= 6) return parsed as GradeLevel;
+  return 1;
+}
+
+export function resolveSubjectForRombel(
+  subject: SubjectInfo,
+  rombelOrGrade: RombelId | GradeLevel,
+): SubjectInfo {
+  const grade = getGradeLevelFromRombel(rombelOrGrade);
+  const gradeCfg = subject.gradeConfigs?.[grade];
+  const baseTeacher = subject.teacherName?.trim() || '';
+  if (!gradeCfg) {
+    return {
+      ...subject,
+      tpCount: clampTpCount(subject.tpCount),
+      slmCount: clampSlmCount(subject.slmCount),
+      tpLabels: [...(subject.tpLabels || [])],
+      teacherName: baseTeacher,
+    };
+  }
+  const tpCount = clampTpCount(gradeCfg.tpCount);
+  const slmCount = clampSlmCount(gradeCfg.slmCount);
+  const fallbackLabels = subject.tpLabels || [];
+  const tpLabels = Array.from({ length: tpCount }, (_, idx) => {
+    const lbl = gradeCfg.tpLabels?.[idx]?.trim() || fallbackLabels[idx]?.trim();
+    return lbl || `Tujuan Pembelajaran ${idx + 1}`;
+  });
+  const teacherName = gradeCfg.teacherName?.trim() || baseTeacher;
+  return {
+    ...subject,
+    tpCount,
+    slmCount,
+    tpLabels,
+    teacherName,
+  };
+}
+
+export function getSubjectActiveGrades(subject: SubjectInfo): GradeLevel[] {
+  const rombels = getEffectiveRombelsForSubject(subject);
+  const set = new Set<GradeLevel>();
+  for (const r of rombels) {
+    set.add(getGradeLevelFromRombel(r));
+  }
+  const list = ([1, 2, 3, 4, 5, 6] as GradeLevel[]).filter((g) => set.has(g));
+  return list.length > 0 ? list : [1, 2, 3, 4, 5, 6];
+}
+
+export function formatSubjectTpSlmSummary(subject: SubjectInfo): string {
+  const activeGrades = getSubjectActiveGrades(subject);
+  const resolvedList = activeGrades.map((g) => resolveSubjectForRombel(subject, g));
+  const tps = resolvedList.map((r) => r.tpCount);
+  const slms = resolvedList.map((r) => r.slmCount);
+  const minTp = Math.min(...tps);
+  const maxTp = Math.max(...tps);
+  const minSlm = Math.min(...slms);
+  const maxSlm = Math.max(...slms);
+
+  if (minTp === maxTp && minSlm === maxSlm) {
+    return `${minTp} TP · ${minSlm} SLM`;
+  }
+  const tpPart = minTp === maxTp ? `${minTp} TP` : `${minTp}–${maxTp} TP`;
+  const slmPart = minSlm === maxSlm ? `${minSlm} SLM` : `${minSlm}–${maxSlm} SLM`;
+  return `${tpPart} · ${slmPart} (tiap tingkat)`;
+}
+
+export function clampScore(val: number | null | undefined): number | null {
+  if (val === null || val === undefined || Number.isNaN(val)) return null;
+  return Math.max(0, Math.min(100, Math.round(val)));
+}
+
+export function clampAttendanceCount(val: number | undefined): number {
+  if (val === undefined || Number.isNaN(val)) return 0;
+  return Math.max(0, Math.min(365, Math.round(val)));
+}
+
+export function calculateAttendance(
+  attendance: AttendanceRecord,
+  config: GradingConfig = DEFAULT_GRADING_CONFIG,
+): { hadir: number; nilaiKehadiran: number } {
+  const s = clampAttendanceCount(attendance.sakit);
+  const i = clampAttendanceCount(attendance.ijin);
+  const a = clampAttendanceCount(attendance.alfa);
+  const hariEfektif = Math.max(1, config.hariEfektif);
+
+  const hadir = Math.max(0, hariEfektif - (s + i + a));
+  const deduction =
+    s * config.potonganSakit +
+    i * config.potonganIjin +
+    a * config.potonganAlfa;
+  const nilaiKehadiran = Math.max(0, Math.min(100, Math.round(100 - deduction)));
+
+  return { hadir, nilaiKehadiran };
+}
+
+export function calculateAverage(values: Array<number | null | undefined>): number | null {
+  const valid = values.filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
+  if (valid.length === 0) return null;
+  const sum = valid.reduce((acc, n) => acc + n, 0);
+  return Math.round(sum / valid.length);
+}
+
+export function getPredikat(score: number | null): PredikatInfo {
+  if (score === null) return { kode: '-', label: 'Belum Dinilai' };
+  if (score >= 90) return { kode: 'A', label: 'Sangat Baik' };
+  if (score >= 80) return { kode: 'B', label: 'Baik' };
+  if (score >= 70) return { kode: 'C', label: 'Cukup' };
+  return { kode: 'D', label: 'Perlu Bimbingan' };
+}
+
+export function generateCapaianKompetensi(
+  studentName: string,
+  subject: SubjectInfo,
+  formative: FormativeScores,
+  nilaiRapor: number | null,
+): string {
+  if (nilaiRapor === null) {
+    return 'Penilaian mata pelajaran ini belum dilengkapi.';
+  }
+
+  const firstName = studentName.trim().split(/\s+/)[0] || studentName;
+  const tpKeys = getTpKeys(subject.tpCount);
+  const tpEntries: Array<{ label: string; score: number }> = tpKeys
+    .map((key, idx) => {
+      const score = formative[key];
+      if (typeof score !== 'number' || Number.isNaN(score)) return null;
+      const label = subject.tpLabels[idx]?.trim() || `TP ${idx + 1}`;
+      return { label, score };
+    })
+    .filter((entry): entry is { label: string; score: number } => entry !== null);
+
+  if (tpEntries.length === 0) {
+    const pred = getPredikat(nilaiRapor);
+    return `${firstName} menunjukkan capaian ${pred.label.toLowerCase()} pada mata pelajaran ${subject.name}.`;
+  }
+
+  const sorted = [...tpEntries].sort((a, b) => b.score - a.score);
+  const best = sorted[0];
+  const lowest = sorted[sorted.length - 1];
+
+  if (nilaiRapor >= 90) {
+    return `${firstName} sangat baik dalam memahami ${best.label.toLowerCase()} serta konsisten menguasai seluruh kompetensi ${subject.shortName}.`;
+  }
+  if (nilaiRapor >= 80) {
+    if (sorted.length > 1 && best.label !== lowest.label && lowest.score < 85) {
+      return `${firstName} baik dalam menguasai ${best.label.toLowerCase()}, namun perlu penguatan lanjutan pada materi ${lowest.label.toLowerCase()}.`;
+    }
+    return `${firstName} menunjukkan penguasaan yang baik pada materi ${best.label.toLowerCase()} dan capaian kompetensi ${subject.shortName}.`;
+  }
+  if (nilaiRapor >= 70) {
+    return `${firstName} cukup menguasai ${best.label.toLowerCase()}, dan perlu bimbingan bertahap dalam ${lowest.label.toLowerCase()}.`;
+  }
+  return `${firstName} memerlukan pendampingan khusus terutama dalam memahami ${lowest.label.toLowerCase()} pada mata pelajaran ${subject.shortName}.`;
+}
+
+export function computeGradeSummary(
+  studentName: string,
+  subject: SubjectInfo,
+  grade: Pick<StudentSubjectGrade, 'attendance' | 'formative' | 'summative' | 'customDescription'> & {
+    participation?: ParticipationAttitudeScores;
+  },
+  config: GradingConfig = DEFAULT_GRADING_CONFIG,
+  rombelOrGrade?: RombelId | GradeLevel,
+): ComputedGradeSummary {
+  const effectiveSubject = rombelOrGrade ? resolveSubjectForRombel(subject, rombelOrGrade) : subject;
+  const { hadir, nilaiKehadiran } = calculateAttendance(grade.attendance, config);
+
+  const keaktifan = clampScore(grade.participation?.keaktifan ?? null);
+  const sikap = clampScore(grade.participation?.sikap ?? null);
+
+  const tpKeys = getTpKeys(effectiveSubject.tpCount);
+  const rataFormatif = calculateAverage(tpKeys.map((key) => grade.formative[key] ?? null));
+
+  const slmKeys = getSlmKeys(effectiveSubject.slmCount);
+  const rataSumatif = calculateAverage(slmKeys.map((key) => grade.summative[key] ?? null));
+  const sas = clampScore(grade.summative.sas ?? null);
+
+  const hasAnyAssessment =
+    keaktifan !== null ||
+    sikap !== null ||
+    rataFormatif !== null ||
+    rataSumatif !== null ||
+    sas !== null;
+
+  let nilaiRapor: number | null = null;
+  if (hasAnyAssessment) {
+    let weightedSum = 0;
+    let totalWeight = 0;
+
+    if (config.bobotKehadiran > 0) {
+      weightedSum += nilaiKehadiran * config.bobotKehadiran;
+      totalWeight += config.bobotKehadiran;
+    }
+    if (keaktifan !== null && config.bobotKeaktifan > 0) {
+      weightedSum += keaktifan * config.bobotKeaktifan;
+      totalWeight += config.bobotKeaktifan;
+    }
+    if (sikap !== null && config.bobotSikap > 0) {
+      weightedSum += sikap * config.bobotSikap;
+      totalWeight += config.bobotSikap;
+    }
+    if (rataFormatif !== null && config.bobotFormatif > 0) {
+      weightedSum += rataFormatif * config.bobotFormatif;
+      totalWeight += config.bobotFormatif;
+    }
+    if (rataSumatif !== null && config.bobotSumatif > 0) {
+      weightedSum += rataSumatif * config.bobotSumatif;
+      totalWeight += config.bobotSumatif;
+    }
+    if (sas !== null && config.bobotSas > 0) {
+      weightedSum += sas * config.bobotSas;
+      totalWeight += config.bobotSas;
+    }
+
+    if (totalWeight > 0) {
+      nilaiRapor = Math.max(0, Math.min(100, Math.round(weightedSum / totalWeight)));
+    }
+  }
+
+  const predikat = getPredikat(nilaiRapor);
+  const deskripsi =
+    grade.customDescription && grade.customDescription.trim().length > 0
+      ? grade.customDescription.trim()
+      : generateCapaianKompetensi(studentName, effectiveSubject, grade.formative, nilaiRapor);
+
+  return {
+    hadir,
+    nilaiKehadiran,
+    keaktifan,
+    sikap,
+    rataFormatif,
+    rataSumatif,
+    sas,
+    nilaiRapor,
+    predikat,
+    deskripsi,
+  };
+}
+
+export interface ClassAttendanceStats {
+  totalStudents: number;
+  totalSakit: number;
+  totalIjin: number;
+  totalAlfa: number;
+  totalHadir: number;
+  hadirPct: number;
+  sakitPct: number;
+  ijinPct: number;
+  alfaPct: number;
+  avgNilaiKehadiran: number;
+}
+
+export function calculateClassAttendanceStats(
+  attendances: AttendanceRecord[],
+  config: GradingConfig = DEFAULT_GRADING_CONFIG,
+): ClassAttendanceStats {
+  if (attendances.length === 0) {
+    return {
+      totalStudents: 0,
+      totalSakit: 0,
+      totalIjin: 0,
+      totalAlfa: 0,
+      totalHadir: 0,
+      hadirPct: 100,
+      sakitPct: 0,
+      ijinPct: 0,
+      alfaPct: 0,
+      avgNilaiKehadiran: 100,
+    };
+  }
+
+  let totalSakit = 0;
+  let totalIjin = 0;
+  let totalAlfa = 0;
+  let totalHadir = 0;
+  let sumNilaiKehadiran = 0;
+
+  for (const att of attendances) {
+    const s = clampAttendanceCount(att.sakit);
+    const i = clampAttendanceCount(att.ijin);
+    const a = clampAttendanceCount(att.alfa);
+    const { hadir, nilaiKehadiran } = calculateAttendance({ sakit: s, ijin: i, alfa: a }, config);
+    totalSakit += s;
+    totalIjin += i;
+    totalAlfa += a;
+    totalHadir += hadir;
+    sumNilaiKehadiran += nilaiKehadiran;
+  }
+
+  const grandTotal = totalHadir + totalSakit + totalIjin + totalAlfa;
+  const pct = (part: number) => (grandTotal > 0 ? Math.round((part / grandTotal) * 100) : 0);
+
+  return {
+    totalStudents: attendances.length,
+    totalSakit,
+    totalIjin,
+    totalAlfa,
+    totalHadir,
+    hadirPct: pct(totalHadir),
+    sakitPct: pct(totalSakit),
+    ijinPct: pct(totalIjin),
+    alfaPct: pct(totalAlfa),
+    avgNilaiKehadiran: Math.round(sumNilaiKehadiran / attendances.length),
+  };
+}
+
+export interface ParsedCsvRow {
+  nis: string;
+  name: string;
+  gender: Gender;
+  attendance: AttendanceRecord;
+}
+
+export function parseAttendanceCsv(csvText: string): ParsedCsvRow[] {
+  const lines = csvText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  const rows: ParsedCsvRow[] = [];
+  for (const line of lines) {
+    const cols = line.split(',').map((c) => c.trim());
+    // Skip headers or non-numeric row numbers
+    const rowNo = Number(cols[0]);
+    if (!Number.isInteger(rowNo) || rowNo <= 0) continue;
+
+    const nis = cols[1] || '';
+    const name = cols[2] || '';
+    const jkRaw = (cols[3] || '').toUpperCase();
+    const gender: Gender = jkRaw === 'L' ? 'L' : 'P';
+
+    if (!nis || !name) continue;
+
+    const sakit = cols[4] !== undefined && cols[4] !== '' ? clampAttendanceCount(Number(cols[4])) : 0;
+    const ijin = cols[5] !== undefined && cols[5] !== '' ? clampAttendanceCount(Number(cols[5])) : 0;
+    const alfa = cols[6] !== undefined && cols[6] !== '' ? clampAttendanceCount(Number(cols[6])) : 0;
+
+    rows.push({
+      nis,
+      name,
+      gender,
+      attendance: { sakit, ijin, alfa },
+    });
+  }
+
+  return rows;
+}
+
+export function createEmptyGrade(
+  studentId: string,
+  rombel: RombelId,
+  subjectId: string,
+  semester: '1' | '2',
+): StudentSubjectGrade {
+  return {
+    id: `${semester}_${rombel}_${subjectId}_${studentId}`,
+    studentId,
+    rombel,
+    subjectId,
+    semester,
+    attendance: { sakit: 0, ijin: 0, alfa: 0 },
+    participation: { keaktifan: null, sikap: null },
+    formative: { tp1: null, tp2: null, tp3: null, tp4: null },
+    summative: { slm1: null, slm2: null, sas: null },
+  };
+}
+
+export function makeDefaultParticipation(): ParticipationAttitudeScores {
+  return { keaktifan: null, sikap: null };
+}
+
+export function makeDefaultFormative(): FormativeScores {
+  return { tp1: null, tp2: null, tp3: null, tp4: null };
+}
+
+export function makeDefaultSummative(): SummativeScores {
+  return { slm1: null, slm2: null, sas: null };
+}
