@@ -509,28 +509,51 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     <div className="space-y-5">
       {/* Workspace Filter Bar: Rombel (1A-6D), Mata Pelajaran, Semester */}
       <AnimatedSection delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-2.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-500 leading-relaxed">
-              <span>{isAdmin ? 'Akses Admin:' : 'Kelas Tanggung Jawab:'}</span>
-              <span className="font-medium text-sky-900">
-                {isAdmin
-                  ? `Semua Rombel & Mapel (${subjects.length} Mapel · ${formatRombelsListSummary(assignedRombels, schoolRombels)})`
-                  : `${subjects.length} Mapel (${formatRombelsListSummary(assignedRombels, schoolRombels)})`}
-              </span>
+        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+          <div className="space-y-3 min-w-0 flex-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 sm:gap-0 sm:divide-x sm:divide-slate-200/80">
+              <div className="col-span-2 sm:col-span-1 sm:pr-4 min-w-0">
+                <div className="text-xs text-slate-500">
+                  {isAdmin ? 'Cakupan Akses Admin' : 'Tanggung Jawab Mengajar'}
+                </div>
+                <div className="text-xs sm:text-[13px] font-semibold text-sky-900 mt-0.5 truncate tabular-nums">
+                  {subjects.length} Mapel · {formatRombelsListSummary(assignedRombels, schoolRombels)}
+                </div>
+              </div>
+
               {selectedRombel && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>Wali Kelas: {school.homeroomTeachers[selectedRombel] || `Wali Kelas ${selectedRombel}`}</span>
-                </>
+                <div className="col-span-1 sm:px-4 min-w-0">
+                  <div className="text-xs text-slate-500 truncate">
+                    Wali Kelas {selectedRombel}
+                  </div>
+                  <div
+                    className={`text-xs sm:text-[13px] mt-0.5 truncate ${
+                      school.homeroomTeachers[selectedRombel]?.trim()
+                        ? 'font-semibold text-slate-900'
+                        : 'font-medium text-slate-500'
+                    }`}
+                  >
+                    {school.homeroomTeachers[selectedRombel]?.trim() || 'Belum diisi'}
+                  </div>
+                </div>
               )}
+
               {resolvedActiveSubject && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-medium text-slate-700" data-testid="subject-teacher-badge">
-                    Guru Mapel: {resolvedActiveSubject.teacherName || 'Belum diisi'}
-                  </span>
-                </>
+                <div className={`col-span-1 min-w-0 ${selectedRombel ? 'sm:pl-4' : 'sm:px-4'}`}>
+                  <div className="text-xs text-slate-500 truncate">
+                    Guru Mata Pelajaran
+                  </div>
+                  <div
+                    data-testid="subject-teacher-badge"
+                    className={`text-xs sm:text-[13px] mt-0.5 truncate ${
+                      resolvedActiveSubject.teacherName?.trim()
+                        ? 'font-semibold text-slate-900'
+                        : 'font-medium text-slate-500'
+                    }`}
+                  >
+                    {resolvedActiveSubject.teacherName?.trim() || 'Belum diisi'}
+                  </div>
+                </div>
               )}
             </div>
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">

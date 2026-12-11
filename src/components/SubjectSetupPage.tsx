@@ -161,6 +161,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   const [confirmSaveList, setConfirmSaveList] = useState<SubjectInfo[] | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const manuallyClearedTeacherIdsRef = useRef<Set<string>>(new Set());
+  const listContainerRef = useRef<HTMLDivElement>(null);
 
   const rememberedTeacherName = useMemo(
     () => (isTeacherSignedIn ? loadRememberedTeacherName(currentUserUid) : ''),
@@ -330,6 +331,11 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     setSelectedId(newId);
     setActiveConfigGrade(1);
     markModified();
+    requestAnimationFrame(() => {
+      if (listContainerRef.current) {
+        listContainerRef.current.scrollTop = listContainerRef.current.scrollHeight;
+      }
+    });
   };
 
   const handleStartCustomList = () => {
@@ -756,23 +762,28 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       {/* Workspace 2 Kolom: Daftar Mapel & Editor Detail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Kolom Kiri: Daftar Mata Pelajaran */}
-        <AnimatedSection delay={0.07} className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 lg:sticky lg:top-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <h3 className="text-base font-semibold text-slate-900">
-              Daftar Mata Pelajaran ({drafts.length})
-            </h3>
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+        <AnimatedSection delay={0.07} className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 space-y-3 lg:sticky lg:top-5">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 tabular-nums">
+                Daftar Mata Pelajaran ({drafts.length})
+              </h3>
+              <span className="text-xs text-slate-500 whitespace-nowrap">
+                Pilih untuk edit
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={handleStartCustomList}
-                className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[38px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
                 Mulai dari Kosong
               </button>
               <button
                 type="button"
                 onClick={handleAddSubject}
-                className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Tambah Mapel
@@ -780,72 +791,87 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
             </div>
           </div>
 
-          <div className="space-y-2">
-            {drafts.length === 0 ? (
-              <div className="p-5 text-center bg-slate-50 border border-dashed border-slate-300 rounded-lg space-y-3">
-                <p className="text-xs text-slate-600">
-                  Belum ada mata pelajaran. Tambahkan mapel secara manual atau muat template mapel standar SD.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleLoadDefaultSubjects}
-                  className="w-full px-3 py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors"
-                >
-                  Muat Template Mapel SD
-                </button>
-              </div>
-            ) : (
-              drafts.map((item) => {
+          {drafts.length === 0 ? (
+            <div className="p-4 text-center bg-slate-50 border border-dashed border-slate-300 rounded-lg space-y-2.5">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Belum ada mata pelajaran. Tambah manual atau muat template SD.
+              </p>
+              <button
+                type="button"
+                onClick={handleLoadDefaultSubjects}
+                className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors"
+              >
+                Muat Template Mapel SD
+              </button>
+            </div>
+          ) : (
+            <div
+              ref={listContainerRef}
+              className="border border-slate-200 rounded-lg divide-y divide-slate-200 overflow-y-auto max-h-[224px] lg:max-h-[540px] bg-white"
+            >
+              {drafts.map((item) => {
                 const isSelected = activeDraft?.id === item.id;
                 const rombelLabel = formatSubjectRombelsSummary(item, effectivePoolRombels);
                 const tpSlmLabel = formatSubjectTpSlmSummary(item);
+                const teacherShort = item.teacherName?.trim();
                 return (
                   <div
                     key={item.id}
-                    className={`flex items-center justify-between gap-2 p-3 rounded-lg border transition-colors ${
+                    className={`flex items-center justify-between gap-2 px-3 py-1.5 transition-colors ${
                       isSelected
-                        ? 'bg-sky-50/80 border-sky-700 text-slate-900'
-                        : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300'
+                        ? 'bg-sky-50 text-slate-900'
+                        : 'bg-white text-slate-800 hover:bg-slate-50/70'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => handleSelectSubject(item)}
-                      className="flex-1 text-left min-w-0"
+                      className="flex-1 text-left min-w-0 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 rounded"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono font-bold text-sky-900 shrink-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`text-xs font-mono font-bold shrink-0 ${
+                            isSelected ? 'text-sky-900' : 'text-sky-800'
+                          }`}
+                        >
                           {item.code || 'MP'}
                         </span>
-                        <span aria-hidden="true" className="text-slate-300">
+                        <span aria-hidden="true" className="text-slate-300 shrink-0">
                           ·
                         </span>
-                        <span className="text-xs font-semibold truncate">
+                        <span
+                          className={`text-xs truncate ${
+                            isSelected ? 'font-semibold text-slate-950' : 'font-medium text-slate-800'
+                          }`}
+                        >
                           {item.name || '(Belum dinamai)'}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-600 mt-1 truncate">
-                        Guru: {item.teacherName?.trim() || 'Belum diisi'}
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 tabular-nums">
-                        <span className="truncate">{rombelLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-sky-800 font-medium">{tpSlmLabel}</span>
+                      <div className="text-xs text-slate-600 mt-0.5 truncate tabular-nums">
+                        <span>{rombelLabel}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-mono text-sky-800">{tpSlmLabel}</span>
+                        {teacherShort && (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            <span>{teacherShort}</span>
+                          </>
+                        )}
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPendingDeleteId(item.id)}
                       aria-label={`Hapus mapel ${item.name || item.code}`}
-                      className="p-2 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
+                      className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors shrink-0"
                     >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </AnimatedSection>
 
         {/* Kolom Kanan: Editor Detail Mata Pelajaran */}
