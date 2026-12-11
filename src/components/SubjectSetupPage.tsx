@@ -59,12 +59,16 @@ function createUniqueSubjectId(name: string, existingIds: Set<string>): string {
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 24) || 'mapel';
-  if (!existingIds.has(base)) return base;
+  const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8) || '0'}`;
+  const availableBaseLength = Math.max(1, 32 - suffix.length - 1);
+  const candidateBase = base.slice(0, availableBaseLength);
+  let candidate = `${candidateBase}_${suffix}`;
   let counter = 2;
-  while (existingIds.has(`${base.slice(0, 20)}_${counter}`)) {
-    counter++;
+  while (existingIds.has(candidate)) {
+    const counterSuffix = `_${counter++}`;
+    candidate = `${candidateBase.slice(0, 32 - suffix.length - counterSuffix.length - 1)}_${suffix}${counterSuffix}`;
   }
-  return `${base.slice(0, 20)}_${counter}`;
+  return candidate;
 }
 
 function buildShortCode(name: string, fallbackIndex: number): string {
@@ -108,7 +112,7 @@ function cloneOwnedSubjects(
 ): SubjectInfo[] {
   const ownedSubjects = isAdmin
     ? subjects
-    : subjects.filter((s) => !s.authorId || (currentUserUid && s.authorId === currentUserUid));
+    : subjects.filter((s) => currentUserUid && s.authorId === currentUserUid);
   return ownedSubjects.map((s) => {
     const tpCount = clampTpCount(s.tpCount);
     return {
@@ -363,7 +367,15 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       isAdmin ? [] : allExistingSubjectIds.filter((id) => !drafts.some((d) => d.id === id)),
     );
     const seeded = SUBJECTS.map((s) => {
-      const uniqueId = takenIds.has(s.id) ? createUniqueSubjectId(s.id, takenIds) : s.id;
+      const alreadyOwned = drafts.some(
+        (draft) => draft.id === s.id && draft.authorId === currentUserUid,
+      );
+      const uniqueId =
+        isAdmin && !takenIds.has(s.id)
+          ? s.id
+          : alreadyOwned
+            ? s.id
+            : createUniqueSubjectId(s.id, takenIds);
       takenIds.add(uniqueId);
       const item: SubjectInfo = {
         ...s,
@@ -610,8 +622,13 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       setSaveSuccessNotice(
         `${confirmSaveList.length} mata pelajaran berhasil disimpan dan disinkronkan ke Input Nilai.`,
       );
-    } catch {
-      setFormError('Gagal menyimpan daftar mata pelajaran ke cloud.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      setFormError(
+        message.startsWith('Konflik ID mata pelajaran:')
+          ? message
+          : 'Gagal menyimpan daftar mata pelajaran ke cloud. Periksa koneksi dan izin akun, lalu coba lagi.',
+      );
     } finally {
       setIsSaving(false);
     }

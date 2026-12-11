@@ -893,8 +893,10 @@ export async function saveCloudSubjects(
     const subjectId = sanitizeSubjectId(sub.id);
     targetIds.add(subjectId);
     const existingOwner = existingAuthorMap.get(subjectId);
-    if (ownedByUid && existingOwner && existingOwner !== ownedByUid) {
-      continue;
+    if (ownedByUid && existingAuthorMap.has(subjectId) && existingOwner !== ownedByUid) {
+      throw new Error(
+        `Konflik ID mata pelajaran: "${sub.name}" bukan milik akun Anda. Muat ulang halaman, lalu tambahkan mata pelajaran kembali.`,
+      );
     }
 
     const docPath = `${subjectsPath}/${subjectId}`;

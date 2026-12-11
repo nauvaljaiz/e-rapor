@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type {
   GradingConfig,
   RombelId,
@@ -9,6 +8,8 @@ import type {
   StudentSubjectGrade,
   SubjectInfo,
 } from '../types/rapor';
+import type { WorkBook, WorkSheet } from 'xlsx-js-style';
+import { XLSX } from './xlsxLibrary';
 import {
   buildAdminLedgerRows,
   calculateAttendance,
@@ -105,7 +106,7 @@ function buildWorksheetForRows(
   config: GradingConfig,
   semester: Semester,
   includeRombelColumn: boolean,
-): XLSX.WorkSheet {
+): WorkSheet {
   const sheetData: Array<Array<string | number>> = [
     [title],
     [subtitle],
@@ -253,7 +254,7 @@ function buildWorksheetForRows(
 }
 
 export function buildAllStudentsRecapWorkbook(params: AllStudentsRecapExportParams): {
-  workbook: XLSX.WorkBook;
+  workbook: WorkBook;
   meta: AllStudentsRecapExportResult;
 } {
   const { students, subjects, grades, notes, config, school, semester } = params;

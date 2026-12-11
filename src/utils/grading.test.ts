@@ -341,7 +341,7 @@ test('per-grade TP, SLM, TP labels, and teacherName resolve accurately per rombe
 });
 
 test('XLSX student workbook parser handles exact user format and adjusts rombels dynamically', async () => {
-  const XLSX = await import('xlsx');
+  const { XLSX } = await import('./xlsxLibrary');
   const {
     normalizeRombelLabel,
     getSchoolRombelsFromStudents,

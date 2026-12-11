@@ -38,6 +38,7 @@ import {
 } from '../utils/grading';
 import { formatCloudErrorMessage } from '../services/raporStorage';
 import { downloadRekapMapelPdf } from '../utils/pdfGenerator';
+import { downloadGradebookXlsx } from '../utils/gradebookXlsx';
 
 interface GradebookSheetProps {
   students: Student[];
@@ -369,6 +370,32 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     });
   };
 
+  const handleGradeTableKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-grade-entry')) return;
+    if (!['Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+
+    event.preventDefault();
+    const row = input.closest<HTMLTableRowElement>('tr');
+    if (!row) return;
+
+    if (event.key === 'Enter') {
+      const rows = Array.from(event.currentTarget.querySelectorAll('tbody tr'));
+      const rowIndex = rows.indexOf(row);
+      const nextRow = rows[rowIndex + 1];
+      const rowInputs = nextRow?.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
+      const currentInputs = row.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
+      const inputIndex = Array.from(currentInputs).indexOf(input);
+      rowInputs?.[inputIndex]?.focus();
+      return;
+    }
+
+    const rowInputs = Array.from(row.querySelectorAll<HTMLInputElement>('[data-grade-entry]'));
+    const inputIndex = rowInputs.indexOf(input);
+    const nextIndex = inputIndex + (event.key === 'ArrowRight' ? 1 : -1);
+    rowInputs[nextIndex]?.focus();
+  };
+
   const validateGradeRecord = (rec: StudentSubjectGrade): string | null => {
     const attFields = [
       ['Sakit', rec.attendance.sakit],
@@ -448,79 +475,20 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     }
   };
 
-  const handleExportCsv = () => {
+  const handleExportXlsx = () => {
     if (!resolvedActiveSubject) return;
-    const header = [
-      'No',
-      'Nomor Induk',
-      'Nama Murid',
-      'JK',
-      'S',
-      'I',
-      'A',
-      'HADIR (H)',
-      'Nilai Kehadiran',
-      'Keaktifan dan Partisipasi',
-      'Sikap dan Perilaku',
-      ...tpKeys.flatMap((k, tpIdx) => {
-        const count = tpKktpCounts[tpIdx] ?? 1;
-        const kCols = Array.from({ length: count }, (_, kIdx) => `${k.toUpperCase()}_KKTP${kIdx + 1}`);
-        return count > 1 ? [...kCols, `${k.toUpperCase()}_RATA`] : kCols;
-      }),
-      'Rata Formatif',
-      ...slmKeys.map((k) => k.toUpperCase()),
-      'Rata Sumatif',
-      'SAS',
-      'Nilai Akhir Rapor',
-      'Predikat',
-    ];
-    const lines = [
-      `Rekapitulasi Kehadiran & Nilai - Kelas ${selectedRombel} - ${resolvedActiveSubject.name}`,
-      `Guru Mapel,${resolvedActiveSubject.teacherName || '-'},Semester ${selectedSemester},Tahun Ajaran ${school.academicYear},Hari Efektif,${config.hariEfektif}`,
-      header.join(','),
-      ...classStudents.map((student, idx) => {
-        const key = `${selectedSemester}_${selectedRombel}_${resolvedActiveSubject.id}_${student.id}`;
-        const g =
-          effectiveGrades[key] ||
-          createEmptyGrade(student.id, selectedRombel, resolvedActiveSubject.id, selectedSemester);
-        const s = computeGradeSummary(student.name, resolvedActiveSubject, g, config);
-        return [
-          idx + 1,
-          student.nis,
-          `"${student.name}"`,
-          student.gender,
-          g.attendance.sakit,
-          g.attendance.ijin,
-          g.attendance.alfa,
-          s.hadir,
-          s.nilaiKehadiran,
-          g.participation?.keaktifan ?? '',
-          g.participation?.sikap ?? '',
-          ...tpKeys.flatMap((k, tpIdx) => {
-            const count = tpKktpCounts[tpIdx] ?? 1;
-            const kVals = getKktpScoresForTp(g, k, count);
-            const avgTp = calculateAverage(kVals);
-            const formatted = kVals.map((v) => v ?? '');
-            return count > 1 ? [...formatted, avgTp ?? ''] : formatted;
-          }),
-          s.rataFormatif ?? '',
-          ...slmKeys.map((k) => g.summative[k] ?? ''),
-          s.rataSumatif ?? '',
-          g.summative.sas ?? '',
-          s.nilaiRapor ?? '',
-          s.predikat.kode,
-        ].join(',');
-      }),
-    ];
-
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Rekap_${selectedRombel}_${resolvedActiveSubject.code}_Sem${selectedSemester}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-    setFeedbackMessage(`CSV ${selectedRombel} · ${resolvedActiveSubject.shortName} berhasil diunduh.`);
+    const filename = downloadGradebookXlsx({
+      rows: rowModels,
+      subject: resolvedActiveSubject,
+      rombel: selectedRombel,
+      semester: selectedSemester,
+      academicYear: school.academicYear,
+      config,
+      tpKeys,
+      tpKktpCounts,
+      slmKeys,
+    });
+    setFeedbackMessage(`XLSX ${filename} berhasil diunduh.`);
   };
 
   const handleExportRekapPdf = () => {
@@ -870,12 +838,12 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
           </button>
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={handleExportXlsx}
             disabled={!activeSubject}
             className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-            Unduh CSV
+            Unduh XLSX
           </button>
           <button
             type="button"
@@ -995,7 +963,11 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table ref={gradeTableRef} className="w-full border-collapse text-xs">
+            <table
+              ref={gradeTableRef}
+              onKeyDown={handleGradeTableKeyDown}
+              className="w-full border-collapse text-xs"
+            >
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
                   <th
@@ -1027,22 +999,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     JK
                   </th>
                   <th
-                    colSpan={5}
-                    className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-slate-100"
+                    colSpan={5 + 2 + totalFormatifCols + 1}
+                    className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-violet-100/90 text-violet-950 leading-tight"
                   >
-                    Absensi & Kehadiran (Hari Efektif: {config.hariEfektif})
-                  </th>
-                  <th
-                    colSpan={2}
-                    className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-amber-100/90 text-amber-950"
-                  >
-                    Partisipasi & Sikap
-                  </th>
-                  <th
-                    colSpan={totalFormatifCols + 1}
-                    className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-sky-50/70 text-sky-900"
-                  >
-                    Asesmen Formatif ({resolvedActiveSubject.shortName} · {tpKeys.length} TP)
+                    <div>Nilai Tambahan</div>
+                    <div className="text-[9px] font-normal text-violet-700">
+                      Absensi & Kehadiran · Partisipasi & Sikap · Asesmen Formatif (
+                      {resolvedActiveSubject.shortName} · {tpKeys.length} TP)
+                    </div>
                   </th>
                   <th
                     colSpan={slmKeys.length + 1}
@@ -1085,14 +1049,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   {/* Partisipasi & Sikap */}
                   <th
                     rowSpan={2}
-                    className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 leading-tight max-w-[74px]"
+                    className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 whitespace-nowrap"
                     title="Keaktifan dan Partisipasi"
                   >
                     Keaktifan & Partisipasi
                   </th>
                   <th
                     rowSpan={2}
-                    className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 leading-tight max-w-[68px]"
+                    className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 whitespace-nowrap"
                     title="Sikap dan Perilaku"
                   >
                     Sikap & Perilaku
@@ -1209,6 +1173,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                           <td key={field} className="p-0.5 border-r border-slate-200 text-center">
                             <input
                               type="number"
+                              data-grade-entry
                               min={0}
                               max={config.hariEfektif}
                               value={record.attendance[field]}
@@ -1239,6 +1204,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       <td className="p-0.5 border-r border-slate-200 bg-amber-50/35 text-center">
                         <input
                           type="number"
+                          data-grade-entry
                           min={0}
                           max={100}
                           placeholder="-"
@@ -1253,6 +1219,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       <td className="p-0.5 border-r border-slate-200 bg-amber-50/35 text-center">
                         <input
                           type="number"
+                          data-grade-entry
                           min={0}
                           max={100}
                           placeholder="-"
@@ -1276,6 +1243,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                               <td key={`${field}-k${kIdx}`} className="p-0.5 border-r border-slate-200 text-center">
                                 <input
                                   type="number"
+                                  data-grade-entry
                                   min={0}
                                   max={100}
                                   placeholder="-"
@@ -1311,6 +1279,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                         <td key={field} className="p-0.5 border-r border-slate-200 text-center">
                           <input
                             type="number"
+                            data-grade-entry
                             min={0}
                             max={100}
                             placeholder="-"
@@ -1334,6 +1303,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       <td className="p-0.5 border-r border-slate-200 bg-indigo-50/35 text-center">
                         <input
                           type="number"
+                          data-grade-entry
                           min={0}
                           max={100}
                           placeholder="-"

@@ -113,6 +113,23 @@ function getTeacherSetupFlagKey(uid: string): string {
   return `erapor_teacher_setup_done_${uid}`;
 }
 
+function markTeacherSetupComplete(uid: string): void {
+  try {
+    localStorage.setItem(getTeacherSetupFlagKey(uid), '1');
+  } catch (error) {
+    console.warn('Gagal menyimpan status pengaturan guru di perangkat:', error);
+  }
+}
+
+function isTeacherSetupComplete(uid: string): boolean {
+  try {
+    return localStorage.getItem(getTeacherSetupFlagKey(uid)) === '1';
+  } catch (error) {
+    console.warn('Gagal membaca status pengaturan guru dari perangkat:', error);
+    return false;
+  }
+}
+
 function resolveInitialSelection(
   subjects: SubjectInfo[],
   schoolRombels?: RombelId[],
@@ -343,9 +360,9 @@ function AppShell() {
       }
       if (
         overrides.subjects.length === 0 &&
-        !localStorage.getItem(getTeacherSetupFlagKey(currentUser.uid))
+        !isTeacherSetupComplete(currentUser.uid)
       ) {
-        localStorage.setItem(getTeacherSetupFlagKey(currentUser.uid), '1');
+        markTeacherSetupComplete(currentUser.uid);
         setActiveTab('subjects');
       }
     }
@@ -603,7 +620,7 @@ function AppShell() {
       ? stampedEdited
       : [
           ...workspace.subjects.filter(
-            (s) => s.authorId && user?.uid && s.authorId !== user.uid,
+            (s) => s.authorId !== user?.uid,
           ),
           ...stampedEdited,
         ];
@@ -657,7 +674,7 @@ function AppShell() {
     }
 
     if (user && isEmailVerified && targetSchoolId) {
-      localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
+      markTeacherSetupComplete(user.uid);
       try {
         let memberForAssignment = currentMember;
         if (!verifiedAdmin && !memberForAssignment) {

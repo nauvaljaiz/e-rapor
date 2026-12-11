@@ -1,6 +1,6 @@
-import * as XLSX from 'xlsx';
 import type { Gender, RombelId, Student } from '../types/rapor';
 import { compareRombelIds, normalizeRombelLabel } from './grading';
+import { XLSX } from './xlsxLibrary';
 
 export interface ParsedXlsxImportResult {
   students: Student[];
