@@ -658,3 +658,55 @@ test('dynamic KKTP counts per TP normalize, update TP average, and compute grade
   const summary = computeGradeSummary('Budi', subject, curGrade, DEFAULT_GRADING_CONFIG, '4A');
   assert.equal(summary.rataFormatif, 85);
 });
+
+test('computeGradebookColumnAverages computes aligned column averages and ignores ungraded cells', async () => {
+  const { computeGradebookColumnAverages, createEmptyGrade } = await import('./grading');
+  const mtk = SUBJECTS.find((s) => s.id === 'mtk')!;
+
+  const g1 = createEmptyGrade('s1', '1A', 'mtk', '1');
+  g1.attendance = { sakit: 2, ijin: 0, alfa: 0 };
+  g1.participation = { keaktifan: 90, sikap: 80 };
+  g1.kktpScores = { tp1: [80, 90], tp2: [100] };
+  g1.formative = { tp1: 85, tp2: 100, tp3: null, tp4: null };
+  g1.summative = { slm1: 80, slm2: 90, sas: 86 };
+
+  const g2 = createEmptyGrade('s2', '1A', 'mtk', '1');
+  g2.attendance = { sakit: 0, ijin: 2, alfa: 0 };
+  g2.participation = { keaktifan: 70, sikap: null };
+  g2.kktpScores = { tp1: [60, 70], tp2: [80] };
+  g2.formative = { tp1: 65, tp2: 80, tp3: null, tp4: null };
+  g2.summative = { slm1: 100, slm2: null, sas: 74 };
+
+  const mtkCustom = { ...mtk, tpCount: 2, slmCount: 2, tpKktpCounts: [2, 1] };
+  const s1 = computeGradeSummary('S1', mtkCustom, g1, DEFAULT_GRADING_CONFIG);
+  const s2 = computeGradeSummary('S2', mtkCustom, g2, DEFAULT_GRADING_CONFIG);
+
+  const avgs = computeGradebookColumnAverages(
+    [
+      { record: g1, summary: s1 },
+      { record: g2, summary: s2 },
+    ],
+    ['tp1', 'tp2'],
+    [2, 1],
+    ['slm1', 'slm2'],
+  );
+
+  assert.equal(avgs.sakit, 1);
+  assert.equal(avgs.ijin, 1);
+  assert.equal(avgs.alfa, 0);
+  assert.equal(avgs.keaktifan, 80);
+  assert.equal(avgs.sikap, 80); // ignores null in g2
+  assert.deepEqual(avgs.tpKktp[0], [70, 80]);
+  assert.deepEqual(avgs.tpKktp[1], [90]);
+  assert.equal(avgs.tpAvg[0], 75);
+  assert.equal(avgs.slm[0], 90);
+  assert.equal(avgs.slm[1], 90); // ignores null in g2
+  assert.equal(avgs.sas, 80);
+  assert.equal(avgs.nilaiRapor, Math.round(((s1.nilaiRapor ?? 0) + (s2.nilaiRapor ?? 0)) / 2));
+
+  const emptyAvgs = computeGradebookColumnAverages([], ['tp1', 'tp2'], [2, 1], ['slm1', 'slm2']);
+  assert.equal(emptyAvgs.sakit, null);
+  assert.equal(emptyAvgs.nilaiRapor, null);
+  assert.equal(emptyAvgs.predikat.kode, '-');
+});
+

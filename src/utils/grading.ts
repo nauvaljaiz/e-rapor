@@ -1100,3 +1100,92 @@ export function buildAdminLedgerRows(
     };
   });
 }
+
+export interface GradebookColumnAverages {
+  sakit: number | null;
+  ijin: number | null;
+  alfa: number | null;
+  hadir: number | null;
+  nilaiKehadiran: number | null;
+  keaktifan: number | null;
+  sikap: number | null;
+  tpKktp: Array<Array<number | null>>;
+  tpAvg: Array<number | null>;
+  rataFormatif: number | null;
+  slm: Array<number | null>;
+  rataSumatif: number | null;
+  sas: number | null;
+  nilaiRapor: number | null;
+  predikat: PredikatInfo;
+}
+
+export function computeGradebookColumnAverages(
+  rows: ReadonlyArray<{
+    record: Pick<StudentSubjectGrade, 'attendance' | 'participation' | 'formative' | 'kktpScores' | 'summative'>;
+    summary: ComputedGradeSummary;
+  }>,
+  tpKeys: ReadonlyArray<`tp${number}`>,
+  tpKktpCounts: ReadonlyArray<number>,
+  slmKeys: ReadonlyArray<`slm${number}`>,
+): GradebookColumnAverages {
+  if (rows.length === 0) {
+    return {
+      sakit: null,
+      ijin: null,
+      alfa: null,
+      hadir: null,
+      nilaiKehadiran: null,
+      keaktifan: null,
+      sikap: null,
+      tpKktp: tpKeys.map((_, idx) => Array.from({ length: tpKktpCounts[idx] ?? 1 }, () => null)),
+      tpAvg: tpKeys.map(() => null),
+      rataFormatif: null,
+      slm: slmKeys.map(() => null),
+      rataSumatif: null,
+      sas: null,
+      nilaiRapor: null,
+      predikat: getPredikat(null),
+    };
+  }
+
+  const tpKktp = tpKeys.map((field, tpIdx) => {
+    const count = tpKktpCounts[tpIdx] ?? 1;
+    return Array.from({ length: count }, (_, kIdx) =>
+      calculateAverage(
+        rows.map((r) => getKktpScoresForTp(r.record, field, count)[kIdx] ?? null),
+      ),
+    );
+  });
+
+  const tpAvg = tpKeys.map((field, tpIdx) => {
+    const count = tpKktpCounts[tpIdx] ?? 1;
+    return calculateAverage(
+      rows.map((r) => calculateAverage(getKktpScoresForTp(r.record, field, count))),
+    );
+  });
+
+  const slm = slmKeys.map((field) =>
+    calculateAverage(rows.map((r) => clampScore(r.record.summative[field] ?? null))),
+  );
+
+  const nilaiRapor = calculateAverage(rows.map((r) => r.summary.nilaiRapor));
+
+  return {
+    sakit: calculateAverage(rows.map((r) => clampAttendanceCount(r.record.attendance.sakit))),
+    ijin: calculateAverage(rows.map((r) => clampAttendanceCount(r.record.attendance.ijin))),
+    alfa: calculateAverage(rows.map((r) => clampAttendanceCount(r.record.attendance.alfa))),
+    hadir: calculateAverage(rows.map((r) => r.summary.hadir)),
+    nilaiKehadiran: calculateAverage(rows.map((r) => r.summary.nilaiKehadiran)),
+    keaktifan: calculateAverage(rows.map((r) => r.summary.keaktifan)),
+    sikap: calculateAverage(rows.map((r) => r.summary.sikap)),
+    tpKktp,
+    tpAvg,
+    rataFormatif: calculateAverage(rows.map((r) => r.summary.rataFormatif)),
+    slm,
+    rataSumatif: calculateAverage(rows.map((r) => r.summary.rataSumatif)),
+    sas: calculateAverage(rows.map((r) => r.summary.sas)),
+    nilaiRapor,
+    predikat: getPredikat(nilaiRapor),
+  };
+}
+

@@ -367,13 +367,7 @@ function AppShell() {
       }
     }
 
-    setCloudNotice(
-      adminFlag
-        ? `Mode Admin Sekolah · ${currentUser.email || 'Admin'}`
-        : scopedSubjects.length > 0
-          ? `Guru Terhubung (${scopedSubjects.length} mapel tanggung jawab) · ${currentUser.email || 'Guru'}`
-          : `Terhubung ke ${school.schoolName} (Buat mapel atau tunggu penugasan Admin) · ${currentUser.email || 'Guru'}`,
-    );
+    setCloudNotice(null);
   };
 
   useEffect(() => {
@@ -486,8 +480,8 @@ function AppShell() {
             }));
             setCloudNotice(
               updatedMember.assignedSubjectIds.length > 0
-                ? `Guru Terhubung (${updatedMember.assignedSubjectIds.length} mapel) · ${user.email || 'Guru'}`
-                : `Terhubung ke ${workspace.school.schoolName} (Menunggu penetapan mapel oleh Admin)`,
+                ? `Penugasan diperbarui (${updatedMember.assignedSubjectIds.length} mapel)`
+                : 'Menunggu penetapan mapel oleh Admin',
             );
           }).catch(() => {
             // ignore
@@ -708,9 +702,7 @@ function AppShell() {
           }
         }
         setCloudNotice(
-          verifiedAdmin
-            ? `Mode Admin Sekolah · ${stampedEdited.length} mapel tersinkron`
-            : `Mapel tanggung jawab (${nextVisible.length} mapel) tersinkron ke cloud`,
+          `${stampedEdited.length} mapel tersinkron ke cloud`,
         );
       } catch (err) {
         console.warn('Gagal menyinkronkan mapel ke Firestore:', err);
@@ -1455,9 +1447,65 @@ function AppShell() {
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-tight text-balance">
               {workspace.school.schoolName}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
-              Tahun Ajaran {workspace.school.academicYear} · Semester {selectedSemester} · {formatRombelRangeLabel(schoolRombels)}
-              {cloudNotice ? ` · ${cloudNotice}` : ''}
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] text-slate-500 leading-relaxed">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="text-slate-500">Tahun Ajaran</span>
+                <span className="font-semibold text-slate-800 tabular-nums">
+                  {workspace.school.academicYear}
+                </span>
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="text-slate-500">Semester</span>
+                <span className="font-semibold text-slate-800 tabular-nums">
+                  {selectedSemester}
+                </span>
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                {formatRombelRangeLabel(schoolRombels)}
+              </span>
+              {user && user.emailVerified && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">|</span>
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <span className="font-semibold text-sky-900 whitespace-nowrap">
+                      {verifiedAdmin
+                        ? 'Admin Sekolah'
+                        : visibleSubjects.length > 0
+                          ? `Guru (${visibleSubjects.length} Mapel)`
+                          : 'Guru · Belum Ada Mapel'}
+                    </span>
+                    {user.email && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="text-slate-500 truncate max-w-[220px] sm:max-w-xs">
+                          {user.email}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                </>
+              )}
+              {cloudNotice && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">|</span>
+                  <span
+                    className={`font-medium ${
+                      cloudNotice.toLowerCase().includes('gagal') ||
+                      cloudNotice.toLowerCase().includes('tertunda') ||
+                      cloudNotice.toLowerCase().includes('hanya dapat') ||
+                      cloudNotice.toLowerCase().includes('menunggu')
+                        ? 'text-amber-700'
+                        : cloudNotice.toLowerCase().includes('menyinkronkan')
+                          ? 'text-sky-800'
+                          : 'text-emerald-700'
+                    }`}
+                  >
+                    {cloudNotice}
+                  </span>
+                </>
+              )}
             </p>
           </div>
           {user && user.emailVerified && (

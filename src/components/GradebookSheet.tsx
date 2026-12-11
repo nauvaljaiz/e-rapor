@@ -21,6 +21,7 @@ import {
   canEditSubjectGrade,
   clampAttendanceCount,
   clampScore,
+  computeGradebookColumnAverages,
   computeGradeSummary,
   createEmptyGrade,
   formatRombelsListSummary,
@@ -193,6 +194,11 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     });
   }, [filteredStudents, effectiveGrades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
 
+  const columnAverages = useMemo(
+    () => computeGradebookColumnAverages(rowModels, tpKeys, tpKktpCounts, slmKeys),
+    [rowModels, tpKeys, tpKktpCounts, slmKeys],
+  );
+
   useLayoutEffect(() => {
     const table = gradeTableRef.current;
     if (!table) return;
@@ -205,14 +211,26 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       headerCells.forEach((cell) => {
         cell.style.left = '';
       });
-      const firstLeft = headerCells[0]?.getBoundingClientRect().left ?? 0;
-      const offsets = headerCells.map(
-        (cell) => cell.getBoundingClientRect().left - firstLeft,
-      );
+
+      const stickyHeaderOffsets = new Map<string, number>();
+      let runningStickyLeft = 0;
+      for (const cell of headerCells) {
+        const colId = cell.dataset.stickyColumn ?? '';
+        const isSticky = window.getComputedStyle(cell).position === 'sticky';
+        if (isSticky) {
+          stickyHeaderOffsets.set(colId, runningStickyLeft);
+          runningStickyLeft += cell.getBoundingClientRect().width;
+        }
+      }
 
       stickyCells.forEach((cell) => {
-        const index = Number(cell.dataset.stickyColumn);
-        cell.style.left = `${offsets[index] ?? 0}px`;
+        const colId = cell.dataset.stickyColumn ?? '';
+        const leftOffset = stickyHeaderOffsets.get(colId);
+        if (leftOffset !== undefined) {
+          cell.style.left = `${leftOffset}px`;
+        } else {
+          cell.style.left = '';
+        }
       });
     };
 
@@ -373,27 +391,42 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const handleGradeTableKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-grade-entry')) return;
-    if (!['Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+
+    if (event.key === 'Escape') {
+      input.blur();
+      return;
+    }
+
+    if (!['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
 
     event.preventDefault();
     const row = input.closest<HTMLTableRowElement>('tr');
     if (!row) return;
 
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const rows = Array.from(event.currentTarget.querySelectorAll('tbody tr'));
       const rowIndex = rows.indexOf(row);
-      const nextRow = rows[rowIndex + 1];
-      const rowInputs = nextRow?.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
+      const targetRow = rows[rowIndex + (event.key === 'ArrowUp' ? -1 : 1)];
+      if (!targetRow) return;
+      const targetInputs = targetRow.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
       const currentInputs = row.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
       const inputIndex = Array.from(currentInputs).indexOf(input);
-      rowInputs?.[inputIndex]?.focus();
+      const nextInput = targetInputs[inputIndex];
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.select();
+      }
       return;
     }
 
     const rowInputs = Array.from(row.querySelectorAll<HTMLInputElement>('[data-grade-entry]'));
     const inputIndex = rowInputs.indexOf(input);
     const nextIndex = inputIndex + (event.key === 'ArrowRight' ? 1 : -1);
-    rowInputs[nextIndex]?.focus();
+    const nextInput = rowInputs[nextIndex];
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.select();
+    }
   };
 
   const validateGradeRecord = (rec: StudentSubjectGrade): string | null => {
@@ -976,397 +1009,553 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             </div>
           </div>
         ) : rowModels.length === 0 ? (
-          <div className="px-5 py-8 sm:p-10 text-center space-y-2">
+          <div className="px-5 py-8 sm:p-10 text-center space-y-3">
             <h2 className="text-base font-semibold text-slate-800">
               Tidak ada siswa ditemukan di Rombel {selectedRombel}.
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              Ubah kata kunci pencarian atau tambahkan siswa baru di menu Siswa.
+              {searchQuery.trim()
+                ? `Tidak ada nama murid atau NIS yang cocok dengan "${searchQuery.trim()}".`
+                : 'Ubah kata kunci pencarian atau tambahkan siswa baru di menu Siswa.'}
             </p>
+            {searchQuery.trim() && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="inline-flex items-center justify-center px-4 py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors"
+                >
+                  Reset Pencarian
+                </button>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table
-              ref={gradeTableRef}
-              onKeyDown={handleGradeTableKeyDown}
-              className="w-full border-collapse text-xs"
-            >
-              <thead>
-                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                  <th
-                    rowSpan={3}
-                    data-sticky-column="0"
-                    className="sticky z-30 px-1.5 py-2.5 text-center font-semibold border-r border-slate-200 w-9 bg-slate-100"
-                  >
-                    No
-                  </th>
-                  <th
-                    rowSpan={3}
-                    data-sticky-column="1"
-                    className="sticky z-30 px-2 py-2.5 text-left font-semibold border-r border-slate-200 whitespace-nowrap w-24 bg-slate-100"
-                  >
-                    Nomor Induk
-                  </th>
-                  <th
-                    rowSpan={3}
-                    data-sticky-column="2"
-                    className="sticky z-30 px-2.5 py-2.5 text-left font-semibold border-r border-slate-200 w-[164px] bg-slate-100"
-                  >
-                    Nama Murid
-                  </th>
-                  <th
-                    rowSpan={3}
-                    data-sticky-column="3"
-                    className="sticky z-30 px-1 py-2.5 text-center font-semibold border-r border-slate-200 w-9 bg-slate-100 shadow-[5px_0_8px_-4px_rgba(15,23,42,0.45)]"
-                  >
-                    JK
-                  </th>
-                  <th
-                    colSpan={5 + 2 + totalFormatifCols + 1}
-                    className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-violet-100/90 text-violet-950 leading-tight"
-                  >
-                    <div>Nilai Tambahan</div>
-                    <div className="text-[9px] font-normal text-violet-700">
-                      Absensi & Kehadiran · Partisipasi & Sikap · Asesmen Formatif (
-                      {resolvedActiveSubject.shortName} · {tpKeys.length} TP)
-                    </div>
-                  </th>
-                  <th
-                    colSpan={slmKeys.length + 1}
-                    className="px-1.5 py-1.5 text-center font-semibold border-r border-b border-slate-200 bg-teal-50/60 text-teal-900"
-                  >
-                    Asesmen Sumatif ({slmKeys.length} SLM)
-                  </th>
-                  <th
-                    rowSpan={3}
-                    className="px-2 py-2.5 text-center font-semibold border-r border-slate-200 bg-indigo-50/80 text-indigo-950 whitespace-nowrap"
-                    title="Sumatif Akhir Semester (terpisah dari Asesmen Sumatif)"
-                  >
-                    SAS
-                  </th>
-                  <th
-                    colSpan={3}
-                    className="px-1.5 py-1.5 text-center font-semibold border-b border-slate-200 bg-slate-800 text-white"
-                  >
-                    Nilai Akhir Rapor
-                  </th>
-                </tr>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  {/* Absensi */}
-                  <th rowSpan={2} className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Sakit">
-                    S
-                  </th>
-                  <th rowSpan={2} className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Ijin">
-                    I
-                  </th>
-                  <th rowSpan={2} className="px-1 py-2 text-center font-medium border-r border-slate-200 w-9 whitespace-nowrap" title="Alfa">
-                    A
-                  </th>
-                  <th rowSpan={2} className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap" title="Hadir (Hari)">
-                    Hadir
-                  </th>
-                  <th rowSpan={2} className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap" title="Nilai Kehadiran">
-                    N.Hadir
-                  </th>
+          <div>
+            {/* Compact Spreadsheet Context & Legend Bar */}
+            <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
+                <span className="font-semibold text-slate-900">
+                  {resolvedActiveSubject.code} — {resolvedActiveSubject.name}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="tabular-nums">Kelas {selectedRombel}</span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {rowModels.length === classStudents.length
+                    ? `${classStudents.length} Murid`
+                    : `${rowModels.length} dari ${classStudents.length} Murid`}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="tabular-nums">KKM {config.kkm}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 bg-white border border-slate-300 inline-block" aria-hidden="true" />
+                  Input nilai
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 bg-slate-100 border border-slate-300 inline-block" aria-hidden="true" />
+                  Hitung otomatis
+                </span>
+                <span className="hidden md:inline text-slate-400">
+                  Panah / Enter untuk pindah sel
+                </span>
+              </div>
+            </div>
 
-                  {/* Partisipasi & Sikap */}
-                  <th
-                    rowSpan={2}
-                    className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 whitespace-nowrap"
-                    title="Keaktifan dan Partisipasi"
-                  >
-                    Keaktifan & Partisipasi
-                  </th>
-                  <th
-                    rowSpan={2}
-                    className="px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-amber-100/70 text-amber-950 whitespace-nowrap"
-                    title="Sikap dan Perilaku"
-                  >
-                    Sikap & Perilaku
-                  </th>
+            <div className="overflow-x-auto">
+              <table
+                ref={gradeTableRef}
+                onKeyDown={handleGradeTableKeyDown}
+                className="w-full border-collapse text-xs"
+              >
+                <thead>
+                  {/* Tier 1: Domain Group Bands */}
+                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 text-[11px]">
+                    <th
+                      rowSpan={3}
+                      data-sticky-column="0"
+                      className="md:sticky z-30 w-8 min-w-[32px] px-1 py-2 text-center font-semibold border-r border-slate-200 bg-slate-100"
+                    >
+                      No
+                    </th>
+                    <th
+                      rowSpan={3}
+                      data-sticky-column="1"
+                      className="md:sticky z-30 w-[80px] min-w-[80px] px-2 py-2 text-left font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100"
+                    >
+                      NIS
+                    </th>
+                    <th
+                      rowSpan={3}
+                      data-sticky-column="2"
+                      className="sticky z-30 w-[144px] sm:w-[164px] min-w-[144px] sm:min-w-[164px] max-w-[180px] px-2 py-2 text-left font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none"
+                    >
+                      Nama Murid
+                    </th>
+                    <th
+                      rowSpan={3}
+                      data-sticky-column="3"
+                      className="md:sticky z-30 w-8 min-w-[32px] px-1 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)]"
+                    >
+                      JK
+                    </th>
+                    <th
+                      colSpan={5}
+                      className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-slate-800 shadow-[inset_0_2px_0_0_#10b981] whitespace-nowrap"
+                    >
+                      Kehadiran
+                    </th>
+                    <th
+                      colSpan={2}
+                      className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-slate-800 shadow-[inset_0_2px_0_0_#d97706] whitespace-nowrap"
+                    >
+                      Sikap &amp; Keaktifan
+                    </th>
+                    <th
+                      colSpan={totalFormatifCols + 1}
+                      className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-sky-950 shadow-[inset_0_2px_0_0_#0284c7] whitespace-nowrap"
+                    >
+                      Asesmen Formatif ({tpKeys.length} TP)
+                    </th>
+                    <th
+                      colSpan={slmKeys.length + 1}
+                      className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-teal-950 shadow-[inset_0_2px_0_0_#0d9488] whitespace-nowrap"
+                    >
+                      Asesmen Sumatif ({slmKeys.length} SLM)
+                    </th>
+                    <th
+                      rowSpan={3}
+                      className="w-[42px] min-w-[42px] px-1 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-indigo-950 shadow-[inset_0_2px_0_0_#4f46e5] whitespace-nowrap"
+                      title="Sumatif Akhir Semester (terpisah dari Asesmen Sumatif)"
+                    >
+                      SAS
+                    </th>
+                    <th
+                      colSpan={3}
+                      className="px-1.5 py-2 text-center font-semibold bg-slate-900 text-white shadow-[inset_0_2px_0_0_#0284c7] whitespace-nowrap"
+                    >
+                      Nilai Akhir Rapor
+                    </th>
+                  </tr>
 
-                  {/* Formatif Dinamis (Header TP & Jumlah KKTP) */}
-                  {tpKeys.map((field, tpIdx) => {
-                    const count = tpKktpCounts[tpIdx] ?? 1;
-                    return (
-                      <th
-                        key={field}
-                        colSpan={count > 1 ? count + 1 : 1}
-                        className="px-1 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/50 text-sky-900"
-                        title={resolvedActiveSubject.tpLabels[tpIdx] || `Tujuan Pembelajaran ${tpIdx + 1}`}
-                      >
-                        <div>TP {tpIdx + 1}</div>
-                        <div className="text-[9px] font-normal text-sky-700">{count} KKTP</div>
-                      </th>
-                    );
-                  })}
-                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/40 text-sky-900">
-                    Rata-F
-                  </th>
+                  {/* Tier 2: Column & TP Headers */}
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 text-[11px]">
+                    {/* Kehadiran */}
+                    <th rowSpan={2} className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap" title="Sakit">
+                      S
+                    </th>
+                    <th rowSpan={2} className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap" title="Ijin">
+                      I
+                    </th>
+                    <th rowSpan={2} className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap" title="Alfa">
+                      A
+                    </th>
+                    <th rowSpan={2} className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100/70 whitespace-nowrap" title="Hadir (Hari)">
+                      Hadir
+                    </th>
+                    <th rowSpan={2} className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-slate-100/70 whitespace-nowrap" title="Nilai Kehadiran">
+                      Nilai
+                    </th>
 
-                  {/* Sumatif Dinamis */}
-                  {slmKeys.map((field, slmIdx) => (
+                    {/* Sikap & Keaktifan */}
                     <th
                       rowSpan={2}
-                      key={field}
-                      className="px-1 py-2 text-center font-medium border-r border-slate-200 whitespace-nowrap"
-                      title={`Sumatif Lingkup Materi ${slmIdx + 1}`}
+                      className="w-[58px] min-w-[58px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                      title="Keaktifan dan Partisipasi"
                     >
-                      SLM {slmIdx + 1}
+                      Keaktifan
                     </th>
-                  ))}
-                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-teal-50/40 text-teal-900">
-                    Rata-S
-                  </th>
-
-                  {/* Akhir */}
-                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 text-slate-900">
-                    Akhir
-                  </th>
-                  <th rowSpan={2} className="px-1 py-2 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 text-slate-900">
-                    Pred
-                  </th>
-                  <th rowSpan={2} className="px-1.5 py-2 text-center font-semibold whitespace-nowrap bg-slate-100 text-slate-900">
-                    Rapor
-                  </th>
-                </tr>
-                <tr className="bg-sky-50/30 border-b border-slate-200 text-[10px] text-slate-600">
-                  {tpKeys.map((field, tpIdx) => {
-                    const count = tpKktpCounts[tpIdx] ?? 1;
-                    return (
-                      <React.Fragment key={field}>
-                        {Array.from({ length: count }, (_, kIdx) => (
-                          <th
-                            key={`${field}-k${kIdx}`}
-                            className="px-1 py-1 text-center font-medium border-r border-slate-200 whitespace-nowrap"
-                            title={`${resolvedActiveSubject.tpLabels[tpIdx] || `TP ${tpIdx + 1}`} · KKTP ${kIdx + 1}`}
-                          >
-                            K{kIdx + 1}
-                          </th>
-                        ))}
-                        {count > 1 && (
-                          <th
-                            className="px-1 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-100/50 text-sky-900"
-                            title={`Rata-rata TP ${tpIdx + 1} dari ${count} KKTP`}
-                          >
-                            TP{tpIdx + 1}
-                          </th>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {rowModels.map(({ student, record, summary }, index) => {
-                  const predColor =
-                    summary.predikat.kode === 'A'
-                      ? 'text-emerald-700'
-                      : summary.predikat.kode === 'B'
-                        ? 'text-sky-700'
-                        : summary.predikat.kode === 'C'
-                          ? 'text-amber-700'
-                          : summary.predikat.kode === 'D'
-                            ? 'text-rose-700'
-                            : 'text-slate-400';
-
-                  return (
-                    <tr
-                      key={student.id}
-                      data-testid={`grade-row-${student.nis}`}
-                      className="hover:bg-slate-50/80 transition-colors"
+                    <th
+                      rowSpan={2}
+                      className="w-[54px] min-w-[54px] px-1 py-1.5 text-center font-medium border-r border-slate-300 whitespace-nowrap"
+                      title="Sikap dan Perilaku"
                     >
-                      <td data-sticky-column="0" className="sticky z-10 px-1.5 py-1.5 text-center font-mono tabular-nums text-slate-500 border-r border-slate-200 w-9 bg-white group-hover:bg-slate-50/80">
-                        {index + 1}
-                      </td>
-                      <td data-sticky-column="1" className="sticky z-10 px-2 py-1.5 font-mono tabular-nums text-slate-700 border-r border-slate-200 whitespace-nowrap w-24 bg-white group-hover:bg-slate-50/80">
-                        {student.nis}
-                      </td>
-                      <td data-sticky-column="2" className="sticky z-10 px-2.5 py-1.5 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[164px] bg-white group-hover:bg-slate-50/80">
-                        {student.name}
-                      </td>
-                      <td data-sticky-column="3" className="sticky z-10 px-1 py-1.5 text-center text-slate-600 border-r border-slate-200 w-9 bg-white group-hover:bg-slate-50/80 shadow-[5px_0_8px_-4px_rgba(15,23,42,0.45)]">
-                        {student.gender}
-                      </td>
+                      Sikap
+                    </th>
 
-                      {/* Absensi inputs */}
-                      {(['sakit', 'ijin', 'alfa'] as const).map((field) => {
-                        const labelMap = { sakit: 'Sakit', ijin: 'Ijin', alfa: 'Alfa' };
-                        return (
-                          <td key={field} className="p-0.5 border-r border-slate-200 text-center">
-                            <input
-                              type="number"
-                              data-grade-entry
-                              min={0}
-                              max={config.hariEfektif}
-                              value={record.attendance[field]}
-                              aria-label={`${labelMap[field]} - ${student.name}`}
-                              onChange={(e) =>
-                                handleAttendanceChange(record, field, e.target.value)
-                              }
-                              className="w-10 h-7 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-700 focus:ring-1 focus:ring-sky-700"
-                            />
-                          </td>
-                        );
-                      })}
+                    {/* Formatif Dinamis (Header TP & Jumlah KKTP) */}
+                    {tpKeys.map((field, tpIdx) => {
+                      const count = tpKktpCounts[tpIdx] ?? 1;
+                      return (
+                        <th
+                          key={field}
+                          colSpan={count > 1 ? count + 1 : 1}
+                          className="px-1 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap text-sky-950"
+                          title={resolvedActiveSubject.tpLabels[tpIdx] || `Tujuan Pembelajaran ${tpIdx + 1}`}
+                        >
+                          <div>TP {tpIdx + 1}</div>
+                          <div className="text-[10px] font-normal text-slate-500 tabular-nums">
+                            {count} KKTP
+                          </div>
+                        </th>
+                      );
+                    })}
+                    <th rowSpan={2} className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-sky-50/60 text-sky-950 whitespace-nowrap" title="Rata-rata Formatif">
+                      Rata-F
+                    </th>
 
-                      <td
-                        data-testid={`hadir-${student.nis}`}
-                        className="px-1.5 py-1.5 text-center font-mono tabular-nums text-slate-800 bg-slate-50/70 border-r border-slate-200"
+                    {/* Sumatif Dinamis */}
+                    {slmKeys.map((field, slmIdx) => (
+                      <th
+                        rowSpan={2}
+                        key={field}
+                        className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                        title={`Sumatif Lingkup Materi ${slmIdx + 1}`}
                       >
-                        {summary.hadir}
-                      </td>
-                      <td
-                        data-testid={`nilai-hadir-${student.nis}`}
-                        className="px-1.5 py-1.5 text-center font-mono tabular-nums font-semibold text-slate-900 bg-slate-50/70 border-r border-slate-200"
+                        SLM {slmIdx + 1}
+                      </th>
+                    ))}
+                    <th rowSpan={2} className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-teal-50/60 text-teal-950 whitespace-nowrap" title="Rata-rata Sumatif">
+                      Rata-S
+                    </th>
+
+                    {/* Nilai Akhir Rapor */}
+                    <th rowSpan={2} className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap" title="Nilai Akhir Rapor">
+                      Akhir
+                    </th>
+                    <th rowSpan={2} className="w-[38px] min-w-[38px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap" title="Predikat">
+                      Pred
+                    </th>
+                    <th rowSpan={2} className="w-[50px] min-w-[50px] px-1 py-1.5 text-center font-semibold bg-slate-100 text-slate-900 whitespace-nowrap">
+                      Rapor
+                    </th>
+                  </tr>
+
+                  {/* Tier 3: Sub-Headers KKTP & Rata-rata per TP */}
+                  <tr className="bg-slate-50/70 border-b border-slate-300 text-[10px] text-slate-500">
+                    {tpKeys.map((field, tpIdx) => {
+                      const count = tpKktpCounts[tpIdx] ?? 1;
+                      return (
+                        <React.Fragment key={field}>
+                          {Array.from({ length: count }, (_, kIdx) => (
+                            <th
+                              key={`${field}-k${kIdx}`}
+                              className="w-[36px] min-w-[36px] px-0.5 py-1 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                              title={`${resolvedActiveSubject.tpLabels[tpIdx] || `TP ${tpIdx + 1}`} · KKTP ${kIdx + 1}`}
+                            >
+                              K{kIdx + 1}
+                            </th>
+                          ))}
+                          {count > 1 && (
+                            <th
+                              className="w-[38px] min-w-[38px] px-0.5 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/60 text-sky-900"
+                              title={`Rata-rata TP ${tpIdx + 1} dari ${count} KKTP`}
+                            >
+                              TP{tpIdx + 1}
+                            </th>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {rowModels.map(({ student, record, summary }, index) => {
+                    const predColor =
+                      summary.predikat.kode === 'A'
+                        ? 'text-emerald-700'
+                        : summary.predikat.kode === 'B'
+                          ? 'text-sky-700'
+                          : summary.predikat.kode === 'C'
+                            ? 'text-amber-700'
+                            : summary.predikat.kode === 'D'
+                              ? 'text-rose-700'
+                              : 'text-slate-400';
+
+                    return (
+                      <tr
+                        key={student.id}
+                        data-testid={`grade-row-${student.nis}`}
+                        className="group hover:bg-slate-50/90 focus-within:bg-sky-50/30 transition-colors"
                       >
-                        {summary.nilaiKehadiran}
-                      </td>
+                        <td
+                          data-sticky-column="0"
+                          className="md:sticky z-10 h-9 px-1 text-center font-mono tabular-nums text-[11px] text-slate-500 border-r border-slate-200 w-8 bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 transition-colors"
+                        >
+                          {index + 1}
+                        </td>
+                        <td
+                          data-sticky-column="1"
+                          className="md:sticky z-10 h-9 px-2 font-mono tabular-nums text-[11px] text-slate-600 border-r border-slate-200 whitespace-nowrap w-[80px] bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 transition-colors"
+                        >
+                          {student.nis}
+                        </td>
+                        <td
+                          data-sticky-column="2"
+                          title={student.name}
+                          className="sticky z-10 h-9 px-2 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[144px] sm:w-[164px] max-w-[180px] truncate bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none transition-colors"
+                        >
+                          {student.name}
+                        </td>
+                        <td
+                          data-sticky-column="3"
+                          className="md:sticky z-10 h-9 px-1 text-center text-[11px] text-slate-600 border-r border-slate-300 w-8 bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] transition-colors"
+                        >
+                          {student.gender}
+                        </td>
 
-                      {/* Keaktifan & Sikap inputs */}
-                      <td className="p-0.5 border-r border-slate-200 bg-amber-50/35 text-center">
-                        <input
-                          type="number"
-                          data-grade-entry
-                          min={0}
-                          max={100}
-                          placeholder="-"
-                          value={record.participation?.keaktifan ?? ''}
-                          aria-label={`Keaktifan dan Partisipasi - ${student.name}`}
-                          onChange={(e) =>
-                            handleParticipationChange(record, 'keaktifan', e.target.value)
-                          }
-                          className="w-11 h-7 text-center font-mono tabular-nums text-xs bg-amber-50/50 border border-amber-200/80 rounded placeholder:text-slate-300 focus:outline-none focus:bg-white focus:border-amber-600 focus:ring-1 focus:ring-amber-600"
-                        />
-                      </td>
-                      <td className="p-0.5 border-r border-slate-200 bg-amber-50/35 text-center">
-                        <input
-                          type="number"
-                          data-grade-entry
-                          min={0}
-                          max={100}
-                          placeholder="-"
-                          value={record.participation?.sikap ?? ''}
-                          aria-label={`Sikap dan Perilaku - ${student.name}`}
-                          onChange={(e) =>
-                            handleParticipationChange(record, 'sikap', e.target.value)
-                          }
-                          className="w-11 h-7 text-center font-mono tabular-nums text-xs bg-amber-50/50 border border-amber-200/80 rounded placeholder:text-slate-300 focus:outline-none focus:bg-white focus:border-amber-600 focus:ring-1 focus:ring-amber-600"
-                        />
-                      </td>
+                        {/* Absensi inputs (Excel-style full cell) */}
+                        {(['sakit', 'ijin', 'alfa'] as const).map((field) => {
+                          const labelMap = { sakit: 'Sakit', ijin: 'Ijin', alfa: 'Alfa' };
+                          return (
+                            <td key={field} className="p-0 border-r border-slate-200 text-center align-middle">
+                              <input
+                                type="number"
+                                data-grade-entry
+                                min={0}
+                                max={config.hariEfektif}
+                                value={record.attendance[field]}
+                                aria-label={`${labelMap[field]} - ${student.name}`}
+                                onChange={(e) =>
+                                  handleAttendanceChange(record, field, e.target.value)
+                                }
+                                className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                              />
+                            </td>
+                          );
+                        })}
 
-                      {/* Formatif inputs (KKTP dinamis per TP) */}
-                      {tpKeys.map((field, tpIdx) => {
-                        const count = tpKktpCounts[tpIdx] ?? 1;
-                        const kktpVals = getKktpScoresForTp(record, field, count);
-                        const tpAvg = calculateAverage(kktpVals);
-                        return (
-                          <React.Fragment key={field}>
-                            {kktpVals.map((val, kIdx) => (
-                              <td key={`${field}-k${kIdx}`} className="p-0.5 border-r border-slate-200 text-center">
-                                <input
-                                  type="number"
-                                  data-grade-entry
-                                  min={0}
-                                  max={100}
-                                  placeholder="-"
-                                  value={val ?? ''}
-                                  aria-label={`Formatif TP ${tpIdx + 1} KKTP ${kIdx + 1} - ${student.name}`}
-                                  onChange={(e) =>
-                                    handleKktpChange(record, field, kIdx, count, e.target.value)
-                                  }
-                                  className="w-9 h-7 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded placeholder:text-slate-300 focus:outline-none focus:border-sky-700 focus:ring-1 focus:ring-sky-700"
-                                />
-                              </td>
-                            ))}
-                            {count > 1 && (
-                              <td
-                                title={`Rata-rata TP ${tpIdx + 1}`}
-                                className="px-1 py-1.5 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/50 border-r border-slate-200"
-                              >
-                                {tpAvg ?? '—'}
-                              </td>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                      <td
-                        data-testid={`rata-formatif-${student.nis}`}
-                        className="px-1.5 py-1.5 text-center font-mono tabular-nums font-semibold text-sky-900 bg-sky-50/40 border-r border-slate-200"
-                      >
-                        {summary.rataFormatif ?? '—'}
-                      </td>
+                        <td
+                          data-testid={`hadir-${student.nis}`}
+                          className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-700 bg-slate-50/80 border-r border-slate-200"
+                        >
+                          {summary.hadir}
+                        </td>
+                        <td
+                          data-testid={`nilai-hadir-${student.nis}`}
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-slate-900 bg-slate-50/80 border-r border-slate-300"
+                        >
+                          {summary.nilaiKehadiran}
+                        </td>
 
-                      {/* Asesmen Sumatif (SLM 1..M) */}
-                      {slmKeys.map((field) => (
-                        <td key={field} className="p-0.5 border-r border-slate-200 text-center">
+                        {/* Keaktifan & Sikap inputs (Excel-style full cell) */}
+                        <td className="p-0 border-r border-slate-200 text-center align-middle">
                           <input
                             type="number"
                             data-grade-entry
                             min={0}
                             max={100}
                             placeholder="-"
-                            value={record.summative[field] ?? ''}
-                            aria-label={`${field.toUpperCase()} - ${student.name}`}
+                            value={record.participation?.keaktifan ?? ''}
+                            aria-label={`Keaktifan dan Partisipasi - ${student.name}`}
                             onChange={(e) =>
-                              handleSummativeChange(record, field, e.target.value)
+                              handleParticipationChange(record, 'keaktifan', e.target.value)
                             }
-                            className="w-9 h-7 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded placeholder:text-slate-300 focus:outline-none focus:border-teal-700 focus:ring-1 focus:ring-teal-700"
+                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
                           />
                         </td>
-                      ))}
-                      <td
-                        data-testid={`rata-sumatif-${student.nis}`}
-                        className="px-1.5 py-1.5 text-center font-mono tabular-nums font-semibold text-teal-900 bg-teal-50/40 border-r border-slate-200"
-                      >
-                        {summary.rataSumatif ?? '—'}
-                      </td>
+                        <td className="p-0 border-r border-slate-300 text-center align-middle">
+                          <input
+                            type="number"
+                            data-grade-entry
+                            min={0}
+                            max={100}
+                            placeholder="-"
+                            value={record.participation?.sikap ?? ''}
+                            aria-label={`Sikap dan Perilaku - ${student.name}`}
+                            onChange={(e) =>
+                              handleParticipationChange(record, 'sikap', e.target.value)
+                            }
+                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                          />
+                        </td>
 
-                      {/* SAS (Terpisah dari Asesmen Sumatif) */}
-                      <td className="p-0.5 border-r border-slate-200 bg-indigo-50/35 text-center">
-                        <input
-                          type="number"
-                          data-grade-entry
-                          min={0}
-                          max={100}
-                          placeholder="-"
-                          value={record.summative.sas ?? ''}
-                          aria-label={`SAS - ${student.name}`}
-                          onChange={(e) =>
-                            handleSummativeChange(record, 'sas', e.target.value)
-                          }
-                          className="w-10 h-7 text-center font-mono tabular-nums text-xs bg-indigo-50/50 border border-indigo-200/80 rounded placeholder:text-slate-300 focus:outline-none focus:bg-white focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600"
-                        />
-                      </td>
-
-                      {/* Nilai Akhir Rapor */}
-                      <td
-                        data-testid={`nilai-rapor-${student.nis}`}
-                        className="px-1.5 py-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-50 border-r border-slate-200"
-                      >
-                        {summary.nilaiRapor ?? '—'}
-                      </td>
-                      <td
-                        className={`px-1 py-1.5 text-center font-semibold bg-slate-50 border-r border-slate-200 ${predColor}`}
-                      >
-                        {summary.predikat.kode}
-                      </td>
-                      <td className="px-1.5 py-1.5 text-center bg-slate-50">
-                        <button
-                          type="button"
-                          onClick={() => onOpenStudentRapor(student.id)}
-                          aria-label={`Lihat rapor ${student.name}`}
-                          className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium text-sky-800 hover:text-sky-950 hover:bg-sky-100 rounded transition-colors whitespace-nowrap shrink-0"
+                        {/* Formatif inputs (KKTP dinamis per TP) */}
+                        {tpKeys.map((field, tpIdx) => {
+                          const count = tpKktpCounts[tpIdx] ?? 1;
+                          const kktpVals = getKktpScoresForTp(record, field, count);
+                          const tpAvg = calculateAverage(kktpVals);
+                          return (
+                            <React.Fragment key={field}>
+                              {kktpVals.map((val, kIdx) => (
+                                <td key={`${field}-k${kIdx}`} className="p-0 border-r border-slate-200 text-center align-middle">
+                                  <input
+                                    type="number"
+                                    data-grade-entry
+                                    min={0}
+                                    max={100}
+                                    placeholder="-"
+                                    value={val ?? ''}
+                                    aria-label={`Formatif TP ${tpIdx + 1} KKTP ${kIdx + 1} - ${student.name}`}
+                                    onChange={(e) =>
+                                      handleKktpChange(record, field, kIdx, count, e.target.value)
+                                    }
+                                    className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                                  />
+                                </td>
+                              ))}
+                              {count > 1 && (
+                                <td
+                                  title={`Rata-rata TP ${tpIdx + 1}`}
+                                  className="h-9 px-1 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/40 border-r border-slate-200"
+                                >
+                                  {tpAvg ?? '—'}
+                                </td>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                        <td
+                          data-testid={`rata-formatif-${student.nis}`}
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-sky-950 bg-sky-50/60 border-r border-slate-300"
                         >
-                          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                          PDF
-                        </button>
+                          {summary.rataFormatif ?? '—'}
+                        </td>
+
+                        {/* Asesmen Sumatif (SLM 1..M) */}
+                        {slmKeys.map((field) => (
+                          <td key={field} className="p-0 border-r border-slate-200 text-center align-middle">
+                            <input
+                              type="number"
+                              data-grade-entry
+                              min={0}
+                              max={100}
+                              placeholder="-"
+                              value={record.summative[field] ?? ''}
+                              aria-label={`${field.toUpperCase()} - ${student.name}`}
+                              onChange={(e) =>
+                                handleSummativeChange(record, field, e.target.value)
+                              }
+                              className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-teal-50/40 focus:outline-none focus:bg-teal-50/70 focus:ring-2 focus:ring-inset focus:ring-teal-700"
+                            />
+                          </td>
+                        ))}
+                        <td
+                          data-testid={`rata-sumatif-${student.nis}`}
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-teal-950 bg-teal-50/60 border-r border-slate-300"
+                        >
+                          {summary.rataSumatif ?? '—'}
+                        </td>
+
+                        {/* SAS (Terpisah dari Asesmen Sumatif) */}
+                        <td className="p-0 border-r border-slate-300 text-center align-middle">
+                          <input
+                            type="number"
+                            data-grade-entry
+                            min={0}
+                            max={100}
+                            placeholder="-"
+                            value={record.summative.sas ?? ''}
+                            aria-label={`SAS - ${student.name}`}
+                            onChange={(e) =>
+                              handleSummativeChange(record, 'sas', e.target.value)
+                            }
+                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-indigo-50/40 focus:outline-none focus:bg-indigo-50/70 focus:ring-2 focus:ring-inset focus:ring-indigo-700"
+                          />
+                        </td>
+
+                        {/* Nilai Akhir Rapor */}
+                        <td
+                          data-testid={`nilai-rapor-${student.nis}`}
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-100/80 border-r border-slate-200"
+                        >
+                          {summary.nilaiRapor ?? '—'}
+                        </td>
+                        <td
+                          className={`h-9 px-1 text-center font-semibold bg-slate-100/80 border-r border-slate-200 ${predColor}`}
+                        >
+                          {summary.predikat.kode}
+                        </td>
+                        <td className="h-9 px-1 text-center bg-slate-50/70">
+                          <button
+                            type="button"
+                            onClick={() => onOpenStudentRapor(student.id)}
+                            aria-label={`Lihat rapor ${student.name}`}
+                            className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-800 hover:text-sky-950 hover:bg-sky-100/80 rounded transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                            PDF
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+
+                {/* Aligned Class Summary Footer Row */}
+                <tfoot>
+                  <tr className="bg-slate-100 border-t-2 border-slate-300 text-slate-800 text-[11px] font-semibold">
+                    <td
+                      colSpan={4}
+                      className="md:sticky md:left-0 z-10 h-9 px-2.5 text-left bg-slate-100 border-r border-slate-300 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] whitespace-nowrap"
+                    >
+                      Rata-rata Kelas ({rowModels.length} Murid)
+                    </td>
+                    <td className="h-9 px-1 text-center font-mono tabular-nums text-slate-600 border-r border-slate-200">
+                      {columnAverages.sakit ?? '—'}
+                    </td>
+                    <td className="h-9 px-1 text-center font-mono tabular-nums text-slate-600 border-r border-slate-200">
+                      {columnAverages.ijin ?? '—'}
+                    </td>
+                    <td className="h-9 px-1 text-center font-mono tabular-nums text-slate-600 border-r border-slate-200">
+                      {columnAverages.alfa ?? '—'}
+                    </td>
+                    <td className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-700 border-r border-slate-200">
+                      {columnAverages.hadir ?? '—'}
+                    </td>
+                    <td className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-900 border-r border-slate-300">
+                      {columnAverages.nilaiKehadiran ?? '—'}
+                    </td>
+                    <td className="h-9 px-1 text-center font-mono tabular-nums text-slate-800 border-r border-slate-200">
+                      {columnAverages.keaktifan ?? '—'}
+                    </td>
+                    <td className="h-9 px-1 text-center font-mono tabular-nums text-slate-800 border-r border-slate-300">
+                      {columnAverages.sikap ?? '—'}
+                    </td>
+                    {tpKeys.map((field, tpIdx) => {
+                      const count = tpKktpCounts[tpIdx] ?? 1;
+                      const kktpAvgs = columnAverages.tpKktp[tpIdx] || [];
+                      return (
+                        <React.Fragment key={`foot-${field}`}>
+                          {Array.from({ length: count }, (_, kIdx) => (
+                            <td
+                              key={`foot-${field}-k${kIdx}`}
+                              className="h-9 px-1 text-center font-mono tabular-nums text-slate-700 border-r border-slate-200"
+                            >
+                              {kktpAvgs[kIdx] ?? '—'}
+                            </td>
+                          ))}
+                          {count > 1 && (
+                            <td className="h-9 px-1 text-center font-mono tabular-nums text-sky-900 bg-sky-50/50 border-r border-slate-200">
+                              {columnAverages.tpAvg[tpIdx] ?? '—'}
+                            </td>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                    <td className="h-9 px-1.5 text-center font-mono tabular-nums text-sky-950 bg-sky-50/70 border-r border-slate-300">
+                      {columnAverages.rataFormatif ?? '—'}
+                    </td>
+                    {slmKeys.map((field, slmIdx) => (
+                      <td
+                        key={`foot-${field}`}
+                        className="h-9 px-1 text-center font-mono tabular-nums text-slate-700 border-r border-slate-200"
+                      >
+                        {columnAverages.slm[slmIdx] ?? '—'}
                       </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                    ))}
+                    <td className="h-9 px-1.5 text-center font-mono tabular-nums text-teal-950 bg-teal-50/70 border-r border-slate-300">
+                      {columnAverages.rataSumatif ?? '—'}
+                    </td>
+                    <td className="h-9 px-1 text-center font-mono tabular-nums text-indigo-950 border-r border-slate-300">
+                      {columnAverages.sas ?? '—'}
+                    </td>
+                    <td className="h-9 px-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-200/70 border-r border-slate-200">
+                      {columnAverages.nilaiRapor ?? '—'}
+                    </td>
+                    <td className="h-9 px-1 text-center font-semibold text-slate-800 bg-slate-200/70 border-r border-slate-200">
+                      {columnAverages.predikat.kode}
+                    </td>
+                    <td className="h-9 px-1 text-center text-slate-400 bg-slate-100">
+                      —
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           </div>
         )}
       </AnimatedSection>
