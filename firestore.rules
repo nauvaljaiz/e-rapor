@@ -104,6 +104,18 @@ service cloud.firestore {
         get(subjectPath).data.authorId == request.auth.uid;
     }
 
+    function canSelfAssignOwnSubject(schoolId, existingIds, incomingIds) {
+      return existingIds is list &&
+        incomingIds is list &&
+        incomingIds.size() == existingIds.size() + 1 &&
+        incomingIds.hasAll(existingIds) &&
+        incomingIds.hasOnly(existingIds.concat([incomingIds[incomingIds.size() - 1]])) &&
+        incomingIds[incomingIds.size() - 1] is string &&
+        !(incomingIds[incomingIds.size() - 1] in existingIds) &&
+        isValidId(incomingIds[incomingIds.size() - 1]) &&
+        isSubjectAuthor(schoolId, incomingIds[incomingIds.size() - 1]);
+    }
+
     function isTeacherResponsibleForSubject(schoolId, subjectId) {
       return isSubjectAuthor(schoolId, subjectId) || isTeacherAssignedToSubject(schoolId, subjectId);
     }
@@ -456,7 +468,24 @@ service cloud.firestore {
               isPrimarySchool(schoolId) &&
               request.auth.uid == memberId &&
               incoming().role == existing().role &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'email', 'assignedSubjectIds', 'updatedAt'
+              ]) &&
+              (
+                (!('assignedSubjectIds' in existing()) && !('assignedSubjectIds' in incoming())) ||
+                (
+                  'assignedSubjectIds' in existing() &&
+                  'assignedSubjectIds' in incoming() &&
+                  (
+                    incoming().assignedSubjectIds == existing().assignedSubjectIds ||
+                    canSelfAssignOwnSubject(
+                      schoolId,
+                      existing().assignedSubjectIds,
+                      incoming().assignedSubjectIds
+                    )
+                  )
+                )
+              )
             )
           );
 
@@ -558,7 +587,8 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           (
-            ((isAdmin() || isSchoolOwner(schoolId)) && isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel)) ||
+            isAdmin() ||
+            isSchoolOwner(schoolId) ||
             canTeacherAccessSubjectGrade(schoolId, incoming().subjectId, incoming().rombel)
           );
 
@@ -567,7 +597,8 @@ service cloud.firestore {
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
           (
-            ((isAdmin() || isSchoolOwner(schoolId)) && isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel)) ||
+            isAdmin() ||
+            isSchoolOwner(schoolId) ||
             (incoming().subjectId == existing().subjectId && incoming().rombel == existing().rombel && canTeacherAccessSubjectGrade(schoolId, existing().subjectId, existing().rombel))
           ) &&
           incoming().authorId == existing().authorId &&

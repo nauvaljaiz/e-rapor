@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Building2, PenLine, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { BookOpen, Building2, PenLine, RotateCcw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedCard } from './MotionPrimitives';
+import { formatCloudErrorMessage, type ResetSchoolDataResult } from '../services/raporStorage';
 import type {
   GradingConfig,
   RombelId,
@@ -29,7 +30,9 @@ interface SettingsViewProps {
   onUpdateSchool: (next: SchoolProfile) => void;
   onOpenSubjectModal: () => void;
   onResetDemoData: () => void;
+  onResetAllSchoolData: () => Promise<ResetSchoolDataResult>;
   isAdmin?: boolean;
+  canResetCloudData?: boolean;
   currentUserUid?: string;
   currentUserEmail?: string | null;
   currentMember?: SchoolMemberRecord | null;
@@ -49,7 +52,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSchool,
   onOpenSubjectModal,
   onResetDemoData,
+  onResetAllSchoolData,
   isAdmin = true,
+  canResetCloudData = false,
   currentUserUid,
   currentUserEmail,
   currentMember,
@@ -62,6 +67,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsStatus, setSettingsStatus] = useState<string | null>(null);
   const [confirmSaveSettings, setConfirmSaveSettings] = useState(false);
+  const [confirmResetCloud, setConfirmResetCloud] = useState(false);
+  const [resetPhrase, setResetPhrase] = useState('');
+  const [resetSchoolName, setResetSchoolName] = useState('');
+  const [resetAcknowledged, setResetAcknowledged] = useState(false);
+  const [isResettingCloud, setIsResettingCloud] = useState(false);
 
   const displayedSubjects = isAdmin ? subjects : visibleSubjects || [];
 
@@ -91,6 +101,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isSettingsDirty =
     JSON.stringify(configDraft) !== JSON.stringify(config) ||
     JSON.stringify(schoolDraft) !== JSON.stringify(school);
+  const isCloudResetConfirmed =
+    resetPhrase === 'HAPUS SEMUA DATA' &&
+    resetSchoolName.trim() === school.schoolName.trim() &&
+    resetAcknowledged &&
+    !isSyncingCloud;
+
+  const closeCloudReset = () => {
+    if (isResettingCloud) return;
+    setConfirmResetCloud(false);
+    setResetPhrase('');
+    setResetSchoolName('');
+    setResetAcknowledged(false);
+  };
+
+  const handleConfirmCloudReset = async () => {
+    if (!isCloudResetConfirmed) return;
+    setIsResettingCloud(true);
+    setSettingsError(null);
+    setSettingsStatus(null);
+    try {
+      const deleted = await onResetAllSchoolData();
+      setSettingsStatus(
+        `Reset selesai: ${deleted.students} siswa, ${deleted.subjects} mapel, ${deleted.grades} nilai, dan ${deleted.notes} catatan dihapus. Akun tetap ada; penugasan ${deleted.membersUpdated} anggota dikosongkan.`,
+      );
+      setConfirmResetCloud(false);
+      setResetPhrase('');
+      setResetSchoolName('');
+      setResetAcknowledged(false);
+    } catch (error) {
+      setSettingsError(`Reset cloud gagal: ${formatCloudErrorMessage(error)}`);
+    } finally {
+      setIsResettingCloud(false);
+    }
+  };
 
   const handleRequestSaveSettings = () => {
     setSettingsStatus(null);
@@ -890,6 +934,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 Kosongkan Data Lokal
               </button>
+              {canResetCloudData && (
+                <button
+                  type="button"
+                  disabled={isSyncingCloud || isResettingCloud}
+                  onClick={() => {
+                    setSettingsError(null);
+                    setSettingsStatus(null);
+                    setResetPhrase('');
+                    setResetSchoolName('');
+                    setResetAcknowledged(false);
+                    setConfirmResetCloud(true);
+                  }}
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-rose-700 border border-rose-800 rounded-lg hover:bg-rose-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Reset Semua Data Cloud
+                </button>
+              )}
             </div>
 
             {isAdmin && (
@@ -929,6 +991,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onResetDemoData();
               setSettingsStatus('Seluruh data lokal pada perangkat ini telah dikosongkan.');
             }}
+          />
+
+          <ConfirmModal
+            isOpen={confirmResetCloud}
+            title="Reset Semua Data Cloud Sekolah"
+            description={
+              <div className="space-y-3">
+                <p>
+                  Tindakan ini menghapus seluruh siswa, mata pelajaran, nilai, dan catatan rapor
+                  cloud, lalu mengembalikan pengaturan sekolah ke nilai awal. Akun anggota dan
+                  admin serta undangan tetap ada, tetapi penugasan mapel dan rombel dikosongkan.
+                  Penghapusan akun Firebase tidak dilakukan.
+                </p>
+                <label className="block space-y-1.5">
+                  <span className="font-semibold text-slate-700">
+                    Ketik <code>HAPUS SEMUA DATA</code>
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={resetPhrase}
+                    onChange={(event) => setResetPhrase(event.target.value)}
+                    disabled={isResettingCloud}
+                    className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-600 disabled:bg-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1.5">
+                  <span className="font-semibold text-slate-700">
+                    Ketik nama sekolah persis: <span className="text-slate-900">{school.schoolName}</span>
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={resetSchoolName}
+                    onChange={(event) => setResetSchoolName(event.target.value)}
+                    disabled={isResettingCloud}
+                    className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-600 disabled:bg-slate-100"
+                  />
+                </label>
+                <label className="flex items-start gap-2 text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={resetAcknowledged}
+                    onChange={(event) => setResetAcknowledged(event.target.checked)}
+                    disabled={isResettingCloud}
+                    className="mt-0.5 accent-rose-700"
+                  />
+                  <span>
+                    Saya memahami penghapusan data cloud ini permanen dan tidak bisa dibatalkan.
+                  </span>
+                </label>
+              </div>
+            }
+            variant="danger"
+            confirmLabel="Hapus Semua Data Cloud"
+            cancelLabel="Batal"
+            isProcessing={isResettingCloud}
+            confirmDisabled={!isCloudResetConfirmed}
+            onCancel={closeCloudReset}
+            onConfirm={handleConfirmCloudReset}
           />
         </AnimatedCard>
       </section>

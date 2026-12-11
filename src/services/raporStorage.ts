@@ -1359,6 +1359,139 @@ export async function updateSchoolMemberAssignment(
   });
 }
 
+async function deleteMatchingDocuments(
+  collectionPath: string,
+  fieldName?: string,
+  fieldValue?: string,
+): Promise<number> {
+  let deletedCount = 0;
+  while (true) {
+    let snapshot;
+    try {
+      const source = collection(db, collectionPath);
+      snapshot = fieldName
+        ? await getDocs(query(source, where(fieldName, '==', fieldValue), limit(400)))
+        : await getDocs(query(source, limit(400)));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, collectionPath);
+    }
+
+    if (snapshot.empty) return deletedCount;
+    const batch = writeBatch(db);
+    snapshot.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, collectionPath);
+    }
+    deletedCount += snapshot.size;
+  }
+}
+
+export interface ResetSchoolDataResult {
+  students: number;
+  subjects: number;
+  grades: number;
+  notes: number;
+  membersUpdated: number;
+}
+
+export async function resetSchoolCloudData(
+  targetSchoolIdRaw: string,
+): Promise<ResetSchoolDataResult> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const currentUser = auth.currentUser;
+  if (!currentUser?.emailVerified || !(await checkIsAdminUser())) {
+    throw new Error('Reset data cloud hanya dapat dilakukan Admin dengan email terverifikasi.');
+  }
+  if (schoolId !== SINGLE_SCHOOL_ID) {
+    throw new Error('Reset data cloud hanya diizinkan untuk workspace sekolah utama.');
+  }
+
+  const prefix = `schools/${schoolId}`;
+  const membersPath = `${prefix}/members`;
+  let membersSnapshot;
+  try {
+    membersSnapshot = await getDocs(collection(db, membersPath));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, membersPath);
+  }
+
+  const assignedMembers = membersSnapshot.docs.filter((member) => {
+    const data = member.data();
+    return (
+      (Array.isArray(data.assignedSubjectIds) && data.assignedSubjectIds.length > 0) ||
+      (Array.isArray(data.assignedRombels) && data.assignedRombels.length > 0)
+    );
+  });
+  for (let i = 0; i < assignedMembers.length; i += 400) {
+    const batch = writeBatch(db);
+    assignedMembers.slice(i, i + 400).forEach((member) => {
+      batch.update(member.ref, {
+        assignedSubjectIds: [],
+        assignedRombels: [],
+        updatedAt: serverTimestamp(),
+      });
+    });
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, membersPath);
+    }
+  }
+
+  const result: ResetSchoolDataResult = {
+    grades: await deleteMatchingDocuments(`${prefix}/grades`),
+    notes: await deleteMatchingDocuments(`${prefix}/notes`),
+    subjects: await deleteMatchingDocuments(`${prefix}/subjects`),
+    students: await deleteMatchingDocuments(`${prefix}/students`),
+    membersUpdated: assignedMembers.length,
+  };
+  await saveCloudSchoolSettings(schoolId, DEFAULT_SCHOOL_PROFILE, DEFAULT_GRADING_CONFIG);
+  return result;
+}
+
+export async function addOwnSubjectResponsibility(
+  targetSchoolIdRaw: string,
+  subjectIdRaw: string,
+): Promise<string[]> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = getVerifiedActorUid();
+  const subjectId = sanitizeSubjectId(subjectIdRaw);
+  if (!memberId) {
+    throw new Error('Akun guru terverifikasi diperlukan untuk menetapkan tanggung jawab mapel.');
+  }
+
+  const memberPath = `schools/${schoolId}/members/${memberId}`;
+  const ref = doc(db, 'schools', schoolId, 'members', memberId);
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, memberPath);
+  }
+  if (!snap.exists()) {
+    throw new Error(`Data anggota sekolah tidak ditemukan: ${memberPath}`);
+  }
+
+  const assignedSubjectIds = parseMemberRecord(snap.id, snap.data()).assignedSubjectIds;
+  if (assignedSubjectIds.includes(subjectId)) return assignedSubjectIds;
+  if (assignedSubjectIds.length >= 50) {
+    throw new Error('Batas 50 mapel tanggung jawab per akun telah tercapai.');
+  }
+
+  const nextAssignedSubjectIds = [...assignedSubjectIds, subjectId];
+  try {
+    await updateDoc(ref, {
+      assignedSubjectIds: nextAssignedSubjectIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, memberPath);
+  }
+  return nextAssignedSubjectIds;
+}
+
 export async function ensureSingleSchoolMigratedForAdmin(
   adminUidRaw: string,
 ): Promise<boolean> {
@@ -1488,19 +1621,65 @@ export async function removeSchoolMemberAndLink(
   memberUidRaw: string,
 ): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!currentUser?.emailVerified || !(await checkIsAdminUser())) {
+    throw new Error('Hanya Admin terverifikasi yang dapat menghapus anggota sekolah.');
+  }
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const memberId = sanitizeId(memberUidRaw.trim());
-  if (!schoolId || !memberId) return;
-  await deleteDoc(doc(db, 'schools', schoolId, 'members', memberId));
+  if (!schoolId || !memberId) {
+    throw new Error('ID sekolah dan anggota wajib diisi untuk proses penghapusan.');
+  }
+  if (memberId === currentUser.uid) {
+    throw new Error('Admin tidak dapat menghapus keanggotaannya sendiri melalui menu ini.');
+  }
+
+  const subjectPath = `schools/${schoolId}/subjects`;
+  let ownedSubjects;
+  try {
+    ownedSubjects = await getDocs(
+      query(collection(db, subjectPath), where('authorId', '==', memberId)),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, subjectPath);
+  }
+
+  const gradesPath = `schools/${schoolId}/grades`;
+  for (const subject of ownedSubjects.docs) {
+    await deleteMatchingDocuments(gradesPath, 'subjectId', subject.id);
+  }
+  await deleteMatchingDocuments(gradesPath, 'authorId', memberId);
+
+  for (let i = 0; i < ownedSubjects.docs.length; i += 400) {
+    const batch = writeBatch(db);
+    ownedSubjects.docs.slice(i, i + 400).forEach((subject) => batch.delete(subject.ref));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, subjectPath);
+    }
+  }
+
+  const memberPath = `schools/${schoolId}/members/${memberId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'members', memberId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, memberPath);
+  }
+
+  const linkPath = `userWorkspaces/${memberId}`;
+  let linkSnap;
   try {
     const linkRef = doc(db, 'userWorkspaces', memberId);
-    const linkSnap = await getDoc(linkRef);
-    if (linkSnap.exists() && linkSnap.data().schoolId === schoolId) {
-      await deleteDoc(linkRef);
+    linkSnap = await getDoc(linkRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, linkPath);
+  }
+  if (linkSnap.exists() && linkSnap.data().schoolId === schoolId) {
+    try {
+      await deleteDoc(doc(db, 'userWorkspaces', memberId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, linkPath);
     }
-  } catch {
-    // ignore if rules not deployed
   }
 }
 
@@ -1864,9 +2043,37 @@ export async function saveCloudGradesBatch(
 ): Promise<void> {
   if (gradesList.length === 0) return;
   const CHUNK_SIZE = 10;
+  const failures: Array<{ gradeId: string; error: string }> = [];
   for (let i = 0; i < gradesList.length; i += CHUNK_SIZE) {
     const slice = gradesList.slice(i, i + CHUNK_SIZE);
-    await Promise.all(slice.map((g) => saveCloudGrade(targetSchoolIdRaw, g)));
+    const results = await Promise.allSettled(slice.map((g) => saveCloudGrade(targetSchoolIdRaw, g)));
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        failures.push({
+          gradeId: sanitizeId(slice[index].id),
+          error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        });
+      }
+    });
+  }
+
+  if (failures.length > 0) {
+    let firstFailure: { error?: string; operationType?: string; path?: string | null } = {};
+    try {
+      firstFailure = JSON.parse(failures[0].error);
+    } catch {
+      firstFailure = { error: failures[0].error };
+    }
+
+    const failedIds = failures.slice(0, 10).map(({ gradeId }) => gradeId).join(', ');
+    const moreFailures = failures.length > 10 ? `, dan ${failures.length - 10} lainnya` : '';
+    throw new Error(
+      JSON.stringify({
+        error: `${failures.length} dari ${gradesList.length} nilai gagal; ID: ${failedIds}${moreFailures}. ${firstFailure.error || 'Periksa detail kesalahan di konsol.'}`,
+        operationType: firstFailure.operationType || 'BATCH',
+        path: firstFailure.path || null,
+      }),
+    );
   }
 }
 

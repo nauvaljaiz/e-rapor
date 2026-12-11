@@ -920,7 +920,10 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
             <>
               Yakin ingin menghapus akun guru{' '}
               <span className="font-semibold text-slate-900">{pendingDeleteMember.displayName}</span>{' '}
-              ({pendingDeleteMember.email || pendingDeleteMember.uid}) dari daftar sekolah?
+              ({pendingDeleteMember.email || pendingDeleteMember.uid}) dari sekolah? Mapel yang
+              dibuat akun ini, semua nilai di mapel tersebut, dan nilai yang dibuatnya di mapel
+              lain akan dihapus. Nilai mapel lain yang hanya terakhir diedit akun ini tetap ada.
+              Akun login Firebase tidak ikut dihapus.
             </>
           ) : null
         }

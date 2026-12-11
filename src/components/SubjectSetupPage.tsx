@@ -571,7 +571,9 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         name: cleanName,
         shortName: cleanShort,
         teacherName: cleanTeacher,
-        ...(item.authorId || currentUserUid ? { authorId: item.authorId || currentUserUid } : {}),
+        ...(item.authorId || (isAdmin ? currentUserUid : undefined)
+          ? { authorId: item.authorId || currentUserUid }
+          : {}),
         rombels: item.rombels && item.rombels.length > 0 ? item.rombels : ALL_ROMBELS,
         tpCount: primaryCfg.tpCount,
         slmCount: primaryCfg.slmCount,

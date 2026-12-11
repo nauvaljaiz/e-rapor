@@ -31,6 +31,7 @@ import {
 } from './utils/authHelpers';
 import {
   addCloudAdmin,
+  addOwnSubjectResponsibility,
   checkIsAdminUser,
   createDefaultWorkspaceState,
   deleteCloudStudent,
@@ -44,6 +45,7 @@ import {
   loadLocalWorkspace,
   removeCloudAdmin,
   removeSchoolMemberAndLink,
+  resetSchoolCloudData,
   resetLocalWorkspace,
   saveCloudGrade,
   saveCloudGradesBatch,
@@ -592,7 +594,9 @@ function AppShell() {
     const isFullListEditor = verifiedAdmin || !isSignedIn;
     const stampedEdited = nextEditedSubjects.map((s) => ({
       ...s,
-      ...(s.authorId || user?.uid ? { authorId: s.authorId || user?.uid } : {}),
+      ...(s.authorId || (verifiedAdmin ? user?.uid : undefined)
+        ? { authorId: s.authorId || user?.uid }
+        : {}),
     }));
 
     const mergedAllSubjects = isFullListEditor
@@ -655,25 +659,37 @@ function AppShell() {
     if (user && isEmailVerified && targetSchoolId) {
       localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
       try {
-        if (!verifiedAdmin && !currentMember) {
-          try {
-            const ensured = await ensureCurrentTeacherMember(
-              targetSchoolId,
-              user.uid,
-              user.email,
-              user.displayName,
-              false,
-            );
-            setCurrentMember(ensured);
-          } catch (memberErr) {
-            console.warn('Gagal memastikan keanggotaan guru sebelum menyimpan mapel:', memberErr);
-          }
+        let memberForAssignment = currentMember;
+        if (!verifiedAdmin && !memberForAssignment) {
+          memberForAssignment = await ensureCurrentTeacherMember(
+            targetSchoolId,
+            user.uid,
+            user.email,
+            user.displayName,
+            false,
+          );
+          setCurrentMember(memberForAssignment);
         }
         await saveCloudSubjects(
           targetSchoolId,
           stampedEdited,
           verifiedAdmin ? undefined : user.uid,
         );
+        if (!verifiedAdmin && memberForAssignment) {
+          let assignedSubjectIds = memberForAssignment.assignedSubjectIds;
+          for (const subject of stampedEdited) {
+            if (
+              subject.authorId !== user.uid ||
+              assignedSubjectIds.includes(subject.id)
+            ) {
+              continue;
+            }
+            assignedSubjectIds = await addOwnSubjectResponsibility(targetSchoolId, subject.id);
+          }
+          if (assignedSubjectIds !== memberForAssignment.assignedSubjectIds) {
+            setCurrentMember({ ...memberForAssignment, assignedSubjectIds });
+          }
+        }
         setCloudNotice(
           verifiedAdmin
             ? `Mode Admin Sekolah · ${stampedEdited.length} mapel tersinkron`
@@ -1080,6 +1096,25 @@ function AppShell() {
     setSelectedRombel('');
     setSelectedSubjectId('');
     setSelectedStudentId(null);
+  };
+
+  const handleResetAllSchoolData = async () => {
+    if (!user || !isEmailVerified || !verifiedAdmin) {
+      throw new Error('Reset data cloud memerlukan Admin dengan email terverifikasi.');
+    }
+
+    const deleted = await resetSchoolCloudData(SINGLE_SCHOOL_ID);
+    const fresh = createDefaultWorkspaceState();
+    saveLocalWorkspace(fresh);
+    setLocalWorkspaceOwnerUid(user.uid);
+    setWorkspace(fresh);
+    setSelectedRombel('');
+    setSelectedSubjectId('');
+    setSelectedStudentId(null);
+    setCloudNotice(
+      `Reset cloud selesai: ${deleted.students} siswa, ${deleted.subjects} mapel, ${deleted.grades} nilai, dan ${deleted.notes} catatan dihapus. Akun tetap ada; penugasan ${deleted.membersUpdated} anggota dikosongkan.`,
+    );
+    return deleted;
   };
 
   const handleSignOutOnly = async () => {
@@ -1587,7 +1622,9 @@ function AppShell() {
                 onUpdateSchool={handleUpdateSchool}
                 onOpenSubjectModal={() => setActiveTab('subjects')}
                 onResetDemoData={handleResetDemo}
+                onResetAllSchoolData={handleResetAllSchoolData}
                 isAdmin={verifiedAdmin || !isSignedIn}
+                canResetCloudData={verifiedAdmin}
                 currentUserUid={user?.uid}
                 currentUserEmail={user?.email}
                 currentMember={currentMember}

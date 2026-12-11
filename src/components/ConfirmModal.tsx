@@ -13,6 +13,7 @@ interface ConfirmModalProps {
   confirmLabel?: string;
   cancelLabel?: string;
   isProcessing?: boolean;
+  confirmDisabled?: boolean;
   confirmTestId?: string;
   onCancel: () => void;
   onConfirm: () => void | Promise<void>;
@@ -26,6 +27,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   confirmLabel = 'Ya, Lanjutkan',
   cancelLabel = 'Batal',
   isProcessing = false,
+  confirmDisabled = false,
   confirmTestId,
   onCancel,
   onConfirm,
@@ -136,7 +138,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               <button
                 type="button"
                 data-testid={confirmTestId}
-                disabled={isProcessing}
+                disabled={isProcessing || confirmDisabled}
                 onClick={() => void onConfirm()}
                 className={`w-full sm:w-auto min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-50 transition-colors ${variantStyles.confirmBtn}`}
               >

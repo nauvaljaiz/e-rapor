@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { ChevronDown, Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
@@ -92,6 +92,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const [draftGrades, setDraftGrades] = useState<Record<string, StudentSubjectGrade>>({});
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [isSavingGrades, setIsSavingGrades] = useState(false);
+  const gradeTableRef = useRef<HTMLTableElement>(null);
 
   const effectiveGrades = useMemo(
     () => ({ ...grades, ...draftGrades }),
@@ -190,6 +191,36 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       return { student, record, summary };
     });
   }, [filteredStudents, effectiveGrades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
+
+  useLayoutEffect(() => {
+    const table = gradeTableRef.current;
+    if (!table) return;
+
+    const headerCells = Array.from(
+      table.querySelectorAll<HTMLElement>('thead tr:first-child [data-sticky-column]'),
+    );
+    const stickyCells = Array.from(table.querySelectorAll<HTMLElement>('[data-sticky-column]'));
+    const updateStickyOffsets = () => {
+      headerCells.forEach((cell) => {
+        cell.style.left = '';
+      });
+      const firstLeft = headerCells[0]?.getBoundingClientRect().left ?? 0;
+      const offsets = headerCells.map(
+        (cell) => cell.getBoundingClientRect().left - firstLeft,
+      );
+
+      stickyCells.forEach((cell) => {
+        const index = Number(cell.dataset.stickyColumn);
+        cell.style.left = `${offsets[index] ?? 0}px`;
+      });
+    };
+
+    updateStickyOffsets();
+    const observer = new ResizeObserver(updateStickyOffsets);
+    observer.observe(table);
+    headerCells.forEach((cell) => observer.observe(cell));
+    return () => observer.disconnect();
+  }, [filteredStudents, selectedRombel, selectedSubjectId, totalFormatifCols, slmKeys.length]);
 
   const classStats = useMemo(() => {
     if (!resolvedActiveSubject) {
@@ -964,30 +995,34 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs">
+            <table ref={gradeTableRef} className="w-full border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
                   <th
                     rowSpan={3}
-                    className="px-1.5 py-2.5 text-center font-semibold border-r border-slate-200 w-8"
+                    data-sticky-column="0"
+                    className="sticky z-30 px-1.5 py-2.5 text-center font-semibold border-r border-slate-200 w-9 bg-slate-100"
                   >
                     No
                   </th>
                   <th
                     rowSpan={3}
-                    className="px-2 py-2.5 text-left font-semibold border-r border-slate-200 whitespace-nowrap"
+                    data-sticky-column="1"
+                    className="sticky z-30 px-2 py-2.5 text-left font-semibold border-r border-slate-200 whitespace-nowrap w-24 bg-slate-100"
                   >
                     Nomor Induk
                   </th>
                   <th
                     rowSpan={3}
-                    className="px-2.5 py-2.5 text-left font-semibold border-r border-slate-200 min-w-[164px]"
+                    data-sticky-column="2"
+                    className="sticky z-30 px-2.5 py-2.5 text-left font-semibold border-r border-slate-200 w-[164px] bg-slate-100"
                   >
                     Nama Murid
                   </th>
                   <th
                     rowSpan={3}
-                    className="px-1 py-2.5 text-center font-semibold border-r border-slate-200 w-8"
+                    data-sticky-column="3"
+                    className="sticky z-30 px-1 py-2.5 text-center font-semibold border-r border-slate-200 w-9 bg-slate-100 shadow-[5px_0_8px_-4px_rgba(15,23,42,0.45)]"
                   >
                     JK
                   </th>
@@ -1154,16 +1189,16 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       data-testid={`grade-row-${student.nis}`}
                       className="hover:bg-slate-50/80 transition-colors"
                     >
-                      <td className="px-1.5 py-1.5 text-center font-mono tabular-nums text-slate-500 border-r border-slate-200">
+                      <td data-sticky-column="0" className="sticky z-10 px-1.5 py-1.5 text-center font-mono tabular-nums text-slate-500 border-r border-slate-200 w-9 bg-white group-hover:bg-slate-50/80">
                         {index + 1}
                       </td>
-                      <td className="px-2 py-1.5 font-mono tabular-nums text-slate-700 border-r border-slate-200 whitespace-nowrap">
+                      <td data-sticky-column="1" className="sticky z-10 px-2 py-1.5 font-mono tabular-nums text-slate-700 border-r border-slate-200 whitespace-nowrap w-24 bg-white group-hover:bg-slate-50/80">
                         {student.nis}
                       </td>
-                      <td className="px-2.5 py-1.5 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap">
+                      <td data-sticky-column="2" className="sticky z-10 px-2.5 py-1.5 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[164px] bg-white group-hover:bg-slate-50/80">
                         {student.name}
                       </td>
-                      <td className="px-1 py-1.5 text-center text-slate-600 border-r border-slate-200">
+                      <td data-sticky-column="3" className="sticky z-10 px-1 py-1.5 text-center text-slate-600 border-r border-slate-200 w-9 bg-white group-hover:bg-slate-50/80 shadow-[5px_0_8px_-4px_rgba(15,23,42,0.45)]">
                         {student.gender}
                       </td>
 
