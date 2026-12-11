@@ -23,7 +23,9 @@ import { RaporPreviewView } from './components/RaporPreviewView';
 import { SettingsView } from './components/SettingsView';
 import { StudentsView } from './components/StudentsView';
 import { SubjectSetupPage } from './components/SubjectSetupPage';
+import { TeacherAssistantChat } from './components/TeacherAssistantChat';
 import { TeacherManagementView } from './components/TeacherManagementView';
+import type { AssistantContext, AssistantTabId } from './utils/assistantKnowledge';
 import {
   mapFirebaseAuthError,
   resolveAuthGateState,
@@ -1265,24 +1267,54 @@ function AppShell() {
         ? `Keluar (${user.displayName?.split(' ')[0] || 'Guru'})`
         : 'Masuk Akun Guru';
 
+  const assistantContext: AssistantContext = {
+    screen:
+      authGateState === 'login'
+        ? 'login'
+        : authGateState === 'verify-email'
+          ? 'verify-email'
+          : 'workspace',
+    activeTab: authGateState === 'authenticated' ? activeTab : undefined,
+    role: authGateState !== 'authenticated' ? 'guest' : verifiedAdmin ? 'admin' : 'teacher',
+    userName: currentMember?.displayName || user?.displayName || undefined,
+    schoolName: workspace.school.schoolName,
+    selectedRombel: selectedRombel || undefined,
+    selectedSubjectName:
+      visibleSubjects.find((s) => s.id === selectedSubjectId)?.name || undefined,
+    selectedSemester,
+    studentCount: workspace.students.length,
+    subjectCount: visibleSubjects.length,
+  };
+
+  const handleAssistantNavigateTab = (targetTab: AssistantTabId) => {
+    if ((targetTab === 'teachers' || targetTab === 'admin') && !verifiedAdmin) {
+      return;
+    }
+    setActiveTab(targetTab);
+    setIsMobileMenuOpen(false);
+  };
+
   if (authGateState === 'loading') {
     return <LoginLoadingScreen />;
   }
 
   if (authGateState === 'login' || authGateState === 'verify-email') {
     return (
-      <LoginPage
-        modeGate={authGateState}
-        pendingEmail={user?.email}
-        isAuthenticating={isAuthenticating}
-        onEmailSignIn={handleEmailSignIn}
-        onEmailSignUp={handleEmailSignUp}
-        onPasswordReset={handlePasswordReset}
-        onGoogleSignIn={handleGoogleSignInForLogin}
-        onResendVerification={handleResendVerification}
-        onCheckVerification={handleCheckVerification}
-        onSignOutPending={handleSignOutOnly}
-      />
+      <>
+        <LoginPage
+          modeGate={authGateState}
+          pendingEmail={user?.email}
+          isAuthenticating={isAuthenticating}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onPasswordReset={handlePasswordReset}
+          onGoogleSignIn={handleGoogleSignInForLogin}
+          onResendVerification={handleResendVerification}
+          onCheckVerification={handleCheckVerification}
+          onSignOutPending={handleSignOutOnly}
+        />
+        <TeacherAssistantChat context={assistantContext} />
+      </>
     );
   }
 
@@ -1743,6 +1775,10 @@ function AppShell() {
             )}
         </motion.div>
       </main>
+      <TeacherAssistantChat
+        context={assistantContext}
+        onNavigateTab={handleAssistantNavigateTab}
+      />
     </div>
   );
 }

@@ -1269,30 +1269,30 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       <tr
                         key={student.id}
                         data-testid={`grade-row-${student.nis}`}
-                        className="group hover:bg-slate-50/90 focus-within:bg-sky-50/30 transition-colors"
+                        className="group hover:bg-sky-50/45 focus-within:bg-sky-50/35 transition-colors"
                       >
                         <td
                           data-sticky-column="0"
-                          className="md:sticky z-10 h-9 px-1 text-center font-mono tabular-nums text-[11px] text-slate-500 border-r border-slate-200 w-8 bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 transition-colors"
+                          className="md:sticky z-10 h-9 px-1 text-center font-mono tabular-nums text-[11px] text-slate-500 border-r border-slate-200 w-8 bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 transition-colors"
                         >
                           {index + 1}
                         </td>
                         <td
                           data-sticky-column="1"
-                          className="md:sticky z-10 h-9 px-2 font-mono tabular-nums text-[11px] text-slate-600 border-r border-slate-200 whitespace-nowrap w-[80px] bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 transition-colors"
+                          className="md:sticky z-10 h-9 px-2 font-mono tabular-nums text-[11px] text-slate-600 border-r border-slate-200 whitespace-nowrap w-[80px] bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 transition-colors"
                         >
                           {student.nis}
                         </td>
                         <td
                           data-sticky-column="2"
                           title={student.name}
-                          className="sticky z-10 h-9 px-2 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[144px] sm:w-[164px] max-w-[180px] truncate bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none transition-colors"
+                          className="sticky z-10 h-9 px-2 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[144px] sm:w-[164px] max-w-[180px] truncate bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none transition-colors"
                         >
                           {student.name}
                         </td>
                         <td
                           data-sticky-column="3"
-                          className="md:sticky z-10 h-9 px-1 text-center text-[11px] text-slate-600 border-r border-slate-300 w-8 bg-white group-hover:bg-slate-50 group-focus-within:bg-sky-50 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] transition-colors"
+                          className="md:sticky z-10 h-9 px-1 text-center text-[11px] text-slate-600 border-r border-slate-300 w-8 bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] transition-colors"
                         >
                           {student.gender}
                         </td>
@@ -1312,7 +1312,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                 onChange={(e) =>
                                   handleAttendanceChange(record, field, e.target.value)
                                 }
-                                className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                                className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
                               />
                             </td>
                           );
@@ -1320,13 +1320,13 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
                         <td
                           data-testid={`hadir-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-700 bg-slate-50/80 border-r border-slate-200"
+                          className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-700 bg-slate-50/80 group-hover:bg-sky-50/70 border-r border-slate-200 transition-colors"
                         >
                           {summary.hadir}
                         </td>
                         <td
                           data-testid={`nilai-hadir-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-slate-900 bg-slate-50/80 border-r border-slate-300"
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-slate-900 bg-slate-50/80 group-hover:bg-sky-50/70 border-r border-slate-300 transition-colors"
                         >
                           {summary.nilaiKehadiran}
                         </td>
@@ -1344,7 +1344,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                             onChange={(e) =>
                               handleParticipationChange(record, 'keaktifan', e.target.value)
                             }
-                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
                           />
                         </td>
                         <td className="p-0 border-r border-slate-300 text-center align-middle">
@@ -1359,7 +1359,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                             onChange={(e) =>
                               handleParticipationChange(record, 'sikap', e.target.value)
                             }
-                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
                           />
                         </td>
 
@@ -1383,14 +1383,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                     onChange={(e) =>
                                       handleKktpChange(record, field, kIdx, count, e.target.value)
                                     }
-                                    className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-sky-50/40 focus:outline-none focus:bg-sky-50/80 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                                    className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
                                   />
                                 </td>
                               ))}
                               {count > 1 && (
                                 <td
                                   title={`Rata-rata TP ${tpIdx + 1}`}
-                                  className="h-9 px-1 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/40 border-r border-slate-200"
+                                  className="h-9 px-1 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/40 group-hover:bg-sky-100/50 border-r border-slate-200 transition-colors"
                                 >
                                   {tpAvg ?? '—'}
                                 </td>
@@ -1400,7 +1400,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                         })}
                         <td
                           data-testid={`rata-formatif-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-sky-950 bg-sky-50/60 border-r border-slate-300"
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-sky-950 bg-sky-50/60 group-hover:bg-sky-100/60 border-r border-slate-300 transition-colors"
                         >
                           {summary.rataFormatif ?? '—'}
                         </td>
@@ -1419,13 +1419,13 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                               onChange={(e) =>
                                 handleSummativeChange(record, field, e.target.value)
                               }
-                              className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-teal-50/40 focus:outline-none focus:bg-teal-50/70 focus:ring-2 focus:ring-inset focus:ring-teal-700"
+                              className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-teal-800 hover:bg-teal-100/70 hover:ring-1 hover:ring-inset hover:ring-teal-400 focus:outline-none focus:bg-teal-50 focus:ring-2 focus:ring-inset focus:ring-teal-700"
                             />
                           </td>
                         ))}
                         <td
                           data-testid={`rata-sumatif-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-teal-950 bg-teal-50/60 border-r border-slate-300"
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-teal-950 bg-teal-50/60 group-hover:bg-teal-100/60 border-r border-slate-300 transition-colors"
                         >
                           {summary.rataSumatif ?? '—'}
                         </td>
@@ -1443,28 +1443,28 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                             onChange={(e) =>
                               handleSummativeChange(record, 'sas', e.target.value)
                             }
-                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 hover:bg-indigo-50/40 focus:outline-none focus:bg-indigo-50/70 focus:ring-2 focus:ring-inset focus:ring-indigo-700"
+                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-indigo-800 hover:bg-indigo-100/70 hover:ring-1 hover:ring-inset hover:ring-indigo-400 focus:outline-none focus:bg-indigo-50 focus:ring-2 focus:ring-inset focus:ring-indigo-700"
                           />
                         </td>
 
                         {/* Nilai Akhir Rapor */}
                         <td
                           data-testid={`nilai-rapor-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-100/80 border-r border-slate-200"
+                          className="h-9 px-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-100/80 group-hover:bg-slate-200/70 border-r border-slate-200 transition-colors"
                         >
                           {summary.nilaiRapor ?? '—'}
                         </td>
                         <td
-                          className={`h-9 px-1 text-center font-semibold bg-slate-100/80 border-r border-slate-200 ${predColor}`}
+                          className={`h-9 px-1 text-center font-semibold bg-slate-100/80 group-hover:bg-slate-200/70 border-r border-slate-200 transition-colors ${predColor}`}
                         >
                           {summary.predikat.kode}
                         </td>
-                        <td className="h-9 px-1 text-center bg-slate-50/70">
+                        <td className="h-9 px-1 text-center bg-slate-50/70 group-hover:bg-sky-50/70 transition-colors">
                           <button
                             type="button"
                             onClick={() => onOpenStudentRapor(student.id)}
                             aria-label={`Lihat rapor ${student.name}`}
-                            className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-800 hover:text-sky-950 hover:bg-sky-100/80 rounded transition-colors whitespace-nowrap shrink-0"
+                            className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium text-sky-800 hover:text-sky-950 hover:bg-sky-100/80 rounded cursor-pointer transition-colors whitespace-nowrap shrink-0"
                           >
                             <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                             PDF

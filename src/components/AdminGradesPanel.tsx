@@ -538,10 +538,10 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                                     !cell.isAssignedToRombel
                                       ? 'bg-slate-100/80 text-slate-400 border-dashed border-slate-200 cursor-not-allowed'
                                       : isEditing
-                                        ? 'bg-sky-800 text-white border-sky-900 font-bold shadow-xs'
+                                        ? 'bg-sky-800 text-white border-sky-900 font-bold shadow-xs cursor-pointer'
                                         : score !== null
-                                          ? pillColor
-                                          : 'bg-white text-slate-400 border-slate-200 hover:bg-sky-50 hover:text-sky-900 hover:border-sky-300'
+                                          ? `${pillColor} cursor-pointer`
+                                          : 'bg-white text-slate-400 border-slate-200 hover:bg-sky-50 hover:text-sky-900 hover:border-sky-300 cursor-pointer'
                                   }`}
                                   title={
                                     cell.isAssignedToRombel

@@ -7,10 +7,30 @@
 }
 
 @layer base {
+  :root,
+  html {
+    color-scheme: light;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+    color-scheme: light;
+  }
+
+  input,
+  textarea {
+    caret-color: #075985;
+  }
+
+  table input:not(:disabled):not(:focus),
+  table button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  table input:not(:disabled):focus {
+    cursor: text;
   }
 
   h1, h2, h3, h4, .font-display {
