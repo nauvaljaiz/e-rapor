@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Download, FileSpreadsheet, Printer, Save, Search } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedCard, AnimatedSection, EASE_SMOOTH } from './MotionPrimitives';
 import type {
   GradingConfig,
@@ -154,6 +155,8 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
         activeNote.predikatEkskul !== savedNote.predikatEkskul),
   );
 
+  const [confirmSaveNoteOpen, setConfirmSaveNoteOpen] = useState(false);
+
   const handleSaveNoteClick = () => {
     if (!activeNote) return;
     const cleanEkskul = activeNote.ekstrakurikuler.trim();
@@ -172,12 +175,18 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       return;
     }
     setNoteError(null);
+    setConfirmSaveNoteOpen(true);
+  };
+
+  const handleConfirmSaveNote = () => {
+    if (!activeNote) return;
     onUpdateNote({
       ...activeNote,
-      ekstrakurikuler: cleanEkskul,
-      predikatEkskul: cleanPredikat,
-      catatanWali: cleanCatatan,
+      ekstrakurikuler: activeNote.ekstrakurikuler.trim(),
+      predikatEkskul: activeNote.predikatEkskul.trim(),
+      catatanWali: activeNote.catatanWali.trim(),
     });
+    setConfirmSaveNoteOpen(false);
     setNoteStatus(`Catatan rapor ${activeStudent?.name || ''} berhasil divalidasi & disimpan.`);
   };
 
@@ -499,6 +508,24 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                 Simpan Catatan Rapor
               </button>
             </div>
+            <ConfirmModal
+              isOpen={confirmSaveNoteOpen}
+              title="Konfirmasi Simpan Catatan Rapor"
+              description={
+                <>
+                  Validasi berhasil. Yakin ingin menyimpan catatan wali kelas &amp; ekstrakurikuler untuk{' '}
+                  <span className="font-semibold text-slate-900">
+                    {activeStudent?.name || 'murid ini'}
+                  </span>
+                  ?
+                </>
+              }
+              variant="success"
+              confirmLabel="Ya, Simpan Catatan"
+              cancelLabel="Batal"
+              onCancel={() => setConfirmSaveNoteOpen(false)}
+              onConfirm={handleConfirmSaveNote}
+            />
           </AnimatedSection>
         )}
 

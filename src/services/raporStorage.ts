@@ -1276,21 +1276,32 @@ export async function ensureCurrentTeacherMember(
   const memberId = sanitizeId(userUidRaw);
   const cleanEmail = (userEmailRaw || '').trim().toLowerCase().slice(0, 120);
   const cleanName = (userDisplayNameRaw || cleanEmail || memberId).trim().slice(0, 100);
+  const memberPath = `schools/${schoolId}/members/${memberId}`;
   const ref = doc(db, 'schools', schoolId, 'members', memberId);
 
-  const snap = await getDoc(ref);
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, memberPath);
+  }
+
   if (!snap.exists()) {
     const role: 'admin' | 'teacher' = isAdmin ? 'admin' : 'teacher';
-    await setDoc(ref, {
-      uid: memberId,
-      ...(cleanEmail ? { email: cleanEmail } : {}),
-      displayName: cleanName,
-      role,
-      assignedSubjectIds: [],
-      assignedRombels: [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await setDoc(ref, {
+        uid: memberId,
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+        displayName: cleanName,
+        role,
+        assignedSubjectIds: [],
+        assignedRombels: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, memberPath);
+    }
     return {
       uid: memberId,
       ...(cleanEmail ? { email: cleanEmail } : {}),
@@ -1783,42 +1794,49 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
   const actorUid = getVerifiedActorUid(schoolId);
   const gradeId = sanitizeId(grade.id);
   const path = `schools/${schoolId}/grades/${gradeId}`;
-  try {
-    const ref = doc(db, 'schools', schoolId, 'grades', gradeId);
-    const snap = await getDoc(ref);
-    const kktpScores = sanitizeKktpScores(grade.kktpScores);
-    const payloadFields: Record<string, unknown> = {
-      sakit: clampAttendanceCount(grade.attendance.sakit),
-      ijin: clampAttendanceCount(grade.attendance.ijin),
-      alfa: clampAttendanceCount(grade.attendance.alfa),
-      keaktifan: clampScore(grade.participation?.keaktifan),
-      sikap: clampScore(grade.participation?.sikap),
-      tp1: clampScore(grade.formative.tp1),
-      tp2: clampScore(grade.formative.tp2),
-      tp3: clampScore(grade.formative.tp3),
-      tp4: clampScore(grade.formative.tp4),
-      tp5: clampScore(grade.formative.tp5),
-      tp6: clampScore(grade.formative.tp6),
-      tp7: clampScore(grade.formative.tp7),
-      tp8: clampScore(grade.formative.tp8),
-      tp9: clampScore(grade.formative.tp9),
-      tp10: clampScore(grade.formative.tp10),
-      ...(kktpScores ? { kktpScores } : {}),
-      slm1: clampScore(grade.summative.slm1),
-      slm2: clampScore(grade.summative.slm2),
-      slm3: clampScore(grade.summative.slm3),
-      slm4: clampScore(grade.summative.slm4),
-      slm5: clampScore(grade.summative.slm5),
-      slm6: clampScore(grade.summative.slm6),
-      slm7: clampScore(grade.summative.slm7),
-      slm8: clampScore(grade.summative.slm8),
-      sas: clampScore(grade.summative.sas),
-      customDescription: (grade.customDescription || '').slice(0, 500),
-      updatedBy: actorUid,
-      updatedAt: serverTimestamp(),
-    };
+  const ref = doc(db, 'schools', schoolId, 'grades', gradeId);
 
-    if (!snap.exists()) {
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  const kktpScores = sanitizeKktpScores(grade.kktpScores);
+  const payloadFields: Record<string, unknown> = {
+    sakit: clampAttendanceCount(grade.attendance.sakit),
+    ijin: clampAttendanceCount(grade.attendance.ijin),
+    alfa: clampAttendanceCount(grade.attendance.alfa),
+    keaktifan: clampScore(grade.participation?.keaktifan),
+    sikap: clampScore(grade.participation?.sikap),
+    tp1: clampScore(grade.formative.tp1),
+    tp2: clampScore(grade.formative.tp2),
+    tp3: clampScore(grade.formative.tp3),
+    tp4: clampScore(grade.formative.tp4),
+    tp5: clampScore(grade.formative.tp5),
+    tp6: clampScore(grade.formative.tp6),
+    tp7: clampScore(grade.formative.tp7),
+    tp8: clampScore(grade.formative.tp8),
+    tp9: clampScore(grade.formative.tp9),
+    tp10: clampScore(grade.formative.tp10),
+    ...(kktpScores ? { kktpScores } : {}),
+    slm1: clampScore(grade.summative.slm1),
+    slm2: clampScore(grade.summative.slm2),
+    slm3: clampScore(grade.summative.slm3),
+    slm4: clampScore(grade.summative.slm4),
+    slm5: clampScore(grade.summative.slm5),
+    slm6: clampScore(grade.summative.slm6),
+    slm7: clampScore(grade.summative.slm7),
+    slm8: clampScore(grade.summative.slm8),
+    sas: clampScore(grade.summative.sas),
+    customDescription: (grade.customDescription || '').slice(0, 500),
+    updatedBy: actorUid,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (!snap.exists()) {
+    try {
       await setDoc(ref, {
         studentId: sanitizeId(grade.studentId),
         rombel: grade.rombel,
@@ -1828,11 +1846,15 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
         authorId: actorUid,
         createdAt: serverTimestamp(),
       });
-    } else {
-      await updateDoc(ref, payloadFields);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+  } else {
+    try {
+      await updateDoc(ref, payloadFields);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   }
 }
 

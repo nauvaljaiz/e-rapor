@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedCard, AnimatedSection } from './MotionPrimitives';
 import type {
   Gender,
@@ -82,6 +83,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [xlsxFileName, setXlsxFileName] = useState<string>('');
   const [xlsxMode, setXlsxMode] = useState<'replace' | 'merge'>('replace');
   const [pendingDeleteStudent, setPendingDeleteStudent] = useState<Student | null>(null);
+  const [pendingUpdateStudent, setPendingUpdateStudent] = useState<Student | null>(null);
+  const [confirmXlsxImportOpen, setConfirmXlsxImportOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [editNis, setEditNis] = useState('');
   const [editNik, setEditNik] = useState('');
@@ -216,10 +219,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       rombel: targetRombel,
     };
 
-    onUpdateStudent(updatedStudent);
+    setEditError(null);
+    setPendingUpdateStudent(updatedStudent);
+  };
+
+  const handleConfirmUpdateStudent = () => {
+    if (!pendingUpdateStudent || !onUpdateStudent) return;
+    onUpdateStudent(pendingUpdateStudent);
+    setStatusMessage(
+      `Data murid ${pendingUpdateStudent.name} (${pendingUpdateStudent.rombel}) berhasil diperbarui.`,
+    );
+    setPendingUpdateStudent(null);
     setEditingStudent(null);
     setEditError(null);
-    setStatusMessage(`Data murid ${cleanName} (${targetRombel}) berhasil diperbarui.`);
   };
 
   const handleCsvImport = () => {
@@ -282,6 +294,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setStatusMessage(
       `${xlsxPreview.students.length} siswa dari ${xlsxPreview.rombels.length} rombel (${xlsxPreview.rombels.join(', ')}) berhasil diimpor dan rombel otomatis disesuaikan.`,
     );
+    setConfirmXlsxImportOpen(false);
     setFormError(null);
     setXlsxPreview(null);
     setXlsxFileName('');
@@ -707,46 +720,73 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             )}
           </AnimatedBanner>
 
-          <AnimatedBanner
-            show={Boolean(pendingDeleteStudent && isAdmin)}
-            bannerKey={`delete-${pendingDeleteStudent?.id || 'none'}`}
-          >
-            {pendingDeleteStudent && (
-              <div
-                role="alertdialog"
-                aria-label="Konfirmasi Hapus Siswa"
-                className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="text-rose-950">
+          <ConfirmModal
+            isOpen={Boolean(pendingUpdateStudent && isAdmin && onUpdateStudent)}
+            title="Konfirmasi Perbarui Data Siswa"
+            description={
+              pendingUpdateStudent ? (
+                <>
+                  Validasi berhasil. Yakin ingin menyimpan perubahan data untuk{' '}
+                  <span className="font-semibold text-slate-900">{pendingUpdateStudent.name}</span>{' '}
+                  (NIS <span className="font-mono">{pendingUpdateStudent.nis}</span> · Kelas{' '}
+                  <span className="font-semibold">{pendingUpdateStudent.rombel}</span>)?
+                </>
+              ) : null
+            }
+            variant="success"
+            confirmLabel="Ya, Simpan Perubahan"
+            cancelLabel="Kembali Edit"
+            onCancel={() => setPendingUpdateStudent(null)}
+            onConfirm={handleConfirmUpdateStudent}
+          />
+
+          <ConfirmModal
+            isOpen={Boolean(pendingDeleteStudent && isAdmin)}
+            title="Konfirmasi Hapus Siswa"
+            description={
+              pendingDeleteStudent ? (
+                <>
                   Yakin ingin menghapus siswa{' '}
-                  <span className="font-bold">{pendingDeleteStudent.name}</span> (NIS{' '}
-                  {pendingDeleteStudent.nis} · Kelas {pendingDeleteStudent.rombel})? Data yang
-                  dihapus tidak dapat dikembalikan.
-                </div>
-                <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteStudent(null)}
-                    className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = pendingDeleteStudent;
-                      setPendingDeleteStudent(null);
-                      onDeleteStudent(target.id);
-                      setStatusMessage(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
-                    }}
-                    className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800"
-                  >
-                    Ya, Hapus Siswa
-                  </button>
-                </div>
-              </div>
-            )}
-          </AnimatedBanner>
+                  <span className="font-semibold text-slate-900">
+                    {pendingDeleteStudent.name}
+                  </span>{' '}
+                  (NIS {pendingDeleteStudent.nis} · Kelas {pendingDeleteStudent.rombel})? Data
+                  yang dihapus tidak dapat dikembalikan.
+                </>
+              ) : null
+            }
+            variant="danger"
+            confirmLabel="Ya, Hapus Siswa"
+            cancelLabel="Batal"
+            onCancel={() => setPendingDeleteStudent(null)}
+            onConfirm={() => {
+              if (!pendingDeleteStudent) return;
+              const target = pendingDeleteStudent;
+              setPendingDeleteStudent(null);
+              onDeleteStudent(target.id);
+              setStatusMessage(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
+            }}
+          />
+
+          <ConfirmModal
+            isOpen={confirmXlsxImportOpen && Boolean(xlsxPreview)}
+            title="Konfirmasi Impor Data Siswa (Excel)"
+            description={
+              xlsxPreview ? (
+                <>
+                  {xlsxMode === 'replace'
+                    ? `Mode Ganti Semua: Seluruh daftar siswa saat ini akan diganti dengan ${xlsxPreview.students.length} siswa dari ${xlsxPreview.rombels.length} rombel (${xlsxPreview.rombels.join(', ')}).`
+                    : `Mode Gabung: Sebanyak ${xlsxPreview.students.length} siswa dari ${xlsxPreview.rombels.length} rombel akan digabungkan ke data sekolah.`}
+                </>
+              ) : null
+            }
+            variant="primary"
+            confirmLabel="Ya, Terapkan Impor"
+            cancelLabel="Batal"
+            confirmTestId="confirm-xlsx-import"
+            onCancel={() => setConfirmXlsxImportOpen(false)}
+            onConfirm={handleConfirmXlsxImport}
+          />
         </AnimatedSection>
 
         {/* Kolom Kanan: Ekspor Rekap Excel, Impor Excel (.XLSX) & Impor CSV */}
@@ -919,8 +959,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        data-testid="confirm-xlsx-import"
-                        onClick={handleConfirmXlsxImport}
+                        data-testid="open-xlsx-import-confirm"
+                        onClick={() => setConfirmXlsxImportOpen(true)}
                         className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
                       >
                         Terapkan Impor ({xlsxPreview.students.length} Siswa)

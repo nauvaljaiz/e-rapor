@@ -652,7 +652,7 @@ function AppShell() {
       }
     }
 
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       localStorage.setItem(getTeacherSetupFlagKey(user.uid), '1');
       try {
         if (!verifiedAdmin && !currentMember) {
@@ -712,7 +712,7 @@ function AppShell() {
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void saveCloudGrade(targetSchoolId, updated).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
@@ -746,22 +746,18 @@ function AppShell() {
       return next;
     });
 
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       setIsSyncingCloud(true);
       try {
         if (!verifiedAdmin && !currentMember) {
-          try {
-            const ensured = await ensureCurrentTeacherMember(
-              targetSchoolId,
-              user.uid,
-              user.email,
-              user.displayName,
-              false,
-            );
-            setCurrentMember(ensured);
-          } catch (memberErr) {
-            console.warn('Gagal memastikan keanggotaan guru sebelum menyimpan nilai:', memberErr);
-          }
+          const ensured = await ensureCurrentTeacherMember(
+            targetSchoolId,
+            user.uid,
+            user.email,
+            user.displayName,
+            false,
+          );
+          setCurrentMember(ensured);
         }
         await saveCloudGradesBatch(targetSchoolId, validRecords);
         setCloudNotice(
@@ -790,7 +786,7 @@ function AppShell() {
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void saveCloudRaporNote(targetSchoolId, note, selectedSemester).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
@@ -841,7 +837,7 @@ function AppShell() {
       setSelectedSubjectId(validForStudent[0].id);
     }
 
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void saveCloudStudent(targetSchoolId, student).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
@@ -863,7 +859,7 @@ function AppShell() {
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void deleteCloudStudent(targetSchoolId, studentId).catch(() => {
         setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
@@ -895,7 +891,7 @@ function AppShell() {
       setSelectedRombel(updated.rombel);
     }
 
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void saveCloudStudent(targetSchoolId, updated).catch(() => {
         setCloudNotice('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
@@ -958,7 +954,7 @@ function AppShell() {
     persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
     setWorkspace(next);
 
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       for (const st of touchedStudents) {
         void saveCloudStudent(targetSchoolId, st).catch(() => {
           setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
@@ -1028,7 +1024,7 @@ function AppShell() {
       setSelectedSubjectId(validForTarget[0].id);
     }
 
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       setIsSyncingCloud(true);
       setCloudNotice(`Menyinkronkan ${nextStudents.length} siswa ke cloud...`);
       try {
@@ -1057,7 +1053,7 @@ function AppShell() {
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void saveCloudSchoolSettings(targetSchoolId, workspace.school, nextConfig).catch(() => {
         setCloudNotice('Pengaturan sekolah hanya dapat disimpan ke cloud oleh Admin/Pemilik Sekolah.');
       });
@@ -1071,7 +1067,7 @@ function AppShell() {
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && user.emailVerified && targetSchoolId) {
+    if (user && isEmailVerified && targetSchoolId) {
       void saveCloudSchoolSettings(targetSchoolId, nextSchool, workspace.config).catch(() => {
         setCloudNotice('Profil sekolah hanya dapat disimpan ke cloud oleh Admin/Pemilik Sekolah.');
       });
@@ -1530,7 +1526,7 @@ function AppShell() {
                 subjects={workspace.subjects}
                 allExistingSubjectIds={workspace.subjects.map((s) => s.id)}
                 availableRombels={schoolRombels}
-                isTeacherSignedIn={Boolean(user && user.emailVerified)}
+                isTeacherSignedIn={isSignedIn}
                 isAdmin={verifiedAdmin || !isSignedIn}
                 currentUserUid={user?.uid}
                 teacherName={currentMember?.displayName || user?.displayName || user?.email}

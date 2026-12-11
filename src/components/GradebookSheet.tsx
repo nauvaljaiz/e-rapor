@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ChevronDown, Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedSection, EASE_SMOOTH } from './MotionPrimitives';
 import type {
   GradeLevel,
@@ -866,35 +867,26 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
         </div>
       </AnimatedBanner>
 
-      <AnimatedBanner show={confirmSaveOpen} bannerKey="gradebook-confirm-save">
-        <div
-          role="dialog"
-          aria-label="Konfirmasi Simpan Nilai"
-          className="bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-[13px]"
-        >
-          <div className="font-medium text-emerald-950 leading-relaxed">
-            Validasi nilai berhasil. Yakin ingin menyimpan <span className="font-bold">{dirtyList.length} perubahan data nilai</span> siswa Kelas {selectedRombel} ({resolvedActiveSubject?.shortName})?
-          </div>
-          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
-            <button
-              type="button"
-              disabled={isSavingGrades}
-              onClick={() => setConfirmSaveOpen(false)}
-              className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              disabled={isSavingGrades}
-              onClick={() => void handleConfirmSaveGrades()}
-              className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
-            >
-              {isSavingGrades ? 'Menyimpan...' : 'Ya, Simpan Nilai'}
-            </button>
-          </div>
-        </div>
-      </AnimatedBanner>
+      <ConfirmModal
+        isOpen={confirmSaveOpen}
+        title="Konfirmasi Simpan Nilai"
+        description={
+          <>
+            Validasi nilai berhasil. Yakin ingin menyimpan{' '}
+            <span className="font-semibold text-slate-900">
+              {dirtyList.length} perubahan data nilai
+            </span>{' '}
+            siswa Kelas <span className="font-semibold">{selectedRombel}</span> (
+            {resolvedActiveSubject?.shortName}) ke cloud?
+          </>
+        }
+        variant="success"
+        confirmLabel="Ya, Simpan Nilai"
+        cancelLabel="Batal"
+        isProcessing={isSavingGrades}
+        onCancel={() => setConfirmSaveOpen(false)}
+        onConfirm={handleConfirmSaveGrades}
+      />
 
       {/* Spreadsheet Gradebook Table */}
       <AnimatedSection

@@ -13,6 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
 import type {
   AdminUserRecord,
@@ -651,38 +652,31 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                 )}
               </div>
             ))}
-            {pendingDeleteAdmin && (
-              <div
-                role="alertdialog"
-                className="px-3.5 py-2.5 bg-rose-50 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <span className="text-rose-950">
-                  Yakin cabut akses Admin untuk <span className="font-bold">{pendingDeleteAdmin.email}</span>?
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteAdmin(null)}
-                    className="px-2.5 py-1 font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const target = pendingDeleteAdmin;
-                      setPendingDeleteAdmin(null);
-                      await onRemoveAdminUser(target.uid);
-                      setAdminFormStatus(`Akses Admin ${target.email} telah dicabut.`);
-                    }}
-                    className="px-2.5 py-1 font-medium text-white bg-rose-700 rounded hover:bg-rose-800"
-                  >
-                    Ya, Cabut
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
+
+          <ConfirmModal
+            isOpen={Boolean(pendingDeleteAdmin)}
+            title="Konfirmasi Cabut Akses Admin"
+            description={
+              pendingDeleteAdmin ? (
+                <>
+                  Yakin ingin mencabut akses Admin untuk{' '}
+                  <span className="font-semibold text-slate-900">{pendingDeleteAdmin.email}</span>?
+                </>
+              ) : null
+            }
+            variant="danger"
+            confirmLabel="Ya, Cabut Akses"
+            cancelLabel="Batal"
+            onCancel={() => setPendingDeleteAdmin(null)}
+            onConfirm={async () => {
+              if (!pendingDeleteAdmin) return;
+              const target = pendingDeleteAdmin;
+              setPendingDeleteAdmin(null);
+              await onRemoveAdminUser(target.uid);
+              setAdminFormStatus(`Akses Admin ${target.email} telah dicabut.`);
+            }}
+          />
 
           <form
             onSubmit={handleAdminSubmit}
@@ -769,11 +763,13 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
   const [draftRecord, setDraftRecord] = useState<StudentSubjectGrade>(cell.record);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorSaved, setEditorSaved] = useState<string | null>(null);
+  const [confirmSaveInline, setConfirmSaveInline] = useState(false);
 
   useEffect(() => {
     setDraftRecord(cell.record);
     setEditorError(null);
     setEditorSaved(null);
+    setConfirmSaveInline(false);
   }, [cell.record]);
 
   const record = draftRecord;
@@ -860,6 +856,11 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
       return;
     }
     setEditorError(null);
+    setConfirmSaveInline(true);
+  };
+
+  const handleConfirmSaveInline = () => {
+    setConfirmSaveInline(false);
     onChange(record);
     setEditorSaved(`Nilai ${student.name} (${cell.subject.code}) berhasil divalidasi & disimpan.`);
   };
@@ -1078,6 +1079,24 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
           Simpan Nilai
         </button>
       </div>
+
+      <ConfirmModal
+        isOpen={confirmSaveInline}
+        title="Konfirmasi Simpan Perubahan Nilai"
+        description={
+          <>
+            Validasi berhasil. Yakin ingin menyimpan perubahan nilai{' '}
+            <span className="font-semibold text-slate-900">{cell.subject.name}</span> untuk{' '}
+            <span className="font-semibold text-slate-900">{student.name}</span> (Kelas{' '}
+            {student.rombel})?
+          </>
+        }
+        variant="success"
+        confirmLabel="Ya, Simpan Nilai"
+        cancelLabel="Batal"
+        onCancel={() => setConfirmSaveInline(false)}
+        onConfirm={handleConfirmSaveInline}
+      />
     </div>
   );
 };

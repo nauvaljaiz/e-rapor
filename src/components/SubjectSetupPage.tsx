@@ -9,6 +9,7 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
 import type {
   GradeLevel,
@@ -686,38 +687,52 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         </div>
       </AnimatedBanner>
 
-      <AnimatedBanner show={Boolean(confirmSaveList)} bannerKey="subject-confirm-save">
-        {confirmSaveList && (
-          <div
-            role="region"
-            aria-label="Konfirmasi simpan mata pelajaran"
-            className="bg-sky-50 border border-sky-300 rounded-xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <span className="text-xs sm:text-[13px] font-semibold text-sky-950 leading-relaxed">
-              Validasi berhasil. Simpan {confirmSaveList.length} mata pelajaran dan sinkronkan ke cloud?
-            </span>
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => setConfirmSaveList(null)}
-                className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0"
-              >
-                Kembali Edit
-              </button>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => void handleConfirmSave()}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Check className="w-4 h-4" aria-hidden="true" />
-                {isSaving ? 'Menyimpan...' : 'Ya, Simpan Mapel'}
-              </button>
-            </div>
-          </div>
-        )}
-      </AnimatedBanner>
+      <ConfirmModal
+        isOpen={Boolean(confirmSaveList)}
+        title="Konfirmasi Simpan Mata Pelajaran"
+        description={
+          confirmSaveList ? (
+            <>
+              Validasi berhasil. Simpan{' '}
+              <span className="font-semibold text-slate-900">
+                {confirmSaveList.length} mata pelajaran
+              </span>{' '}
+              dan sinkronkan ke cloud serta halaman Input Nilai?
+            </>
+          ) : null
+        }
+        variant="success"
+        confirmLabel="Ya, Simpan Mapel"
+        cancelLabel="Kembali Edit"
+        isProcessing={isSaving}
+        onCancel={() => setConfirmSaveList(null)}
+        onConfirm={handleConfirmSave}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteId)}
+        title="Konfirmasi Hapus Mata Pelajaran"
+        description={
+          pendingDeleteId ? (
+            <>
+              Yakin ingin menghapus mata pelajaran{' '}
+              <span className="font-semibold text-slate-900">
+                &quot;{drafts.find((d) => d.id === pendingDeleteId)?.name || 'ini'}&quot;
+              </span>
+              ? Perubahan akan tersinkron setelah Anda menyimpan daftar mapel.
+            </>
+          ) : null
+        }
+        variant="danger"
+        confirmLabel="Ya, Hapus Mapel"
+        cancelLabel="Batal"
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={() => {
+          if (pendingDeleteId) {
+            handleConfirmDeleteSubject(pendingDeleteId);
+          }
+        }}
+      />
 
       {/* Workspace 2 Kolom: Daftar Mapel & Editor Detail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -812,32 +827,6 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
               })
             )}
           </div>
-
-          <AnimatedBanner show={Boolean(pendingDeleteId)} bannerKey={`subject-del-${pendingDeleteId || 'none'}`}>
-            {pendingDeleteId && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs space-y-2.5">
-                <div className="font-semibold text-rose-900">
-                  Yakin hapus mapel &quot;{drafts.find((d) => d.id === pendingDeleteId)?.name || 'ini'}&quot;?
-                </div>
-                <div className="grid grid-cols-2 sm:flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleConfirmDeleteSubject(pendingDeleteId)}
-                    className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-2 sm:py-1.5 font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800 whitespace-nowrap shrink-0"
-                  >
-                    Ya, Hapus Mapel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteId(null)}
-                    className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-2 sm:py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </div>
-            )}
-          </AnimatedBanner>
         </AnimatedSection>
 
         {/* Kolom Kanan: Editor Detail Mata Pelajaran */}

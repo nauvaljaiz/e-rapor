@@ -70,41 +70,37 @@ service cloud.firestore {
       );
     }
 
+    function memberMatchesSubject(m, subjectId) {
+      return ('role' in m && m.role == 'admin') ||
+        ('assignedSubjectIds' in m && m.assignedSubjectIds is list && subjectId in m.assignedSubjectIds);
+    }
+
+    function memberMatchesRombel(m, rombel) {
+      return ('role' in m && m.role == 'admin') ||
+        !('assignedRombels' in m) ||
+        !(m.assignedRombels is list) ||
+        m.assignedRombels.size() == 0 ||
+        rombel in m.assignedRombels;
+    }
+
+    function memberMatchesGrade(m, subjectId, rombel) {
+      return memberMatchesSubject(m, subjectId) && memberMatchesRombel(m, rombel);
+    }
+
     function isTeacherAssignedToSubject(schoolId, subjectId) {
       let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
-      let hasMember = exists(memberPath);
-      let member = hasMember ? get(memberPath).data : {};
-      return hasMember && (
-        ('role' in member && member.role == 'admin') ||
-        ('assignedSubjectIds' in member && subjectId in member.assignedSubjectIds)
-      );
+      return exists(memberPath) && memberMatchesSubject(get(memberPath).data, subjectId);
     }
 
     function isTeacherAssignedToRombel(schoolId, rombel) {
       let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
-      let hasMember = exists(memberPath);
-      let member = hasMember ? get(memberPath).data : {};
-      return hasMember && (
-        ('role' in member && member.role == 'admin') ||
-        !('assignedRombels' in member) ||
-        member.assignedRombels.size() == 0 ||
-        rombel in member.assignedRombels
-      );
-    }
-
-    function hasAnyAssignedSubject(schoolId) {
-      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
-      let hasMember = exists(memberPath);
-      let member = hasMember ? get(memberPath).data : {};
-      return hasMember && (
-        ('role' in member && member.role == 'admin') ||
-        ('assignedSubjectIds' in member && member.assignedSubjectIds.size() > 0)
-      );
+      return exists(memberPath) && memberMatchesRombel(get(memberPath).data, rombel);
     }
 
     function isSubjectAuthor(schoolId, subjectId) {
       let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
       return exists(subjectPath) &&
+        ('authorId' in get(subjectPath).data) &&
         get(subjectPath).data.authorId == request.auth.uid;
     }
 
@@ -112,29 +108,25 @@ service cloud.firestore {
       return isSubjectAuthor(schoolId, subjectId) || isTeacherAssignedToSubject(schoolId, subjectId);
     }
 
-    function canTeacherAccessSubjectGrade(schoolId, subjectId, rombel) {
-      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
-      let hasSubject = exists(subjectPath);
-      let subj = hasSubject ? get(subjectPath).data : {};
-      let rombelOk = !hasSubject || ('rombels' in subj && rombel in subj.rombels);
-      let authorOk = hasSubject && ('authorId' in subj) && subj.authorId == request.auth.uid;
-      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
-      let hasMember = exists(memberPath);
-      let member = hasMember ? get(memberPath).data : {};
-      let memberIsAdmin = 'role' in member && member.role == 'admin';
-      let memberSubjectOk = memberIsAdmin || ('assignedSubjectIds' in member && subjectId in member.assignedSubjectIds);
-      let memberRombelOk = memberIsAdmin || !('assignedRombels' in member) || member.assignedRombels.size() == 0 || rombel in member.assignedRombels;
-      return rombelOk && hasMember && (
-        !isPrimarySchool(schoolId) ||
-        authorOk ||
-        (memberSubjectOk && memberRombelOk)
-      );
-    }
-
     function isSubjectRombelAuthorized(schoolId, subjectId, rombel) {
       let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
       return !exists(subjectPath) ||
-        rombel in get(subjectPath).data.rombels;
+        ('rombels' in get(subjectPath).data &&
+          get(subjectPath).data.rombels is list &&
+          rombel in get(subjectPath).data.rombels);
+    }
+
+    function canTeacherAccessSubjectGrade(schoolId, subjectId, rombel) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      return isSubjectRombelAuthorized(schoolId, subjectId, rombel) && (
+        isSubjectAuthor(schoolId, subjectId) ||
+        (
+          exists(memberPath) && (
+            !isPrimarySchool(schoolId) ||
+            memberMatchesGrade(get(memberPath).data, subjectId, rombel)
+          )
+        )
+      );
     }
 
     // --- Validation Blueprints ---
@@ -565,10 +557,8 @@ service cloud.firestore {
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel) &&
           (
-            isAdmin() ||
-            isSchoolOwner(schoolId) ||
+            ((isAdmin() || isSchoolOwner(schoolId)) && isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel)) ||
             canTeacherAccessSubjectGrade(schoolId, incoming().subjectId, incoming().rombel)
           );
 
@@ -576,11 +566,9 @@ service cloud.firestore {
           isValidId(schoolId) &&
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
-          isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel) &&
           (
-            isAdmin() ||
-            isSchoolOwner(schoolId) ||
-            canTeacherAccessSubjectGrade(schoolId, existing().subjectId, existing().rombel)
+            ((isAdmin() || isSchoolOwner(schoolId)) && isSubjectRombelAuthorized(schoolId, incoming().subjectId, incoming().rombel)) ||
+            (incoming().subjectId == existing().subjectId && incoming().rombel == existing().rombel && canTeacherAccessSubjectGrade(schoolId, existing().subjectId, existing().rombel))
           ) &&
           incoming().authorId == existing().authorId &&
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Building2, PenLine, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedCard } from './MotionPrimitives';
 import type {
   GradingConfig,
@@ -879,84 +880,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </AnimatedBanner>
 
-          {isAdmin && confirmSaveSettings ? (
-            <div className="animate-fade-slide bg-emerald-50 border border-emerald-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <span className="font-medium text-emerald-950 leading-relaxed">
-                Validasi berhasil. Simpan perubahan pengaturan, identitas sekolah, dan tanda tangan rapor?
-              </span>
-              <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setConfirmSaveSettings(false)}
-                  className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmSaveSettings}
-                  className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
-                >
-                  Ya, Simpan Pengaturan
-                </button>
-              </div>
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setConfirmClearLocal(true)}
+                className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Kosongkan Data Lokal
+              </button>
             </div>
-          ) : (
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full sm:w-auto">
-                {confirmClearLocal ? (
-                  <>
-                    <span className="text-slate-700 font-medium">
-                      Kosongkan cache data lokal di perangkat ini?
-                    </span>
-                    <div className="grid grid-cols-2 sm:flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearLocal(false)}
-                        className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                      >
-                        Batal
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmClearLocal(false);
-                          onResetDemoData();
-                          setSettingsStatus(
-                            'Seluruh data lokal pada perangkat ini telah dikosongkan.'
-                          );
-                        }}
-                        className="inline-flex items-center justify-center min-h-[40px] sm:min-h-0 gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800"
-                      >
-                        Ya, Kosongkan
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearLocal(true)}
-                    className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    Kosongkan Data Lokal
-                  </button>
-                )}
-              </div>
 
-              {isAdmin && (
-                <button
-                  type="button"
-                  disabled={!isSettingsDirty}
-                  onClick={handleRequestSaveSettings}
-                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
-                >
-                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                  Simpan Pengaturan
-                </button>
-              )}
-            </div>
-          )}
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={!isSettingsDirty}
+                onClick={handleRequestSaveSettings}
+                className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                Simpan Pengaturan
+              </button>
+            )}
+          </div>
+
+          <ConfirmModal
+            isOpen={Boolean(isAdmin && confirmSaveSettings)}
+            title="Konfirmasi Simpan Pengaturan"
+            description="Validasi berhasil. Yakin ingin menyimpan perubahan pengaturan penilaian, identitas sekolah, dan tanda tangan rapor ke cloud?"
+            variant="success"
+            confirmLabel="Ya, Simpan Pengaturan"
+            cancelLabel="Batal"
+            onCancel={() => setConfirmSaveSettings(false)}
+            onConfirm={handleConfirmSaveSettings}
+          />
+
+          <ConfirmModal
+            isOpen={confirmClearLocal}
+            title="Konfirmasi Kosongkan Data Lokal"
+            description="Yakin ingin mengosongkan cache data lokal pada perangkat ini? Data yang sudah tersimpan di cloud tidak terhapus."
+            variant="danger"
+            confirmLabel="Ya, Kosongkan"
+            cancelLabel="Batal"
+            onCancel={() => setConfirmClearLocal(false)}
+            onConfirm={() => {
+              setConfirmClearLocal(false);
+              onResetDemoData();
+              setSettingsStatus('Seluruh data lokal pada perangkat ini telah dikosongkan.');
+            }}
+          />
         </AnimatedCard>
       </section>
     </div>

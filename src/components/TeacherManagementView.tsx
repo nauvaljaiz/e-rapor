@@ -14,6 +14,7 @@ import {
   UserX,
   Users,
 } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
 import type {
   GradeLevel,
@@ -82,6 +83,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
   const [savingMemberUid, setSavingMemberUid] = useState<string | null>(null);
   const [memberStatus, setMemberStatus] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [pendingSaveMember, setPendingSaveMember] = useState<SchoolMemberRecord | null>(null);
   const [pendingDeleteMember, setPendingDeleteMember] = useState<SchoolMemberRecord | null>(null);
   const [isDeletingMember, setIsDeletingMember] = useState(false);
 
@@ -270,6 +272,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
       setMemberStatus(
         `Tanggung jawab mengajar untuk ${m.displayName} (${draft.subjects.length} mapel) berhasil disimpan ke cloud.`,
       );
+      setPendingSaveMember(null);
     } catch {
       setMemberError(`Gagal menyimpan tanggung jawab mapel untuk ${m.displayName}.`);
     } finally {
@@ -639,36 +642,6 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                       </button>
                     </div>
 
-                    {pendingDeleteMember?.uid === selectedMember.uid && (
-                      <div
-                        role="alertdialog"
-                        className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                      >
-                        <span className="text-rose-950 leading-relaxed">
-                          Yakin ingin menghapus akun guru{' '}
-                          <span className="font-bold">{selectedMember.displayName}</span> dari daftar sekolah?
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={isDeletingMember}
-                            onClick={() => setPendingDeleteMember(null)}
-                            className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isDeletingMember}
-                            onClick={() => void handleConfirmDeleteMember(selectedMember)}
-                            className="px-3 py-1.5 font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800 disabled:opacity-50"
-                          >
-                            {isDeletingMember ? 'Menghapus...' : 'Ya, Hapus Akun'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
                     {/* Info Mapel Buatan Sendiri oleh Guru */}
                     {authoredSubjects.length > 0 && (
                       <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 text-xs text-sky-950 space-y-1">
@@ -885,7 +858,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                         <button
                           type="button"
                           disabled={!dirty || isSaving}
-                          onClick={() => void handleSaveMemberAssignment(selectedMember)}
+                          onClick={() => setPendingSaveMember(selectedMember)}
                           className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${
                             dirty
                               ? 'bg-sky-800 text-white hover:bg-sky-900 shadow-xs'
@@ -908,6 +881,60 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
           </AnimatedSection>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(pendingSaveMember)}
+        title="Konfirmasi Simpan Tanggung Jawab Guru"
+        description={
+          pendingSaveMember ? (
+            <>
+              Yakin ingin menyimpan penugasan{' '}
+              <span className="font-semibold text-slate-900">
+                {getDraftForMember(pendingSaveMember).subjects.length} mata pelajaran
+              </span>{' '}
+              untuk <span className="font-semibold text-slate-900">{pendingSaveMember.displayName}</span>
+              {getDraftForMember(pendingSaveMember).rombels.length > 0
+                ? ` pada ${getDraftForMember(pendingSaveMember).rombels.length} kelas terpilih`
+                : ' (mengikuti kelas masing-masing mapel)'}
+              ?
+            </>
+          ) : null
+        }
+        variant="primary"
+        confirmLabel="Ya, Simpan Tanggung Jawab"
+        cancelLabel="Batal"
+        isProcessing={Boolean(pendingSaveMember && savingMemberUid === pendingSaveMember.uid)}
+        onCancel={() => setPendingSaveMember(null)}
+        onConfirm={async () => {
+          if (pendingSaveMember) {
+            await handleSaveMemberAssignment(pendingSaveMember);
+          }
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteMember)}
+        title="Konfirmasi Hapus Akun Guru"
+        description={
+          pendingDeleteMember ? (
+            <>
+              Yakin ingin menghapus akun guru{' '}
+              <span className="font-semibold text-slate-900">{pendingDeleteMember.displayName}</span>{' '}
+              ({pendingDeleteMember.email || pendingDeleteMember.uid}) dari daftar sekolah?
+            </>
+          ) : null
+        }
+        variant="danger"
+        confirmLabel="Ya, Hapus Akun Guru"
+        cancelLabel="Batal"
+        isProcessing={isDeletingMember}
+        onCancel={() => setPendingDeleteMember(null)}
+        onConfirm={async () => {
+          if (pendingDeleteMember) {
+            await handleConfirmDeleteMember(pendingDeleteMember);
+          }
+        }}
+      />
     </div>
   );
 };
