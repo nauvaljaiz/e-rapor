@@ -30,6 +30,7 @@ import {
 } from '../utils/grading';
 
 type MemberFilter = 'all' | 'unassigned' | 'assigned';
+type DetailSectionTab = 'subjects' | 'rombels';
 
 interface TeacherManagementViewProps {
   currentUserEmail: string;
@@ -76,6 +77,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<MemberFilter>('all');
+  const [detailTab, setDetailTab] = useState<DetailSectionTab>('subjects');
   const [selectedUid, setSelectedUid] = useState<string>('');
   const [memberDrafts, setMemberDrafts] = useState<
     Record<string, { subjects: string[]; rombels: RombelId[] }>
@@ -597,9 +599,9 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
           </AnimatedSection>
 
           {/* Kolom Kanan: Panel Detail Penugasan Guru */}
-          <AnimatedSection delay={0.08} className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-5">
+          <AnimatedSection delay={0.08} className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
             {!selectedMember ? (
-              <div className="py-12 text-center text-xs text-slate-500">
+              <div className="py-10 text-center text-xs text-slate-500">
                 Pilih salah satu akun guru di sebelah kiri untuk mengatur mata pelajaran tanggung jawabnya.
               </div>
             ) : (
@@ -610,24 +612,29 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                 const authoredSubjects = subjects.filter(
                   (s) => s.authorId === selectedMember.uid,
                 );
+                const activeDetailTab: DetailSectionTab =
+                  detailTab === 'rombels' && poolRombels.length > 0 ? 'rombels' : 'subjects';
 
                 return (
                   <>
                     {/* Header Guru Terpilih */}
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-200">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-full bg-sky-800 text-white flex items-center justify-center text-sm font-bold shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-200">
+                      <div className="flex items-center gap-3 min-w-[210px] flex-1">
+                        <div className="w-9 h-9 rounded-full bg-sky-800 text-white flex items-center justify-center text-xs font-bold shrink-0">
                           {getInitials(selectedMember.displayName)}
                         </div>
-                        <div className="min-w-0">
-                          <h3 className="text-base font-bold text-slate-900 truncate">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate leading-snug">
                             {selectedMember.displayName}
                           </h3>
-                          <div className="text-xs text-slate-600 truncate">
-                            {selectedMember.email || 'Email tidak tersedia'}
-                          </div>
-                          <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
-                            <span>UID: {selectedMember.uid}</span>
+                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 mt-0.5">
+                            <span className="truncate max-w-full">
+                              {selectedMember.email || 'Email tidak tersedia'}
+                            </span>
+                            <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
+                            <span className="font-mono text-slate-400 truncate max-w-full">
+                              UID: {selectedMember.uid}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -635,7 +642,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setPendingDeleteMember(selectedMember)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 shrink-0 self-start"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 whitespace-nowrap shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         Hapus Akun Guru
@@ -644,56 +651,105 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
 
                     {/* Info Mapel Buatan Sendiri oleh Guru */}
                     {authoredSubjects.length > 0 && (
-                      <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 text-xs text-sky-950 space-y-1">
-                        <div className="font-semibold flex items-center gap-1.5">
-                          <GraduationCap className="w-4 h-4 text-sky-800" aria-hidden="true" />
-                          Mapel yang Dibuat Sendiri oleh Guru Ini ({authoredSubjects.length})
-                        </div>
-                        <p className="text-[11px] text-sky-900/90 leading-relaxed">
-                          Mapel berikut dibuat langsung oleh akun guru ini dan otomatis dapat diisi nilainya:{' '}
+                      <div className="bg-sky-50/70 border border-sky-200 rounded-lg px-3 py-2 text-[11px] text-sky-950 flex items-start gap-2 leading-snug">
+                        <GraduationCap className="w-3.5 h-3.5 text-sky-800 shrink-0 mt-0.5" aria-hidden="true" />
+                        <div className="min-w-0">
                           <span className="font-semibold">
+                            {authoredSubjects.length} mapel dibuat mandiri:
+                          </span>{' '}
+                          <span className="text-sky-900/90">
                             {authoredSubjects.map((s) => `${s.code} (${s.name})`).join(', ')}
-                          </span>
-                          .
-                        </p>
+                          </span>{' '}
+                          <span className="text-sky-800/80">(otomatis aktif).</span>
+                        </div>
                       </div>
                     )}
 
-                    {/* Bagian 1: Pilih Mata Pelajaran */}
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                            <BookOpen className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
-                            1. Mata Pelajaran Tanggung Jawab ({draft.subjects.length}/{subjects.length})
-                          </h4>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            Pilih mata pelajaran sekolah yang ditugaskan Admin kepada guru ini.
-                          </p>
-                        </div>
+                    {/* Switcher Segmented Tab + Aksi Massal */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div
+                        role="tablist"
+                        aria-label="Bagian penugasan guru"
+                        className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeDetailTab === 'subjects'}
+                          onClick={() => setDetailTab('subjects')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
+                            activeDetailTab === 'subjects'
+                              ? 'bg-white text-sky-900 shadow-xs font-semibold'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Mapel ({draft.subjects.length}/{subjects.length})</span>
+                        </button>
 
-                        {subjects.length > 0 && (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setAllSubjectsForMember(selectedMember, true)}
-                              className="px-2 py-1 text-[11px] font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100"
-                            >
-                              Pilih Semua
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setAllSubjectsForMember(selectedMember, false)}
-                              className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70"
-                            >
-                              Kosongkan
-                            </button>
-                          </div>
+                        {poolRombels.length > 0 && (
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeDetailTab === 'rombels'}
+                            onClick={() => setDetailTab('rombels')}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
+                              activeDetailTab === 'rombels'
+                                ? 'bg-white text-emerald-900 shadow-xs font-semibold'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              Batasi Kelas ({draft.rombels.length === 0 ? 'Semua' : draft.rombels.length})
+                            </span>
+                          </button>
                         )}
                       </div>
 
-                      {subjects.length === 0 ? (
-                        <div className="p-4 border border-dashed border-amber-300 bg-amber-50/50 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      {activeDetailTab === 'subjects' && subjects.length > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAllSubjectsForMember(selectedMember, true)}
+                            className="px-2.5 py-1 text-[11px] font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 whitespace-nowrap"
+                          >
+                            Pilih Semua
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAllSubjectsForMember(selectedMember, false)}
+                            className="px-2.5 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70 whitespace-nowrap"
+                          >
+                            Kosongkan
+                          </button>
+                        </div>
+                      )}
+
+                      {activeDetailTab === 'rombels' && poolRombels.length > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAllRombelsForMember(selectedMember, true)}
+                            className="px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 whitespace-nowrap"
+                          >
+                            Pilih Semua
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAllRombelsForMember(selectedMember, false)}
+                            className="px-2.5 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70 whitespace-nowrap"
+                          >
+                            Ikuti Mapel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Panel Tab Aktif */}
+                    {activeDetailTab === 'subjects' ? (
+                      subjects.length === 0 ? (
+                        <div className="p-4 border border-dashed border-amber-300 bg-amber-50/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                           <span className="text-amber-900">
                             Belum ada mata pelajaran sekolah. Tambahkan mapel dahulu untuk menugaskannya ke guru.
                           </span>
@@ -706,105 +762,74 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                           </button>
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {subjects.map((sub) => {
-                            const checked = draft.subjects.includes(sub.id);
-                            const isSelfAuthored = sub.authorId === selectedMember.uid;
-                            return (
-                              <button
-                                key={sub.id}
-                                type="button"
-                                onClick={() => toggleMemberSubject(selectedMember, sub.id)}
-                                className={`text-left p-2.5 rounded-xl border transition-all flex items-start justify-between gap-2 ${
-                                  checked
-                                    ? 'bg-sky-800 text-white border-sky-800 shadow-xs'
-                                    : 'bg-white text-slate-800 border-slate-200 hover:border-sky-400 hover:bg-sky-50/40'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
-                                        checked
-                                          ? 'bg-sky-900/70 text-sky-100'
-                                          : 'bg-slate-100 text-slate-700'
-                                      }`}
-                                    >
-                                      {sub.code}
-                                    </span>
-                                    <span className="text-xs font-semibold truncate">
-                                      {sub.shortName || sub.name}
-                                    </span>
-                                  </div>
-                                  <div
-                                    className={`text-[10px] mt-1 truncate ${
-                                      checked ? 'text-sky-100' : 'text-slate-500'
-                                    }`}
-                                  >
-                                    {formatSubjectRombelsSummary(sub, poolRombels)}
-                                    {isSelfAuthored ? ' · Buatan guru ini' : ''}
-                                  </div>
-                                </div>
-                                <span
-                                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 border ${
+                        <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
+                          <div className="-mb-px grid grid-cols-1 sm:grid-cols-2 max-h-[300px] overflow-y-auto">
+                            {subjects.map((sub) => {
+                              const checked = draft.subjects.includes(sub.id);
+                              const isSelfAuthored = sub.authorId === selectedMember.uid;
+                              const rombelSummary = formatSubjectRombelsSummary(sub, poolRombels);
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => toggleMemberSubject(selectedMember, sub.id)}
+                                  title={`${sub.code} — ${sub.name} (${rombelSummary})`}
+                                  className={`text-left px-3 py-2 flex items-center justify-between gap-2.5 border-b border-slate-200/80 sm:odd:border-r sm:odd:border-slate-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-700 ${
                                     checked
-                                      ? 'bg-white text-sky-800 border-white'
-                                      : 'bg-slate-50 border-slate-300 text-transparent'
+                                      ? 'bg-sky-50/90 text-slate-900'
+                                      : 'bg-white text-slate-800 hover:bg-slate-50'
                                   }`}
                                 >
-                                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Bagian 2: Pembatasan Kelas / Rombel (Dikelompokkan per Tingkat) */}
-                    {poolRombels.length > 0 && (
-                      <div className="space-y-2.5 pt-2 border-t border-slate-200">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                              <Layers className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                              2. Batasi Kelas / Rombel (Opsional)
-                            </h4>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {draft.rombels.length === 0
-                                ? 'Saat ini kosong: mencakup semua kelas pada masing-masing mapel yang ditugaskan.'
-                                : `Dibatasi hanya pada ${draft.rombels.length} kelas terpilih (${draft.rombels.slice().sort(compareRombelIds).join(', ')}).`}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setAllRombelsForMember(selectedMember, true)}
-                              className="px-2 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100"
-                            >
-                              Pilih Semua
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setAllRombelsForMember(selectedMember, false)}
-                              className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70"
-                            >
-                              Ikuti Mapel (Kosongkan)
-                            </button>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className={`font-mono text-[11px] font-bold shrink-0 ${
+                                          checked ? 'text-sky-900' : 'text-slate-600'
+                                        }`}
+                                      >
+                                        {sub.code}
+                                      </span>
+                                      <span className="text-xs font-semibold truncate">
+                                        {sub.shortName || sub.name}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 truncate mt-0.5 tabular-nums">
+                                      {rombelSummary}
+                                      {isSelfAuthored ? ' · Buatan guru ini' : ''}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                      checked
+                                        ? 'bg-sky-800 text-white border-sky-800'
+                                        : 'bg-white border-slate-300 text-transparent'
+                                    }`}
+                                  >
+                                    <Check className="w-3 h-3" aria-hidden="true" />
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      )
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[11px] text-slate-500">
+                          {draft.rombels.length === 0
+                            ? 'Saat ini kosong: mencakup semua kelas pada masing-masing mapel yang ditugaskan.'
+                            : `Dibatasi pada ${draft.rombels.length} kelas terpilih: ${draft.rombels.slice().sort(compareRombelIds).join(', ')}.`}
+                        </p>
+                        <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 max-h-[272px] overflow-y-auto bg-white">
                           {groupedRombels.map(({ grade, rombels }) => (
                             <div
                               key={grade}
-                              className="bg-slate-50/70 border border-slate-200 rounded-lg p-2.5 space-y-1.5"
+                              className="px-3 py-2 flex flex-wrap sm:flex-nowrap items-center gap-2.5"
                             >
-                              <div className="text-[11px] font-semibold text-slate-600">
-                                Tingkat Kelas {grade}
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
+                              <span className="w-16 shrink-0 text-xs font-semibold text-slate-600 tabular-nums">
+                                Kelas {grade}
+                              </span>
+                              <div className="flex flex-wrap gap-1.5 flex-1">
                                 {rombels.map((r) => {
                                   const checked = draft.rombels.includes(r);
                                   return (
@@ -812,7 +837,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                                       key={r}
                                       type="button"
                                       onClick={() => toggleMemberRombel(selectedMember, r)}
-                                      className={`px-2.5 py-1 text-xs font-mono rounded-md border transition-colors ${
+                                      className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors ${
                                         checked
                                           ? 'bg-emerald-700 text-white border-emerald-700 font-semibold'
                                           : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
@@ -830,7 +855,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                     )}
 
                     {/* Action Bar Simpan / Batalkan */}
-                    <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="pt-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="text-xs">
                         {dirty ? (
                           <span className="font-medium text-amber-800">
@@ -838,7 +863,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                           </span>
                         ) : (
                           <span className="text-slate-500">
-                            Semua penugasan guru ini sudah tersinkron dengan cloud.
+                            Tersinkron dengan cloud.
                           </span>
                         )}
                       </div>
@@ -849,7 +874,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                             type="button"
                             disabled={isSaving}
                             onClick={() => resetMemberDraft(selectedMember.uid)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                           >
                             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                             Batalkan
@@ -859,7 +884,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                           type="button"
                           disabled={!dirty || isSaving}
                           onClick={() => setPendingSaveMember(selectedMember)}
-                          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                             dirty
                               ? 'bg-sky-800 text-white hover:bg-sky-900 shadow-xs'
                               : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-default'

@@ -1053,40 +1053,57 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Perbandingan Mata Pelajaran */}
             <AnimatedSection
               delay={0.18}
-              className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+              className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-4 space-y-3"
             >
-              <div>
-                <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
-                  Perbandingan per Mata Pelajaran
-                </h3>
-                <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5">
-                  Klik baris mata pelajaran untuk memfokuskan seluruh metrik ke mapel tersebut.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                      Perbandingan per Mata Pelajaran
+                    </h3>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      ({report.subjectBreakdown.length} mapel)
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Klik baris untuk memfokuskan metrik ke mapel tersebut.
+                  </p>
+                </div>
+
+                {subjectFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setSubjectFilter('ALL')}
+                    className="px-2.5 py-1 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 whitespace-nowrap shrink-0"
+                  >
+                    Tampilkan Semua
+                  </button>
+                )}
               </div>
 
-              <div className="border border-slate-200 rounded-lg overflow-x-auto">
-                <table className="w-full min-w-[600px] border-collapse text-xs">
-                  <thead className="bg-slate-100 border-b border-slate-200">
+              <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[300px] overflow-y-auto">
+                <table className="w-full min-w-[560px] border-collapse text-xs">
+                  <thead className="bg-slate-100 border-b border-slate-200 sticky top-0 z-10">
                     <tr>
-                      <th className="px-3 py-2.5 text-left font-semibold text-slate-700">
+                      <th className="px-3 py-2 text-left font-semibold text-slate-700">
                         Mata Pelajaran
                       </th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-slate-700">
+                      <th className="px-2.5 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                         Dinilai
                       </th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-slate-700">
+                      <th className="px-2.5 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                         Rata-rata
                       </th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-slate-700">
+                      <th className="px-2.5 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                         Median
                       </th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-slate-700">
+                      <th className="px-2.5 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                         Min–Maks
                       </th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-slate-700">
+                      <th className="px-2.5 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                         σ
                       </th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-slate-700">
+                      <th className="px-3 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                         Ketuntasan
                       </th>
                     </tr>
@@ -1097,39 +1114,45 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       return (
                         <tr
                           key={row.subjectId}
+                          title={`Guru: ${row.teacherName} · ${row.rombelCount} rombel`}
                           onClick={() =>
                             setSubjectFilter((prev) =>
                               prev === row.subjectId ? 'ALL' : row.subjectId,
                             )
                           }
                           className={`cursor-pointer transition-colors ${
-                            isFocused ? 'bg-sky-50/80' : 'hover:bg-slate-50'
+                            isFocused ? 'bg-sky-50/90' : 'hover:bg-slate-50'
                           }`}
                         >
-                          <td className="px-3 py-2.5">
-                            <div className="font-semibold text-slate-900">
-                              {row.code} · {row.name}
-                            </div>
-                            <div className="text-slate-500 mt-0.5">
-                              Guru: {row.teacherName} · {row.rombelCount} rombel
+                          <td className="px-3 py-2 max-w-[200px] sm:max-w-[285px]">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono text-[11px] font-bold text-sky-900 shrink-0">
+                                {row.code}
+                              </span>
+                              <span className="font-medium text-slate-900 truncate">
+                                {row.name}
+                              </span>
+                              <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                · {row.rombelCount} Kls
+                              </span>
                             </div>
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                          <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                             {row.gradedCount}/{row.totalStudents}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900">
+                          <td className="px-2.5 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                             {formatScore(row.average)}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                          <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                             {formatScore(row.median)}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                          <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                             {row.min !== null && row.max !== null ? `${row.min}–${row.max}` : '—'}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                          <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                             {formatScore(row.stdDev)}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                          <td className="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                             {row.passRate !== null ? (
                               <span
                                 className={`font-semibold ${
