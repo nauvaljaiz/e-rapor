@@ -1986,6 +1986,10 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
 
   const kktpScores = sanitizeKktpScores(grade.kktpScores);
   const payloadFields: Record<string, unknown> = {
+    studentId: sanitizeId(grade.studentId),
+    rombel: grade.rombel,
+    subjectId: sanitizeSubjectId(grade.subjectId),
+    semester: grade.semester,
     sakit: clampAttendanceCount(grade.attendance.sakit),
     ijin: clampAttendanceCount(grade.attendance.ijin),
     alfa: clampAttendanceCount(grade.attendance.alfa),
@@ -2019,10 +2023,6 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
   if (!snap.exists()) {
     try {
       await setDoc(ref, {
-        studentId: sanitizeId(grade.studentId),
-        rombel: grade.rombel,
-        subjectId: sanitizeSubjectId(grade.subjectId),
-        semester: grade.semester,
         ...payloadFields,
         authorId: actorUid,
         createdAt: serverTimestamp(),

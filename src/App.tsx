@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Menu, X } from 'lucide-react';
+import { LogOut, Menu, X } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -1263,6 +1263,13 @@ function AppShell() {
         ? `Keluar (${user.displayName?.split(' ')[0] || 'Guru'})`
         : 'Masuk Akun Guru';
 
+  const userInitials = (() => {
+    const raw = (currentMember?.displayName || user?.displayName || user?.email || 'GR').trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return raw.slice(0, 2).toUpperCase();
+  })();
+
   const assistantContext: AssistantContext = {
     screen:
       authGateState === 'login'
@@ -1317,9 +1324,9 @@ function AppShell() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Desktop 3-Zone Top Bar (lg+) with Hamburger Menu for Tablet & Mobile (<lg) */}
-      <header className="no-print relative z-40 bg-white border-b border-slate-200">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Single-element brand wordmark */}
+      <header className="no-print sticky top-0 z-40 bg-white/85 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 xl:gap-6">
+          {/* Zone 1: Bespoke geometric crest + brand wordmark */}
           <a
             href="#top"
             onClick={(e) => {
@@ -1327,15 +1334,49 @@ function AppShell() {
               setActiveTab('gradebook');
               setIsMobileMenuOpen(false);
             }}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="group inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700"
           >
-            e-Rapor SD
+            <span className="w-8 h-8 rounded-xl bg-sky-900 text-white inline-flex items-center justify-center shadow-xs ring-1 ring-sky-950/10 transition-transform duration-200 group-hover:scale-[1.03] shrink-0">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className="w-4 h-4"
+              >
+                <path
+                  d="M4.5 6.25C4.5 5.28 5.28 4.5 6.25 4.5H11V19.5H6.25C5.28 19.5 4.5 18.72 4.5 17.75V6.25Z"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M19.5 6.25C19.5 5.28 18.72 4.5 17.75 4.5H13V19.5H17.75C18.72 19.5 19.5 18.72 19.5 17.75V6.25Z"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M15.25 9.25H17.25M15.25 12.75H17.25"
+                  stroke="#7dd3fc"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+            <span className="flex flex-col leading-none">
+              <span className="font-display text-[15px] sm:text-base font-bold tracking-tight text-slate-900">
+                e-Rapor SD
+              </span>
+              <span className="block lg:hidden xl:block text-[10px] font-medium tracking-wide text-slate-500 mt-0.5">
+                Kurikulum Merdeka
+              </span>
+            </span>
           </a>
 
-          {/* Zone 2: Clean single-line text nav tabs (desktop lg+) */}
+          {/* Zone 2: Floating segmented navigation rail (desktop lg+) */}
           <nav
             aria-label="Navigasi Utama"
-            className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium"
+            className="hidden lg:flex items-center gap-0.5 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl overflow-x-auto max-w-full"
           >
             {navTabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -1344,34 +1385,44 @@ function AppShell() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative py-5 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative px-2 xl:px-3.5 py-1.5 rounded-lg text-xs xl:text-[13px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                     isActive
-                      ? 'text-sky-900 font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'text-sky-950 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900 font-medium'
                   }`}
                 >
-                  {tab.label}
                   {isActive && (
                     <motion.span
                       layoutId="desktop-nav-indicator"
                       transition={TAB_INDICATOR_SPRING}
-                      className="absolute inset-x-0 bottom-0 h-0.5 bg-sky-800 rounded-full"
+                      className="absolute inset-0 bg-white rounded-lg shadow-xs border border-slate-200/80"
                     />
                   )}
+                  <span className="relative z-10">{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action (desktop lg+) */}
+          {/* Zone 3: Refined account control (desktop lg+) */}
           <div className="hidden lg:flex items-center shrink-0">
             <button
               type="button"
               onClick={handleGoogleAuth}
               disabled={isAuthenticating}
-              className="px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 disabled:opacity-60 ${
+                user
+                  ? 'pl-1.5 pr-3 py-1.5 text-slate-700 bg-slate-50/90 border border-slate-200/90 hover:bg-white hover:border-slate-300 hover:text-slate-900'
+                  : 'px-3.5 py-2 text-white bg-sky-800 hover:bg-sky-900 shadow-xs'
+              }`}
             >
-              {authButtonLabel}
+              {user && (
+                <span className="w-6 h-6 rounded-lg bg-sky-900 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                  {userInitials}
+                </span>
+              )}
+              <span>{authButtonLabel}</span>
+              {user && <LogOut className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />}
             </button>
           </div>
 
@@ -1383,7 +1434,7 @@ function AppShell() {
             aria-controls="mobile-hamburger-menu"
             data-testid="hamburger-menu-button"
             onClick={() => setIsMobileMenuOpen((prev) => !prev)}
-            className="lg:hidden inline-flex items-center justify-center w-11 h-11 -mr-1.5 rounded-lg text-slate-700 hover:text-slate-900 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700"
+            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200/90 bg-slate-50/80 text-slate-700 hover:text-slate-900 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 shrink-0"
           >
             {isMobileMenuOpen ? (
               <X className="w-5 h-5" aria-hidden="true" />
