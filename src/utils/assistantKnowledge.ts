@@ -37,17 +37,6 @@ export interface AssistantQuickPrompt {
   question: string;
 }
 
-export interface AssistantChatTurn {
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-export interface AssistantApiResponse {
-  reply: string;
-  suggestedActions: AssistantSuggestedAction[];
-  followUpQuestions: string[];
-}
-
 export const TAB_LABELS: Record<AssistantTabId, string> = {
   gradebook: 'Input Nilai',
   analytics: 'Analisis Nilai',

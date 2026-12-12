@@ -40,6 +40,7 @@ import {
   ensureCloudSchoolDoc,
   ensureCurrentTeacherMember,
   ensureSingleSchoolMigratedForAdmin,
+  formatCloudErrorMessage,
   getLocalWorkspaceOwnerUid,
   listCloudAdmins,
   listSchoolMembers,
@@ -1073,31 +1074,26 @@ function AppShell() {
     }
   };
 
-  const handleUpdateConfig = (nextConfig: GradingConfig) => {
+  const handleSaveSettings = async (
+    nextSchool: SchoolProfile,
+    nextConfig: GradingConfig,
+  ) => {
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     setWorkspace((prev) => {
-      const next = { ...prev, config: nextConfig };
+      const next = { ...prev, school: nextSchool, config: nextConfig };
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudSchoolSettings(targetSchoolId, workspace.school, nextConfig).catch(() => {
-        setCloudNotice('Pengaturan sekolah hanya dapat disimpan ke cloud oleh Admin/Pemilik Sekolah.');
-      });
-    }
-  };
 
-  const handleUpdateSchool = (nextSchool: SchoolProfile) => {
-    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    setWorkspace((prev) => {
-      const next = { ...prev, school: nextSchool };
-      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
-      return next;
-    });
     if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudSchoolSettings(targetSchoolId, nextSchool, workspace.config).catch(() => {
-        setCloudNotice('Profil sekolah hanya dapat disimpan ke cloud oleh Admin/Pemilik Sekolah.');
-      });
+      try {
+        await saveCloudSchoolSettings(targetSchoolId, nextSchool, nextConfig);
+        setCloudNotice(null);
+      } catch (error) {
+        const message = `Pengaturan sekolah gagal disimpan ke cloud: ${formatCloudErrorMessage(error)}`;
+        setCloudNotice(message);
+        throw error;
+      }
     }
   };
 
@@ -1715,8 +1711,7 @@ function AppShell() {
                 school={workspace.school}
                 selectedRombel={selectedRombel}
                 onChangeRombel={handleChangeRombel}
-                onUpdateConfig={handleUpdateConfig}
-                onUpdateSchool={handleUpdateSchool}
+                onSaveSettings={handleSaveSettings}
                 onOpenSubjectModal={() => setActiveTab('subjects')}
                 onResetDemoData={handleResetDemo}
                 onResetAllSchoolData={handleResetAllSchoolData}

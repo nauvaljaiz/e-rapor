@@ -26,8 +26,7 @@ interface SettingsViewProps {
   school: SchoolProfile;
   selectedRombel: RombelId;
   onChangeRombel: (rombel: RombelId) => void;
-  onUpdateConfig: (next: GradingConfig) => void;
-  onUpdateSchool: (next: SchoolProfile) => void;
+  onSaveSettings: (nextSchool: SchoolProfile, nextConfig: GradingConfig) => Promise<void>;
   onOpenSubjectModal: () => void;
   onResetDemoData: () => void;
   onResetAllSchoolData: () => Promise<ResetSchoolDataResult>;
@@ -48,8 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   school,
   selectedRombel,
   onChangeRombel,
-  onUpdateConfig,
-  onUpdateSchool,
+  onSaveSettings,
   onOpenSubjectModal,
   onResetDemoData,
   onResetAllSchoolData,
@@ -67,6 +65,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsStatus, setSettingsStatus] = useState<string | null>(null);
   const [confirmSaveSettings, setConfirmSaveSettings] = useState(false);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [confirmResetCloud, setConfirmResetCloud] = useState(false);
   const [resetPhrase, setResetPhrase] = useState('');
   const [resetSchoolName, setResetSchoolName] = useState('');
@@ -177,16 +176,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setConfirmSaveSettings(true);
   };
 
-  const handleConfirmSaveSettings = () => {
-    onUpdateConfig(configDraft);
-    onUpdateSchool({
-      ...schoolDraft,
-      schoolName: schoolDraft.schoolName.trim(),
-      academicYear: schoolDraft.academicYear.trim(),
-    });
-    setConfirmSaveSettings(false);
+  const handleConfirmSaveSettings = async () => {
+    setIsSavingSettings(true);
     setSettingsError(null);
-    setSettingsStatus('Pengaturan penilaian dan profil sekolah berhasil disimpan.');
+    try {
+      await onSaveSettings(
+        {
+          ...schoolDraft,
+          schoolName: schoolDraft.schoolName.trim(),
+          academicYear: schoolDraft.academicYear.trim(),
+        },
+        configDraft,
+      );
+      setConfirmSaveSettings(false);
+      setSettingsStatus('Pengaturan penilaian dan profil sekolah berhasil disimpan.');
+    } catch (error) {
+      setSettingsError(
+        `Pengaturan gagal disimpan: ${formatCloudErrorMessage(error)}`,
+      );
+    } finally {
+      setIsSavingSettings(false);
+    }
   };
 
   return (
@@ -974,6 +984,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             variant="success"
             confirmLabel="Ya, Simpan Pengaturan"
             cancelLabel="Batal"
+            isProcessing={isSavingSettings}
             onCancel={() => setConfirmSaveSettings(false)}
             onConfirm={handleConfirmSaveSettings}
           />

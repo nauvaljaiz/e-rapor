@@ -1,6 +1,6 @@
 {
   "name": "e-Rapor SD Kurikulum Merdeka",
-  "description": "Aplikasi pengelolaan absensi, asesmen formatif, sumatif, nilai akhir rapor otomatis, dan cetak rapor PDF untuk siswa Sekolah Dasar kelas 1A–6D.",
+  "description": "Aplikasi pengelolaan absensi, asesmen formatif, sumatif, nilai akhir rapor otomatis, cetak rapor PDF, dan panduan statis untuk guru Sekolah Dasar kelas 1A–6D.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

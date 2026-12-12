@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  AlertCircle,
   ArrowUp,
   ArrowUpRight,
   BookOpenCheck,
   ChevronRight,
-  Loader2,
   MessageCircleQuestion,
   Mic,
   MicOff,
@@ -16,12 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { EASE_SMOOTH } from './MotionPrimitives';
-import { sendAssistantChatMessage } from '../services/assistantClient';
+import { getStaticAssistantResponse } from '../utils/assistantStatic';
 import {
   getContextualQuickPrompts,
   stripMarkdownForSpeech,
   TAB_LABELS,
-  type AssistantChatTurn,
   type AssistantContext,
   type AssistantSuggestedAction,
   type AssistantTabId,
@@ -214,16 +211,11 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
   const [largeText, setLargeText] = useState<boolean>(() => loadLargeTextPref());
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [inputValue, setInputValue] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isSlowLoading, setIsSlowLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
   const speechSupported =
@@ -248,7 +240,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isLoading, isOpen]);
+  }, [messages, isOpen]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -290,19 +282,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isLoading) {
-      setIsSlowLoading(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setIsSlowLoading(true);
-    }, 5000);
-    return () => window.clearTimeout(timer);
-  }, [isLoading]);
-
-  useEffect(() => {
     return () => {
-      abortControllerRef.current?.abort();
       stopSpeaking();
       recognitionRef.current?.stop();
     };
@@ -372,71 +352,37 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
     }
   };
 
-  const sendQuestion = async (rawQuestion: string, appendUserMessage = true) => {
+  const sendQuestion = (rawQuestion: string) => {
     const cleanQuestion = rawQuestion.trim();
-    if (!cleanQuestion || isLoading) return;
+    if (!cleanQuestion) return;
 
     stopSpeaking();
-    setErrorMessage(null);
-    setLastFailedQuestion(null);
 
     const userTurn: ChatMessageItem = {
       id: `user-${Date.now()}`,
       role: 'user',
       content: cleanQuestion,
     };
-
-    const nextMessages = appendUserMessage ? [...messages, userTurn] : messages;
-    if (appendUserMessage) {
-      setMessages(nextMessages);
-      setInputValue('');
-    }
-
-    const turnsForApi: AssistantChatTurn[] = nextMessages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    setIsLoading(true);
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    try {
-      const data = await sendAssistantChatMessage(turnsForApi, context, controller.signal);
-      const assistantMessage: ChatMessageItem = {
-        id: `assistant-${Date.now()}`,
-        role: 'assistant',
-        content: data.reply,
-        actions: data.suggestedActions,
-        followUpQuestions: data.followUpQuestions,
-      };
-      setMessages((prev) => [...prev, assistantMessage]);
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') return;
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Maaf, Asisten sedang mengalami kendala. Silakan coba lagi.';
-      setErrorMessage(msg);
-      setLastFailedQuestion(cleanQuestion);
-    } finally {
-      setIsLoading(false);
-    }
+    const data = getStaticAssistantResponse(cleanQuestion, context);
+    const assistantMessage: ChatMessageItem = {
+      id: `assistant-${Date.now()}`,
+      role: 'assistant',
+      content: data.reply,
+      actions: data.suggestedActions,
+      followUpQuestions: data.followUpQuestions,
+    };
+    setMessages((prev) => [...prev, userTurn, assistantMessage]);
+    setInputValue('');
   };
 
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
-    void sendQuestion(inputValue, true);
+    sendQuestion(inputValue);
   };
 
   const handleResetChat = () => {
-    abortControllerRef.current?.abort();
     stopSpeaking();
     setMessages([]);
-    setErrorMessage(null);
-    setLastFailedQuestion(null);
-    setIsLoading(false);
     textareaRef.current?.focus();
   };
 
@@ -501,7 +447,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     Asisten e-Rapor
                   </h2>
                   <p className="text-xs text-slate-500 leading-tight truncate mt-0.5">
-                    {contextLocationLabel}
+                    {contextLocationLabel} · Panduan bawaan
                   </p>
                 </div>
               </div>
@@ -592,7 +538,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                         <button
                           key={prompt.id}
                           type="button"
-                          onClick={() => void sendQuestion(prompt.question, true)}
+                          onClick={() => sendQuestion(prompt.question)}
                           className={`group w-full text-left px-4 py-3 min-h-[48px] bg-white border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/40 rounded-xl text-slate-800 font-medium transition-all flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${
                             largeText ? 'text-[15.5px] leading-snug' : 'text-[13.5px] leading-snug'
                           }`}
@@ -695,7 +641,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
 
                           {/* Follow-up Question Suggestions on Latest Reply */}
                           {isLatestAssistant &&
-                            !isLoading &&
                             msg.followUpQuestions &&
                             msg.followUpQuestions.length > 0 && (
                               <div className="pt-2 space-y-1.5">
@@ -707,7 +652,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                                     <button
                                       key={qIdx}
                                       type="button"
-                                      onClick={() => void sendQuestion(q, true)}
+                                      onClick={() => sendQuestion(q)}
                                       className={`group w-full text-left px-3.5 py-2.5 min-h-[42px] rounded-xl bg-slate-50/85 hover:bg-sky-50/60 border border-slate-200/80 hover:border-sky-300 text-slate-800 font-medium transition-colors flex items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${
                                         largeText ? 'text-[14.5px]' : 'text-[13px]'
                                       }`}
@@ -727,50 +672,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     );
                   })}
                 </>
-              )}
-
-              {/* Loading Indicator */}
-              {isLoading && (
-                <div
-                  role="status"
-                  className="bg-white border border-slate-200/90 rounded-2xl rounded-tl-md px-4 py-3.5 flex items-center gap-3 text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,0.03)]"
-                >
-                  <Loader2 className="w-4 h-4 text-sky-800 animate-spin shrink-0" aria-hidden="true" />
-                  <span className={largeText ? 'text-[15.5px]' : 'text-[13.5px]'}>
-                    {isSlowLoading
-                      ? 'Sedang merangkai langkah lengkap, mohon tunggu sebentar...'
-                      : 'Menyiapkan panduan untuk Bapak/Ibu...'}
-                  </span>
-                </div>
-              )}
-
-              {/* Error Banner with Retry */}
-              {errorMessage && (
-                <div
-                  role="alert"
-                  className="bg-rose-50/90 border border-rose-200 rounded-2xl px-4 py-3.5 space-y-2.5 text-rose-900"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
-                    <p
-                      className={
-                        largeText ? 'text-[15.5px] leading-relaxed' : 'text-[13.5px] leading-relaxed'
-                      }
-                    >
-                      {errorMessage}
-                    </p>
-                  </div>
-                  {lastFailedQuestion && (
-                    <button
-                      type="button"
-                      onClick={() => void sendQuestion(lastFailedQuestion, false)}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-700"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Coba Lagi</span>
-                    </button>
-                  )}
-                </div>
               )}
 
               <div ref={messagesEndRef} />
@@ -794,11 +695,10 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      void sendQuestion(inputValue, true);
+                      sendQuestion(inputValue);
                     }
                   }}
                   placeholder="Tulis pertanyaan di sini..."
-                  disabled={isLoading}
                   className={`flex-1 min-w-0 min-h-[40px] max-h-[112px] py-2 pl-2.5 pr-1 bg-transparent border-0 text-slate-900 placeholder:text-slate-400 resize-none leading-snug focus:outline-none disabled:opacity-60 ${
                     largeText ? 'text-[16px]' : 'text-base sm:text-[14px]'
                   }`}
@@ -808,7 +708,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleVoiceInput}
-                    disabled={isLoading}
                     aria-label={isListening ? 'Hentikan rekam suara' : 'Bicara untuk mengetik'}
                     title={isListening ? 'Sedang mendengarkan...' : 'Bicara langsung'}
                     className={`inline-flex items-center justify-center w-10 h-10 rounded-xl transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${
@@ -827,7 +726,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
 
                 <button
                   type="submit"
-                  disabled={!inputValue.trim() || isLoading}
+                  disabled={!inputValue.trim()}
                   aria-label="Kirim pertanyaan"
                   title="Kirim"
                   data-testid="assistant-send-button"

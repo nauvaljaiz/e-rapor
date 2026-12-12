@@ -388,6 +388,110 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     });
   };
 
+  const handleGradeTablePaste = (event: React.ClipboardEvent<HTMLTableElement>) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-grade-entry')) return;
+
+    const text = event.clipboardData.getData('text/plain');
+    if (!/[\t\r\n]/.test(text)) return;
+    event.preventDefault();
+
+    const values = text.split(/\r\n|\n|\r/).map((line) => line.split('\t'));
+    if (
+      values.length > 1 &&
+      values[values.length - 1].length === 1 &&
+      values[values.length - 1][0] === ''
+    ) {
+      values.pop();
+    }
+
+    const bodyRows = Array.from(event.currentTarget.querySelectorAll('tbody tr'));
+    const startRow = bodyRows.indexOf(input.closest('tr') as HTMLTableRowElement);
+    if (startRow < 0) return;
+    const startColumn = Array.from(
+      bodyRows[startRow].querySelectorAll<HTMLInputElement>('[data-grade-entry]'),
+    ).indexOf(input);
+    if (startColumn < 0) return;
+
+    const updatedRecords = new Map<string, StudentSubjectGrade>();
+    let pastedCount = 0;
+    for (let rowOffset = 0; rowOffset < values.length; rowOffset += 1) {
+      const targetRow = bodyRows[startRow + rowOffset];
+      const rowModel = rowModels[startRow + rowOffset];
+      if (!targetRow || !rowModel) break;
+      const inputs = Array.from(
+        targetRow.querySelectorAll<HTMLInputElement>('[data-grade-entry]'),
+      );
+
+      for (let columnOffset = 0; columnOffset < values[rowOffset].length; columnOffset += 1) {
+        const targetInput = inputs[startColumn + columnOffset];
+        if (!targetInput) continue;
+
+        const raw = values[rowOffset][columnOffset].trim();
+        const [group, field, indexText, countText] = (
+          targetInput.dataset.gradeField || ''
+        ).split(':');
+        const isAttendance = group === 'attendance';
+        const value = raw === '' ? null : Number(raw);
+        const max = isAttendance ? 365 : 100;
+        if (value !== null && (!Number.isInteger(value) || value < 0 || value > max)) {
+          setValidationError(
+            `${targetInput.getAttribute('aria-label') || 'Nilai'} harus berupa bilangan bulat antara 0 sampai ${max}.`,
+          );
+          return;
+        }
+
+        const record = updatedRecords.get(rowModel.record.id) || rowModel.record;
+        let updated = record;
+        if (
+          group === 'attendance' &&
+          (field === 'sakit' || field === 'ijin' || field === 'alfa')
+        ) {
+          updated = {
+            ...record,
+            attendance: { ...record.attendance, [field]: value ?? 0 },
+          };
+        } else if (
+          group === 'participation' &&
+          (field === 'keaktifan' || field === 'sikap')
+        ) {
+          updated = {
+            ...record,
+            participation: {
+              ...(record.participation || { keaktifan: null, sikap: null }),
+              [field]: value,
+            },
+          };
+        } else if (group === 'formative' && /^tp\d+$/.test(field)) {
+          const scores = applyKktpScoreUpdate(
+            record,
+            field as `tp${number}`,
+            Number(indexText),
+            Number(countText),
+            value,
+          );
+          updated = { ...record, formative: scores.formative, kktpScores: scores.kktpScores };
+        } else if (group === 'summative' && (field === 'sas' || /^slm\d+$/.test(field))) {
+          updated = {
+            ...record,
+            summative: { ...record.summative, [field]: value },
+          };
+        } else {
+          continue;
+        }
+
+        updatedRecords.set(updated.id, updated);
+        pastedCount += 1;
+      }
+    }
+
+    if (pastedCount === 0) return;
+    setValidationError(null);
+    setConfirmSaveOpen(false);
+    setDraftGrades((prev) => ({ ...prev, ...Object.fromEntries(updatedRecords) }));
+    setFeedbackMessage(`Berhasil menempelkan ${pastedCount} nilai dari Excel.`);
+  };
+
   const handleGradeTableKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-grade-entry')) return;
@@ -1061,6 +1165,9 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 <span className="hidden md:inline text-slate-400">
                   Panah / Enter untuk pindah sel
                 </span>
+                <span className="hidden md:inline text-slate-400">
+                  Tempel dari Excel untuk mengisi banyak sel
+                </span>
               </div>
             </div>
 
@@ -1068,6 +1175,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               <table
                 ref={gradeTableRef}
                 onKeyDown={handleGradeTableKeyDown}
+                onPaste={handleGradeTablePaste}
                 className="w-full border-collapse text-xs"
               >
                 <thead>
@@ -1305,6 +1413,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                               <input
                                 type="number"
                                 data-grade-entry
+                                data-grade-field={`attendance:${field}`}
                                 min={0}
                                 max={config.hariEfektif}
                                 value={record.attendance[field]}
@@ -1336,6 +1445,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                           <input
                             type="number"
                             data-grade-entry
+                            data-grade-field="participation:keaktifan"
                             min={0}
                             max={100}
                             placeholder="-"
@@ -1351,6 +1461,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                           <input
                             type="number"
                             data-grade-entry
+                            data-grade-field="participation:sikap"
                             min={0}
                             max={100}
                             placeholder="-"
@@ -1375,6 +1486,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                   <input
                                     type="number"
                                     data-grade-entry
+                                    data-grade-field={`formative:${field}:${kIdx}:${count}`}
                                     min={0}
                                     max={100}
                                     placeholder="-"
@@ -1411,6 +1523,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                             <input
                               type="number"
                               data-grade-entry
+                              data-grade-field={`summative:${field}`}
                               min={0}
                               max={100}
                               placeholder="-"
@@ -1435,6 +1548,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                           <input
                             type="number"
                             data-grade-entry
+                            data-grade-field="summative:sas"
                             min={0}
                             max={100}
                             placeholder="-"

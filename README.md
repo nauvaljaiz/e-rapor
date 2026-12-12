@@ -1,20 +1,25 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# e-Rapor SD Kurikulum Merdeka
 
-# Run and deploy your AI Studio app
+Aplikasi pengelolaan siswa, mata pelajaran, asesmen, nilai rapor, analisis capaian, dan cetak rapor untuk Sekolah Dasar.
 
-This contains everything you need to run your app locally.
+## Menjalankan secara lokal
 
-View your app in AI Studio: https://ai.studio/apps/ddae1984-7aca-4364-97c5-053f6bc96fc1
+**Prasyarat:** Node.js
 
-## Run Locally
+1. Pasang dependensi:
+   ```sh
+   npm install
+   ```
+2. Salin `.env.example` menjadi `.env` jika ingin mengatur `APP_URL`.
+3. Jalankan aplikasi:
+   ```sh
+   npm run dev
+   ```
 
-**Prerequisites:**  Node.js
+Asisten Guru memakai panduan dan jawaban statis yang disertakan di aplikasi. Asisten tidak membutuhkan kunci API atau koneksi ke layanan AI.
 
+## Build
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```sh
+npm run build
+```

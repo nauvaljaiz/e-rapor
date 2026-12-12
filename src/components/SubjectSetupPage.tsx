@@ -37,6 +37,7 @@ import {
   resolveAutoTeacherName,
   saveRememberedTeacherName,
 } from '../utils/teacherName';
+import { capitalizeSubjectName } from '../utils/subjectName';
 
 interface SubjectSetupPageProps {
   subjects: SubjectInfo[];
@@ -521,7 +522,6 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const seenNames = new Set<string>();
     for (let i = 0; i < drafts.length; i++) {
       const item = drafts[i];
       const trimmedName = item.name.trim();
@@ -530,13 +530,6 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         setFormError(`Nama mata pelajaran ke-${i + 1} wajib diisi.`);
         return;
       }
-      const lowerName = trimmedName.toLowerCase();
-      if (seenNames.has(lowerName)) {
-        setSelectedId(item.id);
-        setFormError(`Nama mata pelajaran "${trimmedName}" duplikat. Gunakan nama yang berbeda.`);
-        return;
-      }
-      seenNames.add(lowerName);
       if (!item.code.trim()) {
         setSelectedId(item.id);
         setFormError(`Kode mata pelajaran "${trimmedName}" wajib diisi.`);
@@ -551,7 +544,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     }
 
     const normalized: SubjectInfo[] = drafts.map((item, idx) => {
-      const cleanName = item.name.trim().slice(0, 100);
+      const cleanName = capitalizeSubjectName(item.name.trim()).slice(0, 100);
       const cleanCode = (item.code.trim() || buildShortCode(cleanName, idx))
         .toUpperCase()
         .slice(0, 16);
@@ -937,7 +930,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                       type="text"
                       value={activeDraft.name}
                       onChange={(e) => {
-                        const val = e.target.value;
+                        const val = capitalizeSubjectName(e.target.value);
                         updateActiveDraft((prev) => ({
                           ...prev,
                           name: val,
