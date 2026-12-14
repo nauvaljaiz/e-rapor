@@ -40,7 +40,6 @@ import {
   ensureCloudSchoolDoc,
   ensureCurrentTeacherMember,
   ensureSingleSchoolMigratedForAdmin,
-  formatCloudErrorMessage,
   getLocalWorkspaceOwnerUid,
   listCloudAdmins,
   listSchoolMembers,
@@ -97,6 +96,10 @@ import {
 } from './utils/grading';
 
 type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'teachers' | 'admin';
+
+function isAdminOnlyTab(tab: ActiveTab): boolean {
+  return tab === 'students' || tab === 'settings' || tab === 'teachers' || tab === 'admin';
+}
 
 function persistLocalWorkspaceForSession(
   next: RaporWorkspaceState,
@@ -216,7 +219,7 @@ function AppShell() {
         setSchoolMembers([]);
         setIsRefreshingMembers(false);
         setCloudNotice(null);
-        setActiveTab((prev) => (prev === 'admin' || prev === 'teachers' ? 'gradebook' : prev));
+        setActiveTab((prev) => (isAdminOnlyTab(prev) ? 'gradebook' : prev));
       }
     });
     return unsubscribe;
@@ -244,6 +247,13 @@ function AppShell() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileMenuOpen]);
+
+  useEffect(() => {
+    if (!verifiedAdmin && isAdminOnlyTab(activeTab)) {
+      setActiveTab('gradebook');
+      setIsMobileMenuOpen(false);
+    }
+  }, [verifiedAdmin, activeTab]);
 
   const loadSingleSchoolWorkspace = async (
     currentUser: User,
@@ -825,6 +835,7 @@ function AppShell() {
     student: Student,
     initialAttendance?: { sakit: number; ijin: number; alfa: number },
   ) => {
+    if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const prevRombels = getSchoolRombelsFromStudents(workspace.students);
     const nextStudents = sortStudentsAlphabetically([...workspace.students, student]);
@@ -878,6 +889,7 @@ function AppShell() {
   };
 
   const handleDeleteStudent = (studentId: string) => {
+    if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
@@ -895,6 +907,7 @@ function AppShell() {
   };
 
   const handleUpdateStudent = (updated: Student) => {
+    if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const prevRombels = getSchoolRombelsFromStudents(workspace.students);
     const nextStudents = sortStudentsAlphabetically(
@@ -932,6 +945,7 @@ function AppShell() {
   };
 
   const handleImportCsvRows = (rombel: RombelId, rows: ParsedCsvRow[]) => {
+    if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const nextStudents = [...workspace.students];
     const nextGrades = { ...workspace.grades };
@@ -1000,7 +1014,7 @@ function AppShell() {
     importedStudents: Student[],
     mode: 'replace' | 'merge',
   ) => {
-    if (importedStudents.length === 0) return;
+    if (!verifiedAdmin || importedStudents.length === 0) return;
 
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const prevSchoolRombels = getSchoolRombelsFromStudents(workspace.students);
@@ -1074,30 +1088,38 @@ function AppShell() {
     }
   };
 
-  const handleSaveSettings = async (
-    nextSchool: SchoolProfile,
-    nextConfig: GradingConfig,
-  ) => {
+  const handleUpdateConfig = (nextConfig: GradingConfig) => {
+    if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     setWorkspace((prev) => {
-      const next = { ...prev, school: nextSchool, config: nextConfig };
+      const next = { ...prev, config: nextConfig };
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-
     if (user && isEmailVerified && targetSchoolId) {
-      try {
-        await saveCloudSchoolSettings(targetSchoolId, nextSchool, nextConfig);
-        setCloudNotice(null);
-      } catch (error) {
-        const message = `Pengaturan sekolah gagal disimpan ke cloud: ${formatCloudErrorMessage(error)}`;
-        setCloudNotice(message);
-        throw error;
-      }
+      void saveCloudSchoolSettings(targetSchoolId, workspace.school, nextConfig).catch(() => {
+        setCloudNotice('Pengaturan sekolah hanya dapat disimpan ke cloud oleh Admin Sekolah.');
+      });
+    }
+  };
+
+  const handleUpdateSchool = (nextSchool: SchoolProfile) => {
+    if (!verifiedAdmin) return;
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    setWorkspace((prev) => {
+      const next = { ...prev, school: nextSchool };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+      return next;
+    });
+    if (user && isEmailVerified && targetSchoolId) {
+      void saveCloudSchoolSettings(targetSchoolId, nextSchool, workspace.config).catch(() => {
+        setCloudNotice('Profil sekolah hanya dapat disimpan ke cloud oleh Admin Sekolah.');
+      });
     }
   };
 
   const handleResetDemo = () => {
+    if (!verifiedAdmin) return;
     const fresh = resetLocalWorkspace();
     setWorkspace(fresh);
     setSelectedRombel('');
@@ -1246,10 +1268,10 @@ function AppShell() {
     { id: 'analytics', label: 'Analisis Nilai' },
     { id: 'subjects', label: 'Atur Mapel' },
     { id: 'rapor', label: 'Rapor PDF' },
-    { id: 'students', label: 'Siswa' },
-    { id: 'settings', label: 'Pengaturan' },
     ...(verifiedAdmin
       ? [
+          { id: 'students' as const, label: 'Siswa' },
+          { id: 'settings' as const, label: 'Pengaturan' },
           { id: 'teachers' as const, label: 'Kelola Guru' },
           { id: 'admin' as const, label: 'Panel Admin' },
         ]
@@ -1287,14 +1309,19 @@ function AppShell() {
     selectedSemester,
     studentCount: workspace.students.length,
     subjectCount: visibleSubjects.length,
+    userId: authGateState === 'authenticated' ? user?.uid : undefined,
   };
 
-  const handleAssistantNavigateTab = (targetTab: AssistantTabId) => {
-    if ((targetTab === 'teachers' || targetTab === 'admin') && !verifiedAdmin) {
+  const navigateTab = (targetTab: ActiveTab) => {
+    if (isAdminOnlyTab(targetTab) && !verifiedAdmin) {
       return;
     }
     setActiveTab(targetTab);
     setIsMobileMenuOpen(false);
+  };
+
+  const handleAssistantNavigateTab = (targetTab: AssistantTabId) => {
+    navigateTab(targetTab);
   };
 
   if (authGateState === 'loading') {
@@ -1384,7 +1411,7 @@ function AppShell() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => navigateTab(tab.id)}
                   className={`relative px-2 xl:px-3.5 py-1.5 rounded-lg text-xs xl:text-[13px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                     isActive
                       ? 'text-sky-950 font-semibold'
@@ -1476,10 +1503,7 @@ function AppShell() {
                         <button
                           key={tab.id}
                           type="button"
-                          onClick={() => {
-                            setActiveTab(tab.id);
-                            setIsMobileMenuOpen(false);
-                          }}
+                          onClick={() => navigateTab(tab.id)}
                           className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-left text-sm flex items-center justify-between transition-colors ${
                             isActive
                               ? 'bg-sky-50 text-sky-900 font-semibold'
@@ -1666,8 +1690,8 @@ function AppShell() {
                   setSelectedStudentId(studentId);
                   setActiveTab('rapor');
                 }}
-                onOpenSubjectModal={() => setActiveTab('subjects')}
-                onOpenSettings={() => setActiveTab('students')}
+                onOpenSubjectModal={() => navigateTab('subjects')}
+                onOpenSettings={() => navigateTab('students')}
                 isAdmin={verifiedAdmin || !isSignedIn}
                 isSignedIn={isSignedIn}
                 currentMember={isSignedIn ? currentMember : null}
@@ -1694,9 +1718,9 @@ function AppShell() {
                     setSelectedRombel(targetStudent.rombel);
                   }
                   setSelectedStudentId(studentId);
-                  setActiveTab('rapor');
+                  navigateTab('rapor');
                 }}
-                onNavigateTab={(tab) => setActiveTab(tab)}
+                onNavigateTab={(tab) => navigateTab(tab)}
               />
             )}
 
@@ -1709,7 +1733,7 @@ function AppShell() {
                 isAdmin={verifiedAdmin || !isSignedIn}
                 currentUserUid={user?.uid}
                 teacherName={currentMember?.displayName || user?.displayName || user?.email}
-                onBackToGradebook={() => setActiveTab('gradebook')}
+                onBackToGradebook={() => navigateTab('gradebook')}
                 onSaveSubjects={handleSaveSubjects}
               />
             )}
@@ -1732,7 +1756,7 @@ function AppShell() {
               />
             )}
 
-            {activeTab === 'students' && (
+            {activeTab === 'students' && verifiedAdmin && user && (
               <StudentsView
                 students={workspace.students}
                 subjects={workspace.subjects}
@@ -1749,11 +1773,11 @@ function AppShell() {
                 onDeleteStudent={handleDeleteStudent}
                 onImportCsvRows={handleImportCsvRows}
                 onImportXlsxStudents={handleImportXlsxStudents}
-                isAdmin={verifiedAdmin || !isSignedIn}
+                isAdmin={verifiedAdmin}
               />
             )}
 
-            {activeTab === 'settings' && (
+            {activeTab === 'settings' && verifiedAdmin && user && (
               <SettingsView
                 students={workspace.students}
                 subjects={workspace.subjects}
@@ -1762,11 +1786,12 @@ function AppShell() {
                 school={workspace.school}
                 selectedRombel={selectedRombel}
                 onChangeRombel={handleChangeRombel}
-                onSaveSettings={handleSaveSettings}
-                onOpenSubjectModal={() => setActiveTab('subjects')}
+                onUpdateConfig={handleUpdateConfig}
+                onUpdateSchool={handleUpdateSchool}
+                onOpenSubjectModal={() => navigateTab('subjects')}
                 onResetDemoData={handleResetDemo}
                 onResetAllSchoolData={handleResetAllSchoolData}
-                isAdmin={verifiedAdmin || !isSignedIn}
+                isAdmin={verifiedAdmin}
                 canResetCloudData={verifiedAdmin}
                 currentUserUid={user?.uid}
                 currentUserEmail={user?.email}

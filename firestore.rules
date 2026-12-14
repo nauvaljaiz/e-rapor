@@ -91,6 +91,13 @@ service cloud.firestore {
       );
     }
 
+    function isSchoolAdminOrCustomOwner(schoolId) {
+      return isVerified() && (
+        isAdmin() ||
+        (!isPrimarySchool(schoolId) && isSchoolOwner(schoolId))
+      );
+    }
+
     function isEmailInviteOwner(emailVal) {
       return 'email' in request.auth.token &&
         request.auth.token.email is string &&
@@ -365,11 +372,13 @@ service cloud.firestore {
       (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 100)) &&
       (!('shortName' in data) || (data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40)) &&
       (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() <= 100)) &&
+      (!('kkm' in data) || (data.kkm is int && data.kkm >= 0 && data.kkm <= 100)) &&
       (!('rombels' in data) || (data.rombels is list && data.rombels.size() <= 60 && (data.rombels.size() == 0 || isValidRombel(data.rombels[0])))) &&
       (!('tpCount' in data) || (data.tpCount is int && data.tpCount >= 1 && data.tpCount <= 10)) &&
       (!('slmCount' in data) || (data.slmCount is int && data.slmCount >= 0 && data.slmCount <= 8)) &&
       (!('tpLabels' in data) || (data.tpLabels is list && data.tpLabels.size() <= 10 && (data.tpLabels.size() == 0 || data.tpLabels[0] is string))) &&
       (!('tpKktpCounts' in data) || (data.tpKktpCounts is list && data.tpKktpCounts.size() <= 10 && (data.tpKktpCounts.size() == 0 || (data.tpKktpCounts[0] is int && data.tpKktpCounts[0] >= 1 && data.tpKktpCounts[0] <= 8)))) &&
+      (!('tpKktpLabels' in data) || (data.tpKktpLabels is map && data.tpKktpLabels.size() <= 10 && data.tpKktpLabels.keys().hasOnly(['tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10']))) &&
       (!('gradeConfigs' in data) || (data.gradeConfigs is map && data.gradeConfigs.size() <= 6 && data.gradeConfigs.keys().hasOnly(['1', '2', '3', '4', '5', '6']))) &&
       (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000)) &&
       (!('authorId' in data) || isValidId(data.authorId)) &&
@@ -385,8 +394,8 @@ service cloud.firestore {
         'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'code', 'name', 'shortName', 'teacherName', 'rombels',
-        'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'gradeConfigs', 'sortOrder',
+        'code', 'name', 'shortName', 'teacherName', 'kkm', 'rombels',
+        'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'tpKktpLabels', 'gradeConfigs', 'sortOrder',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
       isValidSubjectConfigCore(data);
@@ -399,11 +408,13 @@ service cloud.firestore {
       (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 100)) &&
       (!('shortName' in data) || (data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40)) &&
       (!('teacherName' in data) || data.teacherName == null || (data.teacherName is string && data.teacherName.size() <= 100)) &&
+      (!('kkm' in data) || (data.kkm is number && data.kkm >= 0 && data.kkm <= 100)) &&
       (!('rombels' in data) || data.rombels == null || (data.rombels is list && data.rombels.size() <= 60 && (data.rombels.size() == 0 || isValidRombel(data.rombels[0])))) &&
       (!('tpCount' in data) || (data.tpCount is number && data.tpCount >= 1 && data.tpCount <= 10)) &&
       (!('slmCount' in data) || (data.slmCount is number && data.slmCount >= 0 && data.slmCount <= 8)) &&
       (!('tpLabels' in data) || data.tpLabels == null || (data.tpLabels is list && data.tpLabels.size() <= 10 && (data.tpLabels.size() == 0 || data.tpLabels[0] is string))) &&
       (!('tpKktpCounts' in data) || data.tpKktpCounts == null || (data.tpKktpCounts is list && data.tpKktpCounts.size() <= 10 && (data.tpKktpCounts.size() == 0 || (data.tpKktpCounts[0] is number && data.tpKktpCounts[0] >= 1 && data.tpKktpCounts[0] <= 8)))) &&
+      (!('tpKktpLabels' in data) || data.tpKktpLabels == null || (data.tpKktpLabels is map && data.tpKktpLabels.size() <= 10 && data.tpKktpLabels.keys().hasOnly(['tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10']))) &&
       (!('gradeConfigs' in data) || data.gradeConfigs == null || (data.gradeConfigs is map && data.gradeConfigs.size() <= 6 && data.gradeConfigs.keys().hasOnly(['1', '2', '3', '4', '5', '6']))) &&
       (!('sortOrder' in data) || data.sortOrder == null || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000)) &&
       (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
@@ -483,14 +494,14 @@ service cloud.firestore {
       allow create: if isVerified() &&
         isValidId(schoolId) &&
         isValidSchool(incoming()) &&
-        (incoming().ownerId == request.auth.uid || isAdmin()) &&
+        ((!isPrimarySchool(schoolId) && incoming().ownerId == request.auth.uid) || isAdmin()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isVerified() &&
         isValidId(schoolId) &&
         isValidSchoolUpdate(incoming()) &&
-        canAccessSchool(schoolId) &&
+        isSchoolAdminOrCustomOwner(schoolId) &&
         (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId) &&
         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&
@@ -574,7 +585,7 @@ service cloud.firestore {
           isValidId(schoolId) &&
           isValidId(studentId) &&
           isValidStudent(incoming()) &&
-          canAccessSchool(schoolId) &&
+          isSchoolAdminOrCustomOwner(schoolId) &&
           incoming().authorId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
@@ -583,7 +594,7 @@ service cloud.firestore {
           isValidId(schoolId) &&
           isValidId(studentId) &&
           isValidStudentUpdate(incoming()) &&
-          canAccessSchool(schoolId) &&
+          isSchoolAdminOrCustomOwner(schoolId) &&
           (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
           (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
@@ -592,7 +603,7 @@ service cloud.firestore {
             'nis', 'nik', 'name', 'gender', 'rombel', 'updatedBy', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidId(studentId) && canAccessSchool(schoolId);
+        allow delete: if isValidId(schoolId) && isValidId(studentId) && isSchoolAdminOrCustomOwner(schoolId);
       }
 
       match /subjects/{subjectId} {
@@ -618,8 +629,8 @@ service cloud.firestore {
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'code', 'name', 'shortName', 'teacherName', 'rombels',
-            'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'gradeConfigs', 'sortOrder', 'updatedBy', 'updatedAt'
+            'code', 'name', 'shortName', 'teacherName', 'kkm', 'rombels',
+            'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'tpKktpLabels', 'gradeConfigs', 'sortOrder', 'updatedBy', 'updatedAt'
           ]);
 
         allow delete: if isValidId(schoolId) && isValidSubjectId(subjectId) && canAccessSchool(schoolId);

@@ -72,6 +72,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .app-card {
   transition:
     border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),

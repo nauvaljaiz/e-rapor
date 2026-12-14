@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BarChart3,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Filter,
   Save,
   Search,
@@ -32,6 +34,7 @@ import {
   clampScore,
   computeGradeSummary,
   getEffectiveAdminRombels,
+  getKktpLabelForTp,
   getKktpScoresForTp,
   getSlmKeys,
   getSubjectsForRombel,
@@ -95,11 +98,56 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
 
   const [pendingDeleteAdmin, setPendingDeleteAdmin] = useState<AdminUserRecord | null>(null);
+  const rombelScrollRef = useRef<HTMLDivElement | null>(null);
+  const [rombelScrollState, setRombelScrollState] = useState({
+    canLeft: false,
+    canRight: false,
+  });
 
   const allRombels = useMemo(
     () => getEffectiveAdminRombels(students, subjects),
     [students, subjects],
   );
+
+  const updateRombelScrollIndicators = useCallback(() => {
+    const el = rombelScrollRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    const nextLeft = el.scrollLeft > 2;
+    const nextRight = maxScroll - el.scrollLeft > 2;
+    setRombelScrollState((prev) =>
+      prev.canLeft === nextLeft && prev.canRight === nextRight
+        ? prev
+        : { canLeft: nextLeft, canRight: nextRight },
+    );
+  }, []);
+
+  useEffect(() => {
+    updateRombelScrollIndicators();
+    const el = rombelScrollRef.current;
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && el
+        ? new ResizeObserver(() => updateRombelScrollIndicators())
+        : null;
+    if (resizeObserver && el) {
+      resizeObserver.observe(el);
+    }
+    window.addEventListener('resize', updateRombelScrollIndicators);
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', updateRombelScrollIndicators);
+    };
+  }, [allRombels, updateRombelScrollIndicators]);
+
+  const scrollRombelChips = (direction: 'left' | 'right') => {
+    const el = rombelScrollRef.current;
+    if (!el) return;
+    const step = Math.max(140, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({
+      left: direction === 'left' ? -step : step,
+      behavior: 'smooth',
+    });
+  };
 
   const displayedSubjects = useMemo(
     () => (rombelFilter === 'ALL' ? subjects : getSubjectsForRombel(rombelFilter, subjects)),
@@ -305,40 +353,86 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
         </div>
 
         {/* Filter Bar: Chip Rombel + Pencarian */}
-        <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mr-1 shrink-0">
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 shrink-0">
               <Filter className="w-3.5 h-3.5" aria-hidden="true" />
               Kelas:
             </span>
-            <button
-              type="button"
-              onClick={() => setRombelFilter('ALL')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
-                rombelFilter === 'ALL'
-                  ? 'bg-sky-800 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              Semua ({allRombels.length})
-            </button>
-            {allRombels.map((r) => {
-              const active = rombelFilter === r;
-              return (
+
+            {(rombelScrollState.canLeft || rombelScrollState.canRight) && (
+              <button
+                type="button"
+                onClick={() => scrollRombelChips('left')}
+                disabled={!rombelScrollState.canLeft}
+                aria-label="Geser daftar kelas ke kiri"
+                className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-default disabled:hover:bg-white transition-colors shrink-0"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            <div className="relative flex-1 min-w-0">
+              <div
+                ref={rombelScrollRef}
+                onScroll={updateRombelScrollIndicators}
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth py-0.5"
+              >
                 <button
-                  key={r}
                   type="button"
-                  onClick={() => setRombelFilter(r)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold whitespace-nowrap transition-colors shrink-0 ${
-                    active
+                  onClick={() => setRombelFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
+                    rombelFilter === 'ALL'
                       ? 'bg-sky-800 text-white shadow-xs'
                       : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  {r}
+                  Semua ({allRombels.length})
                 </button>
-              );
-            })}
+                {allRombels.map((r) => {
+                  const active = rombelFilter === r;
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRombelFilter(r)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold whitespace-nowrap transition-colors shrink-0 ${
+                        active
+                          ? 'bg-sky-800 text-white shadow-xs'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-0 left-0 w-7 bg-gradient-to-r from-slate-50 via-slate-50/85 to-transparent transition-opacity duration-150 ${
+                  rombelScrollState.canLeft ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-slate-50 via-slate-50/85 to-transparent transition-opacity duration-150 ${
+                  rombelScrollState.canRight ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+            </div>
+
+            {(rombelScrollState.canLeft || rombelScrollState.canRight) && (
+              <button
+                type="button"
+                onClick={() => scrollRombelChips('right')}
+                disabled={!rombelScrollState.canRight}
+                aria-label="Geser daftar kelas ke kanan"
+                className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-default disabled:hover:bg-white transition-colors shrink-0"
+              >
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="relative w-full lg:w-64 shrink-0">
@@ -978,23 +1072,34 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
                     )}
                   </div>
                   <div className="grid grid-cols-4 gap-1.5">
-                    {kktpVals.map((val, kIdx) => (
-                      <div key={kIdx}>
-                        <label className="block text-[10px] text-slate-500 mb-0.5">
-                          KKTP {kIdx + 1}
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          placeholder="-"
-                          value={val ?? ''}
-                          aria-label={`TP ${idx + 1} KKTP ${kIdx + 1} - ${student.name}`}
-                          onChange={(e) => updateKktp(field, kIdx, count, e.target.value)}
-                          className="w-full h-7 px-1 text-center font-mono tabular-nums text-xs bg-white border border-slate-300 rounded"
-                        />
-                      </div>
-                    ))}
+                    {kktpVals.map((val, kIdx) => {
+                      const kktpDesc = getKktpLabelForTp(resolved, idx, kIdx);
+                      return (
+                        <div key={kIdx}>
+                          <label
+                            title={kktpDesc || undefined}
+                            className="block text-[10px] text-slate-500 mb-0.5 truncate"
+                          >
+                            {kktpDesc ? `K${kIdx + 1}: ${kktpDesc}` : `KKTP ${kIdx + 1}`}
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            placeholder="-"
+                            value={val ?? ''}
+                            title={kktpDesc || undefined}
+                            aria-label={
+                              kktpDesc
+                                ? `TP ${idx + 1} KKTP ${kIdx + 1} (${kktpDesc}) - ${student.name}`
+                                : `TP ${idx + 1} KKTP ${kIdx + 1} - ${student.name}`
+                            }
+                            onChange={(e) => updateKktp(field, kIdx, count, e.target.value)}
+                            className="w-full h-7 px-1 text-center font-mono tabular-nums text-xs bg-white border border-slate-300 rounded"
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );

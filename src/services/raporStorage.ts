@@ -38,12 +38,14 @@ import {
   clampAttendanceCount,
   clampScore,
   clampSlmCount,
+  clampSubjectKkm,
   clampTpCount,
   DEFAULT_GRADING_CONFIG,
   DEFAULT_SCHOOL_PROFILE,
   getEffectiveRombelsForSubject,
   isValidRombelId,
   normalizeTpKktpCounts,
+  normalizeTpKktpLabels,
   sortStudentsAlphabetically,
   SUBJECTS,
 } from '../utils/grading';
@@ -149,6 +151,7 @@ function normalizeGradeConfigs(
   fallbackSlmCount: number,
   fallbackTpLabels: string[],
   fallbackTpKktpCounts?: number[],
+  fallbackTpKktpLabels?: Partial<Record<`tp${number}`, string[]>>,
 ): Partial<Record<GradeLevel, SubjectGradeConfig>> | undefined {
   if (!rawConfigs || typeof rawConfigs !== 'object') return undefined;
   const record = rawConfigs as Record<string, unknown>;
@@ -166,6 +169,13 @@ function normalizeGradeConfigs(
       return (lbl || fallbackTpLabels[i] || `Tujuan Pembelajaran ${i + 1}`).slice(0, 80);
     });
     const tpKktpCounts = normalizeTpKktpCounts(obj.tpKktpCounts, tpCount, fallbackTpKktpCounts);
+    const tpKktpLabels = normalizeTpKktpLabels(
+      obj.tpKktpLabels,
+      tpCount,
+      tpKktpCounts,
+      fallbackTpKktpLabels,
+      { trim: true, omitEmpty: true },
+    );
     const teacherName =
       typeof obj.teacherName === 'string' ? obj.teacherName.trim().slice(0, 100) : '';
     out[lvl] = {
@@ -173,6 +183,7 @@ function normalizeGradeConfigs(
       slmCount,
       tpLabels,
       tpKktpCounts,
+      ...(Object.keys(tpKktpLabels).length > 0 ? { tpKktpLabels } : {}),
       ...(teacherName ? { teacherName } : {}),
     };
     hasAny = true;
@@ -212,12 +223,17 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
     ? raw.tpLabels.map((l) => String(l || '').slice(0, 80)).slice(0, 10)
     : [];
   const tpKktpCounts = normalizeTpKktpCounts(raw.tpKktpCounts, tpCount);
+  const tpKktpLabels = normalizeTpKktpLabels(raw.tpKktpLabels, tpCount, tpKktpCounts, undefined, {
+    trim: true,
+    omitEmpty: true,
+  });
   const gradeConfigs = normalizeGradeConfigs(
     raw.gradeConfigs,
     tpCount,
     slmCount,
     tpLabels,
     tpKktpCounts,
+    tpKktpLabels,
   );
 
   return {
@@ -226,6 +242,7 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
     name,
     shortName,
     teacherName,
+    kkm: clampSubjectKkm(raw.kkm, 70),
     rombels: validRombels && validRombels.length > 0 ? validRombels : undefined,
     grades: Array.isArray(raw.grades) ? raw.grades : undefined,
     minGrade: raw.minGrade,
@@ -233,6 +250,7 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
     slmCount,
     tpLabels,
     tpKktpCounts,
+    ...(Object.keys(tpKktpLabels).length > 0 ? { tpKktpLabels } : {}),
     ...(gradeConfigs ? { gradeConfigs } : {}),
   };
 }
@@ -698,12 +716,17 @@ export async function loadCloudOverrides(
       const tpCount = clampTpCount(typeof d.tpCount === 'number' ? d.tpCount : 4);
       const slmCount = clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2);
       const tpKktpCounts = normalizeTpKktpCounts(d.tpKktpCounts, tpCount);
+      const tpKktpLabels = normalizeTpKktpLabels(d.tpKktpLabels, tpCount, tpKktpCounts, undefined, {
+        trim: true,
+        omitEmpty: true,
+      });
       const gradeConfigs = normalizeGradeConfigs(
         d.gradeConfigs,
         tpCount,
         slmCount,
         tpLabels,
         tpKktpCounts,
+        tpKktpLabels,
       );
       const defaultMatch = SUBJECTS.find((s) => s.id === docSnap.id);
       subjectRows.push({
@@ -718,11 +741,13 @@ export async function loadCloudOverrides(
                 ? d.teacherName.trim().slice(0, 100)
                 : defaultMatch?.teacherName || '',
             authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+            kkm: clampSubjectKkm(typeof d.kkm === 'number' ? d.kkm : undefined, 70),
             rombels: rombels.length > 0 ? rombels : ALL_ROMBELS,
           tpCount,
           slmCount,
           tpLabels,
           tpKktpCounts,
+          ...(Object.keys(tpKktpLabels).length > 0 ? { tpKktpLabels } : {}),
           ...(gradeConfigs ? { gradeConfigs } : {}),
         },
       });
@@ -911,6 +936,10 @@ export async function saveCloudSubjects(
       return (lbl || `Tujuan Pembelajaran ${i + 1}`).slice(0, 80);
     });
     const tpKktpCounts = normalizeTpKktpCounts(sub.tpKktpCounts, tpCount);
+    const tpKktpLabels = normalizeTpKktpLabels(sub.tpKktpLabels, tpCount, tpKktpCounts, undefined, {
+      trim: true,
+      omitEmpty: true,
+    });
 
     const normalizedGradeConfigs = normalizeGradeConfigs(
       sub.gradeConfigs,
@@ -918,6 +947,7 @@ export async function saveCloudSubjects(
       slmCount,
       tpLabels,
       tpKktpCounts,
+      tpKktpLabels,
     );
     const firestoreGradeConfigs: Record<string, SubjectGradeConfig> = {};
     if (normalizedGradeConfigs) {
@@ -934,11 +964,13 @@ export async function saveCloudSubjects(
       name: (sub.name.trim() || 'Mata Pelajaran').slice(0, 100),
       shortName: (sub.shortName.trim() || sub.name.trim() || 'Mapel').slice(0, 40),
       teacherName: (sub.teacherName || '').trim().slice(0, 100),
+      kkm: clampSubjectKkm(sub.kkm, 70),
       rombels: safeRombels,
       tpCount,
       slmCount,
       tpLabels,
       tpKktpCounts,
+      tpKktpLabels,
       gradeConfigs: firestoreGradeConfigs,
       sortOrder: Math.max(0, Math.min(200, idx)),
       updatedAt: serverTimestamp(),
@@ -1189,12 +1221,17 @@ export function subscribeCloudSubjects(
         const tpCount = clampTpCount(typeof d.tpCount === 'number' ? d.tpCount : 4);
         const slmCount = clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2);
         const tpKktpCounts = normalizeTpKktpCounts(d.tpKktpCounts, tpCount);
+        const tpKktpLabels = normalizeTpKktpLabels(d.tpKktpLabels, tpCount, tpKktpCounts, undefined, {
+          trim: true,
+          omitEmpty: true,
+        });
         const gradeConfigs = normalizeGradeConfigs(
           d.gradeConfigs,
           tpCount,
           slmCount,
           tpLabels,
           tpKktpCounts,
+          tpKktpLabels,
         );
         const defaultMatch = SUBJECTS.find((s) => s.id === docSnap.id);
         rows.push({
@@ -1209,11 +1246,13 @@ export function subscribeCloudSubjects(
                 ? d.teacherName.trim().slice(0, 100)
                 : defaultMatch?.teacherName || '',
             authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+            kkm: clampSubjectKkm(typeof d.kkm === 'number' ? d.kkm : undefined, 70),
             rombels: rombels.length > 0 ? rombels : ALL_ROMBELS,
             tpCount,
             slmCount,
             tpLabels,
             tpKktpCounts,
+            ...(Object.keys(tpKktpLabels).length > 0 ? { tpKktpLabels } : {}),
             ...(gradeConfigs ? { gradeConfigs } : {}),
           },
         });

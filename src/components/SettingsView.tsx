@@ -199,6 +199,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  if (!isAdmin) {
+    return (
+      <div
+        data-testid="settings-admin-only"
+        className="bg-white border border-amber-200 rounded-xl px-5 py-8 text-center space-y-2"
+      >
+        <h2 className="text-base font-semibold text-slate-900">
+          Akses Halaman Pengaturan Dibatasi
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+          Halaman Pengaturan Sekolah, Bobot Nilai, KKM, dan Penanda Tangan Rapor hanya dapat
+          diakses oleh akun Admin Sekolah. Silakan hubungi Admin Sekolah apabila diperlukan
+          pembaruan pengaturan.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start" data-testid="settings-view">
       {/* Kolom Kiri: Rumus Absensi & Bobot Nilai Akhir Rapor */}

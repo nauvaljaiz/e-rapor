@@ -333,6 +333,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     );
   };
 
+  if (!isAdmin) {
+    return (
+      <div
+        data-testid="students-admin-only"
+        className="bg-white border border-amber-200 rounded-xl px-5 py-8 text-center space-y-2"
+      >
+        <h2 className="text-base font-semibold text-slate-900">
+          Akses Halaman Siswa Dibatasi
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+          Halaman pengelolaan data siswa hanya dapat diakses oleh akun Admin Sekolah. Silakan
+          hubungi Admin Sekolah jika terdapat perubahan data siswa, atau gunakan menu Rapor PDF
+          untuk mengunduh Rekap Excel nilai.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5" data-testid="students-view">
       <AnimatedBanner show={Boolean(statusMessage)} bannerKey="students-status">

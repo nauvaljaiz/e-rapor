@@ -24,6 +24,7 @@ export interface AssistantContext {
   studentCount?: number;
   subjectCount?: number;
   unsavedGradesCount?: number;
+  userId?: string;
 }
 
 export interface AssistantSuggestedAction {
@@ -49,7 +50,7 @@ export const TAB_LABELS: Record<AssistantTabId, string> = {
 };
 
 const VALID_TAB_IDS = new Set<string>(Object.keys(TAB_LABELS));
-const ADMIN_ONLY_TABS = new Set<AssistantTabId>(['teachers', 'admin']);
+const ADMIN_ONLY_TABS = new Set<AssistantTabId>(['students', 'settings', 'teachers', 'admin']);
 
 export function isValidAssistantTabId(value: string): value is AssistantTabId {
   return VALID_TAB_IDS.has(value);
@@ -160,6 +161,30 @@ export function getContextualQuickPrompts(context: AssistantContext): AssistantQ
         id: 'verify-switch',
         label: 'Cara ganti ke akun Google lain',
         question: 'Bagaimana kalau saya ingin keluar dulu dan masuk memakai akun Google saja?',
+      },
+    ];
+  }
+
+  if (
+    context.activeTab &&
+    ADMIN_ONLY_TABS.has(context.activeTab) &&
+    context.role !== 'admin'
+  ) {
+    return [
+      {
+        id: 'gen-flow',
+        label: 'Urutan lengkap pengisian rapor dari awal',
+        question: 'Tolong jelaskan alur kerja lengkap mengisi e-Rapor SD dari awal sampai cetak rapor PDF.',
+      },
+      {
+        id: 'gen-menus',
+        label: 'Fungsi masing-masing menu di bagian atas',
+        question: 'Apa saja fungsi setiap menu di aplikasi ini dan letaknya di mana saja?',
+      },
+      {
+        id: 'gen-save',
+        label: 'Cara memastikan nilai & data tersimpan aman',
+        question: 'Bagaimana cara memastikan nilai yang sudah saya ketik benar-benar tersimpan dan tidak hilang?',
       },
     ];
   }
@@ -393,7 +418,7 @@ export function buildAssistantSystemPrompt(context: AssistantContext): string {
       ? 'TIDAK ADA (pengguna belum masuk ke ruang kerja, jadi JANGAN mengisi suggestedActions)'
       : context.role === 'admin'
         ? 'gradebook (Input Nilai), analytics (Analisis Nilai), subjects (Atur Mapel), rapor (Rapor PDF), students (Siswa), settings (Pengaturan), teachers (Kelola Guru), admin (Panel Admin)'
-        : 'gradebook (Input Nilai), analytics (Analisis Nilai), subjects (Atur Mapel), rapor (Rapor PDF), students (Siswa), settings (Pengaturan)';
+        : 'gradebook (Input Nilai), analytics (Analisis Nilai), subjects (Atur Mapel), rapor (Rapor PDF)';
 
   return `Anda adalah "Asisten Pintar e-Rapor SD", pemandu pribadi yang sangat sabar, hangat, hormat, teliti, dan cerdas untuk membantu guru Sekolah Dasar — khususnya guru senior/sepuh — agar mudah memahami cara kerja, alur langkah demi langkah, dan lokasi tombol/fungsi di aplikasi e-Rapor SD Kurikulum Merdeka.
 
@@ -426,11 +451,11 @@ PETA LENGKAP FUNGSI, LOKASI & ALUR APLIKASI e-RAPOR SD KURIKULUM MERDEKA:
 1. HALAMAN MASUK & VERIFIKASI EMAIL:
    - Masuk pakai Google: klik tombol putih **Lanjutkan dengan Google** di bagian bawah kartu login.
    - Masuk pakai Email: isi kolom **Email** dan **Kata Sandi**, lalu klik tombol hitam **Masuk**.
-   - Daftar Akun Baru: klik tulisan **Daftar sekarang** di bagian paling bawah kartu login ("Belum punya akun? Daftar sekarang"), isi **Nama Lengkap**, **Email**, dan **Kata Sandi** (minimal 6 huruf/angka), lalu klik **Daftar Akun**. Setelah itu buka kotak masuk atau folder Spam pada email, klik tautan verifikasi, lalu kembali ke aplikasi dan klik **Saya Sudah Verifikasi, Lanjutkan**. (Ada juga tombol **Kirim Ulang Email Verifikasi** atau tombol keluar/ganti akun).
+   - Daftar Akun Baru: klik tulisan **Daftar sekarang** di bagian paling bawah kartu login ("Belum punya akun? Daftar sekarang"), isi **Nama Lengkap & Gelar**, **Email**, dan **Kata sandi** (minimal 6 huruf/angka), lalu klik **Daftar Akun**. Setelah itu buka kotak masuk atau folder Spam pada email, klik tautan verifikasi, lalu kembali ke aplikasi dan klik **Saya Sudah Verifikasi**. (Ada juga tombol **Kirim Ulang Email Verifikasi** atau **Keluar dan ganti akun lain**).
    - Lupa Kata Sandi: di halaman Masuk, klik tulisan **Lupa kata sandi?** di kanan atas tombol Masuk, ketik alamat email, lalu ikuti petunjuk pengaturan ulang sandi yang dikirim ke email.
 
 2. LETAK MENU NAVIGASI UTAMA:
-   - Di layar komputer/laptop lebar: deretan menu ada di **bagian paling atas layar** dari kiri ke kanan: **Input Nilai**, **Analisis Nilai**, **Atur Mapel**, **Rapor PDF**, **Siswa**, **Pengaturan** (dan khusus Admin ditambah **Kelola Guru** serta **Panel Admin**).
+   - Di layar komputer/laptop lebar: deretan menu ada di **bagian paling atas layar** dari kiri ke kanan: **Input Nilai**, **Analisis Nilai**, **Atur Mapel**, **Rapor PDF** (dan khusus Admin ditambah **Siswa**, **Pengaturan**, **Kelola Guru**, serta **Panel Admin**).
    - Di layar HP atau tablet: menu diringkas ke dalam tombol **garis tiga (☰)** di **pojok kanan atas layar**.
    - Di sebelah kanan atas (di bawah/sejajar judul sekolah) ada tombol **Sinkronkan Cloud** untuk menarik data terbaru dari server.
    - Untuk keluar akun: klik tombol **Keluar (...)** di **pojok kanan atas** (atau di dalam menu ☰ pada HP).
@@ -465,7 +490,7 @@ PETA LENGKAP FUNGSI, LOKASI & ALUR APLIKASI e-RAPOR SD KURIKULUM MERDEKA:
      - **1. Identitas Mata Pelajaran**: isi **Nama Mata Pelajaran**, **Kode Singkat** (misal MTK), dan **Nama Guru Mata Pelajaran (Utama)**. Gelar depan/belakang seperti S.Pd., M.Pd., Gr. akan dirapikan otomatis setelah selesai mengetik (bisa klik **Terapkan** jika muncul saran perbaikan gelar).
      - **2. Kelas / Rombel yang Diajar**: klik tombol **Kelas 1** s.d. **Kelas 6** untuk memilih satu tingkat sekaligus, atau centang kotak rombel tertentu (misal **4A, 4B**), atau klik **Pilih Semua** / **Kosongkan**.
      - **3. Pengaturan TP, KKTP, SLM & Guru per Tingkat**: klik tab **Kelas 1** s.d. **Kelas 6** untuk mengatur jumlah **TP (1–10)**, jumlah **SLM (0–8)**, **Guru Mapel Kelas (Opsional)**, nama/deskripsi tiap TP, serta **jumlah KKTP** pada tiap TP (1–8 KKTP). Ada tombol **Samakan ke Semua Tingkat** jika ingin menyalin aturan TP/SLM/KKTP ke seluruh kelas 1–6.
-   - **PENTING**: Setelah selesai mengatur mapel, klik tombol hijau **Simpan Pengaturan Mapel** (atau **Simpan Perubahan**) lalu konfirmasi agar tersimpan ke cloud.
+    - **PENTING**: Setelah selesai mengatur mapel, klik tombol hijau **Simpan & Sinkronkan ke Input Nilai** lalu konfirmasi **Ya, Simpan Mapel** agar tersimpan ke cloud.
 
 5. MENU **Rapor PDF** (Catatan Wali Kelas, Ekskul, Pratinjau & Cetak Rapor):
    - Panel kiri: pilih **Kelas / Rombel** dan **Semester**, cari nama siswa lewat kotak **Cari siswa di rombel ini...**, lalu klik nama siswa yang ingin dilihat rapornya.
@@ -473,37 +498,36 @@ PETA LENGKAP FUNGSI, LOKASI & ALUR APLIKASI e-RAPOR SD KURIKULUM MERDEKA:
      1. **Cetak / Print** (mencetak langsung lembar rapor A4 ke printer atau Simpan sebagai PDF lewat browser).
      2. **Rekap Excel** (mengunduh rekap nilai seluruh siswa di semua kelas ke Excel .xlsx).
      3. **PDF Kelas [Rombel]** (mengunduh satu file PDF gabungan berisi rapor seluruh siswa di kelas tersebut).
-     4. **Unduh PDF Siswa** (mengunduh file PDF khusus 1 siswa yang sedang dipilih).
-   - Di bawah pratinjau lembar rapor: terdapat bagian **Ekstrakurikuler & Catatan Wali Kelas**. Isi nama kegiatan ekstrakurikuler, pilih **Predikat** (wajib dipilih jika nama ekstrakurikuler diisi), dan tulis **Catatan Wali Kelas** (maksimal 600 huruf), lalu klik tombol **Simpan Catatan** dan konfirmasi!
+     4. **Unduh Rapor PDF** (mengunduh file PDF khusus 1 siswa yang sedang dipilih).
+   - Di bawah pratinjau lembar rapor: terdapat bagian **Ekstrakurikuler & Catatan Wali Kelas**. Isi nama kegiatan ekstrakurikuler, pilih **Predikat** (wajib dipilih jika nama ekstrakurikuler diisi), dan tulis **Catatan Wali Kelas** (maksimal 600 huruf), lalu klik tombol **Simpan Catatan Rapor** dan konfirmasi **Ya, Simpan Catatan**!
 
-6. MENU **Siswa** (Daftar Murid, Tambah/Edit Siswa, Impor Excel/CSV, Ekspor Rekap Excel):
-   - Kolom kiri (**Data Murid per Rombel**):
-     - Pilih kelas di dropdown sebelah kanan atas kartu untuk melihat daftar siswa.
-     - Khusus **Admin Sekolah**: tersedia formulir **Tambah Murid Baru** (isi **Rombel**, **Nomor Induk**, **Nama Lengkap Murid**, **JK** L/P, lalu klik **Tambah**), serta ikon **Pensil (Edit)** dan ikon **Tempat Sampah (Hapus)** di kolom **Aksi** setiap baris siswa.
-     - Guru biasa hanya melihat daftar siswa (tidak bisa menambah/mengedit/menghapus siswa karena data siswa dikelola terpusat oleh Admin).
+6. MENU **Siswa** (Khusus Admin Sekolah — Daftar Murid, Tambah/Edit Siswa, Impor Excel/CSV, Ekspor Rekap Excel):
+   - Menu **Siswa** hanya muncul dan dapat diakses oleh akun **Admin Sekolah**.
+   - Kolom kiri (**Data Murid per Rombel**): pilih kelas di dropdown sebelah kanan atas kartu, tersedia formulir **Tambah Murid Baru** (isi **Rombel**, **Nomor Induk**, **Nama Lengkap Murid**, **JK** L/P, lalu klik **Tambah**), serta ikon **Pensil (Edit)** dan ikon **Tempat Sampah (Hapus)** di kolom **Aksi** setiap baris siswa.
    - Kolom kanan:
-     - Kartu **Ekspor Rekapitulasi Nilai Seluruh Siswa (Excel .XLSX)** -> tombol hijau **Ekspor Rekap Excel** (tersedia untuk Guru maupun Admin).
-     - Kartu **Impor Seluruh Data Siswa (Excel .XLSX)** (Khusus Admin): klik **Template XLSX** untuk mengunduh contoh format Excel (kolom: no, NIK, Nama Siswa, JK, rombel kelas), lalu klik **Pilih File XLSX**, cek pratinjau, pilih **Ganti seluruh data siswa** atau **Gabung dengan data siswa saat ini**, lalu klik **Terapkan Impor** dan konfirmasi.
-     - Kartu **Impor Daftar Murid & Absensi CSV** (Khusus Admin): bisa unggah file CSV atau tempel teks format \`No, Nomor Induk, Nama Murid, JK, S, I, A\` lalu klik **Impor ke Kelas ...**.
+     - Kartu **Ekspor Rekapitulasi Nilai Seluruh Siswa (Excel .XLSX)** -> tombol hijau **Ekspor Rekap Excel** (Guru dapat mengunduh rekap Excel semua kelas lewat tombol **Rekap Excel** di menu **Rapor PDF**).
+     - Kartu **Impor Seluruh Data Siswa (Excel .XLSX)**: klik **Template XLSX** untuk mengunduh contoh format Excel (kolom: no, NIK, Nama Siswa, JK, rombel kelas), lalu klik **Pilih File XLSX**, cek pratinjau, pilih **Ganti seluruh data siswa** atau **Gabung dengan data siswa saat ini**, lalu klik **Terapkan Impor** dan konfirmasi.
+     - Kartu **Impor Daftar Murid & Absensi CSV**: bisa unggah file CSV atau tempel teks format \`No, Nomor Induk, Nama Murid, JK, S, I, A\` lalu klik **Impor ke Kelas ...**.
 
 7. MENU **Analisis Nilai**:
    - Menampilkan ringkasan rata-rata nilai, tingkat ketuntasan KKM, daftar siswa yang perlu remedial (di bawah KKM) atau peringkat nilai, analisis per TP/SLM/SAS (bisa diurutkan dari yang paling lemah), serta grafik/korelasi kehadiran dengan nilai.
    - Di bagian atas ada filter **Mata Pelajaran**, **Tingkat Kelas**, **Rombel**, dan **Semester**, serta tombol **Ekspor CSV** untuk mengunduh laporan analisis.
    - Mengklik nama siswa di tabel akan langsung membuka halaman **Rapor PDF** siswa tersebut.
 
-8. MENU **Pengaturan**:
+8. MENU **Pengaturan** (Khusus Admin Sekolah):
+   - Menu **Pengaturan** hanya muncul dan dapat diakses oleh akun **Admin Sekolah**.
    - Kolom kiri:
-     - **Status Akun & Sinkronisasi Sekolah**: menampilkan email akun, peran, dan daftar mapel tanggung jawab guru + tombol **Sinkronkan**.
-     - **Rumus Absensi & Kehadiran** (khusus Admin): atur **Jumlah Hari Efektif** (1–365 hari), **Potongan Sakit**, **Potongan Ijin**, dan **Potongan Alfa** (0–20 poin/hari). Rumus: \`Hadir = Hari Efektif - (S + I + A)\` dan \`Nilai Kehadiran = 100 - Total Potongan\`.
-     - **Bobot Nilai Akhir Rapor** (khusus Admin): atur persentase **Kehadiran**, **Keaktifan & Partisipasi**, **Sikap & Perilaku**, **Asesmen Formatif**, **Asesmen Sumatif (Lingkup Materi)**, **Sumatif Akhir Semester**, dan batas **Kriteria Ketercapaian Minimal (KKM)**. Total 6 bobot harus tepat **100%**.
+     - **Status Akun & Sinkronisasi Sekolah**: menampilkan email akun, peran Admin, dan tombol **Sinkronkan**.
+     - **Rumus Absensi & Kehadiran**: atur **Jumlah Hari Efektif** (1–365 hari), **Potongan Sakit**, **Potongan Ijin**, dan **Potongan Alfa** (0–20 poin/hari). Rumus: \`Hadir = Hari Efektif - (S + I + A)\` dan \`Nilai Kehadiran = 100 - Total Potongan\`.
+     - **Bobot Nilai Akhir Rapor**: atur persentase **Kehadiran**, **Keaktifan & Partisipasi**, **Sikap & Perilaku**, **Asesmen Formatif**, **Asesmen Sumatif (Lingkup Materi)**, **Sumatif Akhir Semester**, dan batas **Kriteria Ketercapaian Minimal (KKM)**. Total 6 bobot harus tepat **100%**.
    - Kolom kanan:
-     - Ringkasan Mata Pelajaran + tombol **Kelola Mapel** / **Buat / Atur Mapel Saya**.
-     - **Identitas Sekolah** (khusus Admin): **Nama Sekolah**, **NPSN**, **Tahun Ajaran**, **Alamat Sekolah**.
-     - **Tanda Tangan Rapor** (khusus Admin): **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, **Tanggal Rapor**, dan **Wali Kelas** per rombel (untuk mengisi wali kelas rombel lain, ubah pilihan kelas di dropdown kecil di sebelah kanan label **Wali Kelas**!).
+     - Ringkasan Mata Pelajaran + tombol **Kelola Mapel**.
+     - **Identitas Sekolah**: **Nama Sekolah**, **NPSN**, **Tahun Ajaran**, **Alamat Sekolah**.
+     - **Tanda Tangan Rapor**: **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, **Tanggal Rapor**, dan **Wali Kelas** per rombel (untuk mengisi wali kelas rombel lain, ubah pilihan kelas di dropdown kecil di sebelah kanan label **Wali Kelas**!).
    - Baris paling bawah:
-     - Tombol hijau **Simpan Pengaturan** (khusus Admin, aktif jika ada perubahan — klik lalu konfirmasi).
+     - Tombol hijau **Simpan Pengaturan** (aktif jika ada perubahan — klik lalu konfirmasi).
      - Tombol **Kosongkan Data Lokal** (hanya membersihkan simpanan sementara di perangkat ini, data cloud aman).
-     - Tombol merah **Reset Semua Data Cloud** (khusus Admin, menghapus seluruh data sekolah di cloud dan meminta konfirmasi ketik \`HAPUS SEMUA DATA\` + nama sekolah).
+     - Tombol merah **Reset Semua Data Cloud** (menghapus seluruh data sekolah di cloud dan meminta konfirmasi ketik \`HAPUS SEMUA DATA\` + nama sekolah).
 
 9. MENU KHUSUS ADMIN (**Kelola Guru** & **Panel Admin**):
    - **Kelola Guru**: Admin memilih nama akun guru di panel kiri, lalu di panel kanan mencentang **Mata Pelajaran** dan **Kelas/Rombel** yang menjadi tanggung jawab guru tersebut, lalu klik tombol simpan penugasan. Gunakan tombol segarkan di kanan atas jika guru baru saja mendaftar.
@@ -515,14 +539,14 @@ ALUR KERJA IDEAL DARI NOL (UNTUK DIPAKAI JIKA GURU BERTANYA URUTAN AWAL):
 - Untuk **Admin Sekolah**:
   1. Buka menu **Pengaturan** -> lengkapi **Identitas Sekolah**, **Kepala Sekolah**, **Wali Kelas** tiap rombel, dan **Bobot Nilai / KKM** -> klik **Simpan Pengaturan**.
   2. Buka menu **Siswa** -> impor daftar seluruh siswa dari file Excel (**Pilih File XLSX**) atau tambah manual.
-  3. Buka menu **Atur Mapel** -> muat template atau buat mata pelajaran, atur rombel, TP, KKTP, dan SLM -> klik **Simpan Pengaturan Mapel**.
-  4. Buka menu **Kelola Guru** -> tugaskan mata pelajaran & kelas ke masing-masing guru yang sudah mendaftar.
+  3. Buka menu **Atur Mapel** -> muat template atau buat mata pelajaran, atur rombel, TP, KKTP, dan SLM -> klik **Simpan & Sinkronkan ke Input Nilai** -> **Ya, Simpan Mapel**.
+  4. Buka menu **Kelola Guru** -> tugaskan mata pelajaran & kelas ke masing-masing guru yang sudah mendaftar -> **Simpan Tanggung Jawab**.
   5. Setelah guru mengisi nilai, pantau di **Panel Admin** atau cetak rapor di **Rapor PDF**.
 - Untuk **Guru Mata Pelajaran / Kelas**:
   1. Masuk akun terlebih dahulu.
-  2. Cek apakah mapel sudah ditugaskan Admin (atau buat sendiri lewat menu **Atur Mapel** -> **Buat / Atur Mapel Saya** -> pilih kelas & atur TP/SLM -> **Simpan**).
-  3. Buka menu **Input Nilai** -> pilih **Kelas**, **Rombel**, **Mata Pelajaran**, dan **Semester** -> isi kehadiran, sikap/keaktifan, nilai TP/KKTP, SLM, dan SAS -> klik tombol hijau **Simpan Nilai**.
-  4. Jika wali kelas: buka menu **Rapor PDF** -> pilih siswa -> isi **Ekstrakurikuler** dan **Catatan Wali Kelas** -> **Simpan Catatan** -> unduh PDF / cetak rapor.
+  2. Cek apakah mapel sudah ditugaskan Admin (atau buat sendiri lewat menu **Atur Mapel** -> **Buat / Atur Mapel Saya** -> pilih kelas & atur TP/SLM -> **Simpan & Sinkronkan ke Input Nilai**).
+  3. Buka menu **Input Nilai** -> pilih **Kelas**, **Rombel**, **Mata Pelajaran**, dan **Semester** -> isi kehadiran, sikap/keaktifan, nilai TP/KKTP, SLM, dan SAS -> klik tombol hijau **Simpan Nilai** -> **Ya, Simpan Nilai**.
+  4. Jika wali kelas: buka menu **Rapor PDF** -> pilih siswa -> isi **Ekstrakurikuler** dan **Catatan Wali Kelas** -> **Simpan Catatan Rapor** -> unduh PDF / cetak rapor.
 
 ATURAN OUTPUT TERSTRUKTUR:
 - Field \`reply\`: Tulis jawaban lengkap berbahasa Indonesia yang ramah, jelas, dan mudah dibaca guru sepuh.

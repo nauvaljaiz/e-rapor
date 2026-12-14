@@ -451,20 +451,28 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             Belum Ada Siswa pada Filter Ini
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-            Tambahkan atau impor data siswa di halaman Siswa, atau ubah filter rombel agar analisis nilai dapat ditampilkan.
+            {isAdmin
+              ? 'Tambahkan atau impor data siswa di halaman Siswa, atau ubah filter rombel agar analisis nilai dapat ditampilkan.'
+              : 'Belum ada data siswa pada filter ini. Ubah filter rombel/mata pelajaran atau hubungi Admin Sekolah jika data siswa belum tersedia.'}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 sm:inline-grid gap-2.5 pt-2 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={() => onNavigateTab('students')}
-              className="inline-flex items-center justify-center px-4 min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap"
-            >
-              Kelola / Impor Siswa
-            </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('students')}
+                className="inline-flex items-center justify-center px-4 min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap"
+              >
+                Kelola / Impor Siswa
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigateTab('gradebook')}
-              className="inline-flex items-center justify-center px-4 min-h-[40px] py-2 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+              className={`inline-flex items-center justify-center px-4 min-h-[40px] py-2 text-xs font-medium rounded-lg whitespace-nowrap ${
+                isAdmin
+                  ? 'text-sky-900 bg-sky-50 border border-sky-200 hover:bg-sky-100'
+                  : 'text-white bg-sky-800 hover:bg-sky-900'
+              }`}
             >
               Buka Input Nilai
             </button>

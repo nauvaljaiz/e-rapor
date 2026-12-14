@@ -506,12 +506,15 @@ export function resolveSubjectForRombel(
   const baseTeacher = subject.teacherName?.trim() || '';
   if (!gradeCfg) {
     const baseTpCount = clampTpCount(subject.tpCount);
+    const baseKktpCounts = normalizeTpKktpCounts(subject.tpKktpCounts, baseTpCount);
+    const tpKktpLabels = normalizeTpKktpLabels(subject.tpKktpLabels, baseTpCount, baseKktpCounts);
     return {
       ...subject,
       tpCount: baseTpCount,
       slmCount: clampSlmCount(subject.slmCount),
       tpLabels: [...(subject.tpLabels || [])],
-      tpKktpCounts: normalizeTpKktpCounts(subject.tpKktpCounts, baseTpCount),
+      tpKktpCounts: baseKktpCounts,
+      tpKktpLabels,
       teacherName: baseTeacher,
     };
   }
@@ -527,6 +530,12 @@ export function resolveSubjectForRombel(
     tpCount,
     subject.tpKktpCounts,
   );
+  const tpKktpLabels = normalizeTpKktpLabels(
+    gradeCfg.tpKktpLabels,
+    tpCount,
+    tpKktpCounts,
+    subject.tpKktpLabels,
+  );
   const teacherName = gradeCfg.teacherName?.trim() || baseTeacher;
   return {
     ...subject,
@@ -534,6 +543,7 @@ export function resolveSubjectForRombel(
     slmCount,
     tpLabels,
     tpKktpCounts,
+    tpKktpLabels,
     teacherName,
   };
 }
@@ -1187,5 +1197,111 @@ export function computeGradebookColumnAverages(
     nilaiRapor,
     predikat: getPredikat(nilaiRapor),
   };
+}
+
+export function getSubjectTeacherSearchNames(
+  subject: Pick<SubjectInfo, 'teacherName' | 'gradeConfigs'>,
+): string[] {
+  const names: string[] = [];
+  const primary = subject.teacherName?.trim();
+  if (primary) {
+    names.push(primary);
+  }
+  if (subject.gradeConfigs) {
+    for (const cfg of Object.values(subject.gradeConfigs)) {
+      const gradeTeacher = cfg?.teacherName?.trim();
+      if (gradeTeacher && !names.some((n) => n.toLowerCase() === gradeTeacher.toLowerCase())) {
+        names.push(gradeTeacher);
+      }
+    }
+  }
+  return names;
+}
+
+export function filterSubjectsByQuery<
+  T extends Pick<SubjectInfo, 'code' | 'name' | 'shortName' | 'teacherName' | 'gradeConfigs'>,
+>(subjects: T[], query: string): T[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return subjects;
+  const terms = normalized.split(/\s+/).filter(Boolean);
+  return subjects.filter((subject) => {
+    const teacherNames = getSubjectTeacherSearchNames(subject);
+    const haystack = [
+      subject.code || '',
+      subject.name || '',
+      subject.shortName || '',
+      ...teacherNames,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+export const DEFAULT_SUBJECT_KKM = 70;
+
+export function clampSubjectKkm(
+  val: number | null | undefined,
+  fallback: number = DEFAULT_SUBJECT_KKM,
+): number {
+  const safeFallback =
+    typeof fallback === 'number' && !Number.isNaN(fallback)
+      ? Math.max(0, Math.min(100, Math.round(fallback)))
+      : DEFAULT_SUBJECT_KKM;
+  if (val === null || val === undefined || typeof val !== 'number' || Number.isNaN(val)) {
+    return safeFallback;
+  }
+  return Math.max(0, Math.min(100, Math.round(val)));
+}
+
+export function resolveSubjectKkm(
+  subject?: Pick<SubjectInfo, 'kkm'> | null,
+  fallbackKkm: number = DEFAULT_SUBJECT_KKM,
+): number {
+  return clampSubjectKkm(subject?.kkm, fallbackKkm);
+}
+
+export function normalizeTpKktpLabels(
+  rawLabels: unknown,
+  tpCount: number,
+  tpKktpCounts?: number[],
+  fallbackLabels?: Partial<Record<`tp${number}`, string[]>>,
+  options?: { trim?: boolean; omitEmpty?: boolean },
+): Partial<Record<`tp${number}`, string[]>> {
+  const count = clampTpCount(tpCount);
+  const counts = normalizeTpKktpCounts(tpKktpCounts, count);
+  const src =
+    rawLabels && typeof rawLabels === 'object' ? (rawLabels as Record<string, unknown>) : null;
+  const out: Partial<Record<`tp${number}`, string[]>> = {};
+
+  for (let idx = 0; idx < count; idx++) {
+    const key = `tp${idx + 1}` as `tp${number}`;
+    const kktpCount = counts[idx] ?? 1;
+    const rawArr = Array.isArray(src?.[key])
+      ? (src![key] as unknown[])
+      : Array.isArray(fallbackLabels?.[key])
+        ? (fallbackLabels![key] as unknown[])
+        : [];
+    const normalizedArr = Array.from({ length: kktpCount }, (_, kIdx) => {
+      const val = rawArr[kIdx];
+      const str = typeof val === 'string' ? val : val != null ? String(val) : '';
+      return (options?.trim ? str.trim() : str).slice(0, 100);
+    });
+    if (!options?.omitEmpty || normalizedArr.some((item) => item.trim().length > 0)) {
+      out[key] = normalizedArr;
+    }
+  }
+
+  return out;
+}
+
+export function getKktpLabelForTp(
+  subject: Pick<SubjectInfo, 'tpKktpLabels'> | null | undefined,
+  tpIndex: number,
+  kktpIndex: number,
+): string {
+  const key = `tp${tpIndex + 1}` as `tp${number}`;
+  const raw = subject?.tpKktpLabels?.[key]?.[kktpIndex];
+  return typeof raw === 'string' ? raw.trim() : '';
 }
 

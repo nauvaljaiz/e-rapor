@@ -198,3 +198,49 @@ test('handles empty workspace cleanly without NaN or errors', () => {
   assert.equal(emptyReport.remedialStudents.length, 0);
   assert.equal(emptyReport.topStudents.length, 0);
 });
+
+test('per-subject KKM overrides default KKM in breakdown, remedial list, and subject filter', () => {
+  const customSubjects: SubjectInfo[] = [
+    { ...SUBJECTS[0], kkm: 80 },
+    { ...SUBJECTS[1] }, // uses fallback KKM 70
+  ];
+
+  const allReport = buildAnalyticsReport({
+    students: STUDENTS,
+    subjects: customSubjects,
+    grades: GRADES,
+    config: DEFAULT_GRADING_CONFIG,
+    semester: '1',
+    isAdmin: true,
+    isSignedIn: true,
+  });
+
+  // MTK KKM=80: s4 (76) and s2 (60) are below KKM -> 2 passed out of 4 (50%)
+  const mtkRow = allReport.subjectBreakdown.find((r) => r.subjectId === 'mtk');
+  assert.ok(mtkRow);
+  assert.equal(mtkRow.passedCount, 2);
+  assert.equal(mtkRow.remedialCount, 2);
+  assert.equal(mtkRow.passRate, 50);
+
+  // s4 has MTK=76 (<80) and IPAS=62 (<70) -> both remedial
+  const s4Row = allReport.studentRows.find((r) => r.student.id === 's4');
+  assert.ok(s4Row);
+  assert.deepEqual(s4Row.remedialSubjectNames, ['Matematika', 'IPAS']);
+  assert.equal(s4Row.isPassed, false);
+
+  // Filtering strictly to Matematika updates report.kkm to 80
+  const mtkOnlyReport = buildAnalyticsReport({
+    students: STUDENTS,
+    subjects: customSubjects,
+    grades: GRADES,
+    config: DEFAULT_GRADING_CONFIG,
+    semester: '1',
+    isAdmin: true,
+    isSignedIn: true,
+    subjectFilter: 'mtk',
+  });
+  assert.equal(mtkOnlyReport.kkm, 80);
+  assert.equal(mtkOnlyReport.passedEntriesCount, 2);
+  assert.equal(mtkOnlyReport.remedialEntriesCount, 2);
+});
+

@@ -710,3 +710,138 @@ test('computeGradebookColumnAverages computes aligned column averages and ignore
   assert.equal(emptyAvgs.predikat.kode, '-');
 });
 
+test('filterSubjectsByQuery matches subject name, subject code, and main or per-grade teacher name', async () => {
+  const { filterSubjectsByQuery } = await import('./grading');
+  const sample: SubjectInfo[] = [
+    {
+      ...SUBJECTS[0],
+      id: 'pai',
+      code: 'PAI',
+      name: 'Pendidikan Agama dan Budi Pekerti',
+      shortName: 'Agama',
+      teacherName: 'H. Ahmad Fauzi, S.Pd.I.',
+    },
+    {
+      ...SUBJECTS[3],
+      id: 'mtk',
+      code: 'MTK',
+      name: 'Matematika',
+      shortName: 'Matematika',
+      teacherName: 'Budi Santoso, S.Pd.',
+      gradeConfigs: {
+        4: {
+          tpCount: 4,
+          slmCount: 2,
+          tpLabels: ['Bilangan', 'Pecahan', 'Geometri', 'Data'],
+          teacherName: 'Rina Wijaya, M.Pd.',
+        },
+      },
+    },
+    {
+      ...SUBJECTS[2],
+      id: 'bindo',
+      code: 'BIN',
+      name: 'Bahasa Indonesia',
+      shortName: 'B. Indonesia',
+      teacherName: 'Siti Aminah, S.Pd.',
+    },
+  ];
+
+  assert.equal(filterSubjectsByQuery(sample, '').length, 3);
+  assert.equal(filterSubjectsByQuery(sample, '   ').length, 3);
+  assert.deepEqual(
+    filterSubjectsByQuery(sample, 'mtk').map((s) => s.id),
+    ['mtk'],
+  );
+  assert.deepEqual(
+    filterSubjectsByQuery(sample, 'bahasa').map((s) => s.id),
+    ['bindo'],
+  );
+  assert.deepEqual(
+    filterSubjectsByQuery(sample, 'ahmad fauzi').map((s) => s.id),
+    ['pai'],
+  );
+  assert.deepEqual(
+    filterSubjectsByQuery(sample, 'rina wijaya').map((s) => s.id),
+    ['mtk'],
+  );
+  assert.deepEqual(
+    filterSubjectsByQuery(sample, 's.pd.').map((s) => s.id),
+    ['pai', 'mtk', 'bindo'],
+  );
+  assert.equal(filterSubjectsByQuery(sample, 'tidak ada').length, 0);
+});
+
+test('clampSubjectKkm and resolveSubjectKkm default to 70 and clamp values between 0 and 100', async () => {
+  const { DEFAULT_SUBJECT_KKM, clampSubjectKkm, resolveSubjectKkm } = await import('./grading');
+
+  assert.equal(DEFAULT_SUBJECT_KKM, 70);
+  assert.equal(clampSubjectKkm(undefined), 70);
+  assert.equal(clampSubjectKkm(null), 70);
+  assert.equal(clampSubjectKkm(Number.NaN), 70);
+  assert.equal(clampSubjectKkm(-5), 0);
+  assert.equal(clampSubjectKkm(120), 100);
+  assert.equal(clampSubjectKkm(74.6), 75);
+
+  assert.equal(resolveSubjectKkm(undefined), 70);
+  assert.equal(resolveSubjectKkm({}), 70);
+  assert.equal(resolveSubjectKkm({}, 75), 75);
+  assert.equal(resolveSubjectKkm({ kkm: 80 }, 70), 80);
+  assert.equal(resolveSubjectKkm({ kkm: 0 }, 70), 0);
+});
+
+test('normalizeTpKktpLabels and getKktpLabelForTp normalize, omit empty, and resolve per grade', async () => {
+  const { normalizeTpKktpLabels, getKktpLabelForTp } = await import('./grading');
+
+  // Normalizes to TP count and KKTP counts, omits empty entries when requested
+  const normalized = normalizeTpKktpLabels(
+    {
+      tp1: ['  Mengenal huruf hijaiyah  ', 'Menghafal surat pendek', 'Extra ignored'],
+      tp2: ['   '],
+    },
+    2,
+    [2, 1],
+    undefined,
+    { trim: true, omitEmpty: true },
+  );
+  assert.deepEqual(normalized, {
+    tp1: ['Mengenal huruf hijaiyah', 'Menghafal surat pendek'],
+  });
+
+  const subject: SubjectInfo = {
+    id: 'pai',
+    code: 'PAI',
+    name: 'Pendidikan Agama',
+    shortName: 'PAI',
+    tpCount: 2,
+    slmCount: 2,
+    tpLabels: ['TP 1', 'TP 2'],
+    tpKktpCounts: [2, 1],
+    tpKktpLabels: {
+      tp1: ['Membaca doa', 'Menulis huruf'],
+      tp2: ['Praktik wudhu'],
+    },
+    gradeConfigs: {
+      4: {
+        tpCount: 2,
+        slmCount: 2,
+        tpLabels: ['TP 1 Kls 4', 'TP 2 Kls 4'],
+        tpKktpCounts: [2, 1],
+        tpKktpLabels: {
+          tp1: ['Tadarus QS Al-Hujurat', 'Menjelaskan isi pokok'],
+        },
+      },
+    },
+  };
+
+  const resolved4A = resolveSubjectForRombel(subject, '4A');
+  assert.equal(getKktpLabelForTp(resolved4A, 0, 0), 'Tadarus QS Al-Hujurat');
+  assert.equal(getKktpLabelForTp(resolved4A, 0, 1), 'Menjelaskan isi pokok');
+  // Falls back to subject-level tp2 KKTP label if grade 4 doesn't override tp2
+  assert.equal(getKktpLabelForTp(resolved4A, 1, 0), 'Praktik wudhu');
+
+  const resolved1A = resolveSubjectForRombel(subject, '1A');
+  assert.equal(getKktpLabelForTp(resolved1A, 0, 0), 'Membaca doa');
+  assert.equal(getKktpLabelForTp(resolved1A, 0, 5), '');
+});
+

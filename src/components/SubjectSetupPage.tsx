@@ -3,11 +3,14 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  ChevronRight,
   Copy,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
@@ -21,14 +24,20 @@ import {
   ALL_ROMBELS,
   clampKktpCount,
   clampSlmCount,
+  clampSubjectKkm,
   clampTpCount,
   compareRombelIds,
+  DEFAULT_SUBJECT_KKM,
+  filterSubjectsByQuery,
   formatSubjectRombelsSummary,
   formatSubjectTpSlmSummary,
   getEffectiveRombelsForSubject,
   getSubjectActiveGrades,
+  getSubjectTeacherSearchNames,
   normalizeTpKktpCounts,
+  normalizeTpKktpLabels,
   resolveSubjectForRombel,
+  resolveSubjectKkm,
   SUBJECTS,
 } from '../utils/grading';
 import {
@@ -94,11 +103,13 @@ function buildFullGradeConfigs(subject: SubjectInfo): Record<GradeLevel, Subject
   for (const lvl of GRADE_LEVELS) {
     const resolved = resolveSubjectForRombel(subject, lvl);
     const explicitTeacher = subject.gradeConfigs?.[lvl]?.teacherName?.trim() || '';
+    const tpKktpCounts = normalizeTpKktpCounts(resolved.tpKktpCounts, resolved.tpCount);
     map[lvl] = {
       tpCount: resolved.tpCount,
       slmCount: resolved.slmCount,
       tpLabels: [...resolved.tpLabels],
-      tpKktpCounts: normalizeTpKktpCounts(resolved.tpKktpCounts, resolved.tpCount),
+      tpKktpCounts,
+      tpKktpLabels: normalizeTpKktpLabels(resolved.tpKktpLabels, resolved.tpCount, tpKktpCounts),
       teacherName: explicitTeacher,
     };
   }
@@ -116,14 +127,17 @@ function cloneOwnedSubjects(
     : subjects.filter((s) => currentUserUid && s.authorId === currentUserUid);
   return ownedSubjects.map((s) => {
     const tpCount = clampTpCount(s.tpCount);
+    const tpKktpCounts = normalizeTpKktpCounts(s.tpKktpCounts, tpCount);
     return {
       ...s,
       teacherName: s.teacherName?.trim() || '',
+      kkm: clampSubjectKkm(s.kkm, DEFAULT_SUBJECT_KKM),
       rombels: [...getEffectiveRombelsForSubject(s, effectivePoolRombels)],
       tpCount,
       slmCount: clampSlmCount(s.slmCount),
       tpLabels: [...(s.tpLabels || [])],
-      tpKktpCounts: normalizeTpKktpCounts(s.tpKktpCounts, tpCount),
+      tpKktpCounts,
+      tpKktpLabels: normalizeTpKktpLabels(s.tpKktpLabels, tpCount, tpKktpCounts),
       gradeConfigs: buildFullGradeConfigs(s),
     };
   });
@@ -161,6 +175,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [confirmSaveList, setConfirmSaveList] = useState<SubjectInfo[] | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const manuallyClearedTeacherIdsRef = useRef<Set<string>>(new Set());
   const listContainerRef = useRef<HTMLDivElement>(null);
 
@@ -234,6 +249,11 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     [drafts, selectedId],
   );
 
+  const filteredDrafts = useMemo(
+    () => filterSubjectsByQuery(drafts, searchQuery),
+    [drafts, searchQuery],
+  );
+
   const activeGradeConfig: SubjectGradeConfig = useMemo(() => {
     if (!activeDraft) {
       return {
@@ -246,22 +266,32 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           'Tujuan Pembelajaran 4',
         ],
         tpKktpCounts: [1, 1, 1, 1],
+        tpKktpLabels: {},
         teacherName: '',
       };
     }
     const existing = activeDraft.gradeConfigs?.[activeConfigGrade];
     if (existing) {
+      const tpKktpCounts = normalizeTpKktpCounts(existing.tpKktpCounts, existing.tpCount);
       return {
         ...existing,
-        tpKktpCounts: normalizeTpKktpCounts(existing.tpKktpCounts, existing.tpCount),
+        tpKktpCounts,
+        tpKktpLabels: normalizeTpKktpLabels(
+          existing.tpKktpLabels,
+          existing.tpCount,
+          tpKktpCounts,
+          activeDraft.tpKktpLabels,
+        ),
       };
     }
     const resolved = resolveSubjectForRombel(activeDraft, activeConfigGrade);
+    const tpKktpCounts = normalizeTpKktpCounts(resolved.tpKktpCounts, resolved.tpCount);
     return {
       tpCount: resolved.tpCount,
       slmCount: resolved.slmCount,
       tpLabels: [...resolved.tpLabels],
-      tpKktpCounts: normalizeTpKktpCounts(resolved.tpKktpCounts, resolved.tpCount),
+      tpKktpCounts,
+      tpKktpLabels: normalizeTpKktpLabels(resolved.tpKktpLabels, resolved.tpCount, tpKktpCounts),
       teacherName: '',
     };
   }, [activeDraft, activeConfigGrade]);
@@ -320,6 +350,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       name: defaultName,
       shortName: defaultName,
       teacherName: baseTeacher,
+      kkm: DEFAULT_SUBJECT_KKM,
       ...(currentUserUid ? { authorId: currentUserUid } : {}),
       rombels: [],
       tpCount: 4,
@@ -331,6 +362,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     setDrafts((prev) => [...prev, newSubject]);
     setSelectedId(newId);
     setActiveConfigGrade(1);
+    setSearchQuery('');
     markModified();
     requestAnimationFrame(() => {
       if (listContainerRef.current) {
@@ -355,6 +387,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       name: '',
       shortName: '',
       teacherName: baseTeacher,
+      kkm: DEFAULT_SUBJECT_KKM,
       ...(currentUserUid ? { authorId: currentUserUid } : {}),
       rombels: [],
       tpCount: 4,
@@ -366,6 +399,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     setDrafts([starter]);
     setSelectedId(starter.id);
     setActiveConfigGrade(1);
+    setSearchQuery('');
     markModified();
   };
 
@@ -388,6 +422,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         ...s,
         id: uniqueId,
         teacherName: isTeacherSignedIn ? autoTeacherName : '',
+        kkm: clampSubjectKkm(s.kkm, DEFAULT_SUBJECT_KKM),
         ...(currentUserUid ? { authorId: currentUserUid } : {}),
         rombels: [...getEffectiveRombelsForSubject(s, effectivePoolRombels)],
         tpLabels: [...s.tpLabels],
@@ -400,6 +435,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       setSelectedId(seeded[0].id);
       setActiveConfigGrade(getSubjectActiveGrades(seeded[0])[0] || 1);
     }
+    setSearchQuery('');
     markModified();
   };
 
@@ -427,6 +463,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     setConfirmSaveList(null);
     setFormError(null);
     setSaveSuccessNotice(null);
+    setSearchQuery('');
     setIsDirty(false);
   };
 
@@ -475,7 +512,14 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         return prevCfg.tpLabels[idx] || `Tujuan Pembelajaran ${idx + 1}`;
       });
       const nextKktpCounts = normalizeTpKktpCounts(prevCfg.tpKktpCounts, count);
-      return { ...prevCfg, tpCount: count, tpLabels: nextLabels, tpKktpCounts: nextKktpCounts };
+      const nextKktpLabels = normalizeTpKktpLabels(prevCfg.tpKktpLabels, count, nextKktpCounts);
+      return {
+        ...prevCfg,
+        tpCount: count,
+        tpLabels: nextLabels,
+        tpKktpCounts: nextKktpCounts,
+        tpKktpLabels: nextKktpLabels,
+      };
     });
   };
 
@@ -485,6 +529,23 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       const current = normalizeTpKktpCounts(prevCfg.tpKktpCounts, prevCfg.tpCount);
       current[tpIdx] = count;
       return { ...prevCfg, tpKktpCounts: current };
+    });
+  };
+
+  const handleChangeTpKktpLabel = (tpIdx: number, kktpIdx: number, value: string) => {
+    updateActiveGradeConfig((prevCfg) => {
+      const tpKey = `tp${tpIdx + 1}` as `tp${number}`;
+      const kktpCount = normalizeTpKktpCounts(prevCfg.tpKktpCounts, prevCfg.tpCount)[tpIdx] ?? 1;
+      const existingMap = prevCfg.tpKktpLabels || {};
+      const currentArr = Array.from({ length: kktpCount }, (_, k) => existingMap[tpKey]?.[k] || '');
+      currentArr[kktpIdx] = value.slice(0, 100);
+      return {
+        ...prevCfg,
+        tpKktpLabels: {
+          ...existingMap,
+          [tpKey]: currentArr,
+        },
+      };
     });
   };
 
@@ -499,6 +560,13 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       const fullConfigs = buildFullGradeConfigs(prev);
       const source = fullConfigs[activeConfigGrade];
       const sourceKktp = normalizeTpKktpCounts(source.tpKktpCounts, source.tpCount);
+      const sourceKktpLabels = normalizeTpKktpLabels(
+        source.tpKktpLabels,
+        source.tpCount,
+        sourceKktp,
+      );
+      const cloneKktpLabels = () =>
+        normalizeTpKktpLabels(sourceKktpLabels, source.tpCount, sourceKktp);
       const nextConfigs = {} as Record<GradeLevel, SubjectGradeConfig>;
       for (const lvl of GRADE_LEVELS) {
         nextConfigs[lvl] = {
@@ -506,6 +574,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           slmCount: source.slmCount,
           tpLabels: [...source.tpLabels],
           tpKktpCounts: [...sourceKktp],
+          tpKktpLabels: cloneKktpLabels(),
           teacherName: fullConfigs[lvl].teacherName || '',
         };
       }
@@ -515,6 +584,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         slmCount: source.slmCount,
         tpLabels: [...source.tpLabels],
         tpKktpCounts: [...sourceKktp],
+        tpKktpLabels: cloneKktpLabels(),
         gradeConfigs: nextConfigs,
       };
     });
@@ -562,12 +632,20 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           return (lbl || `Tujuan Pembelajaran ${tIdx + 1}`).slice(0, 80);
         });
         const tpKktpCounts = normalizeTpKktpCounts(cfg.tpKktpCounts, tpCount);
+        const tpKktpLabels = normalizeTpKktpLabels(
+          cfg.tpKktpLabels,
+          tpCount,
+          tpKktpCounts,
+          undefined,
+          { trim: true, omitEmpty: true },
+        );
         const gradeTeacher = formatTeacherNameWithTitles(cfg.teacherName || '').slice(0, 100);
         cleanGradeConfigs[lvl] = {
           tpCount,
           slmCount,
           tpLabels,
           tpKktpCounts,
+          ...(Object.keys(tpKktpLabels).length > 0 ? { tpKktpLabels } : {}),
           ...(gradeTeacher ? { teacherName: gradeTeacher } : {}),
         };
       }
@@ -582,6 +660,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         name: cleanName,
         shortName: cleanShort,
         teacherName: cleanTeacher,
+        kkm: clampSubjectKkm(item.kkm, DEFAULT_SUBJECT_KKM),
         ...(item.authorId || (isAdmin ? currentUserUid : undefined)
           ? { authorId: item.authorId || currentUserUid }
           : {}),
@@ -592,6 +671,17 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         tpKktpCounts: [
           ...(primaryCfg.tpKktpCounts || normalizeTpKktpCounts(undefined, primaryCfg.tpCount)),
         ],
+        ...(primaryCfg.tpKktpLabels && Object.keys(primaryCfg.tpKktpLabels).length > 0
+          ? {
+              tpKktpLabels: normalizeTpKktpLabels(
+                primaryCfg.tpKktpLabels,
+                primaryCfg.tpCount,
+                primaryCfg.tpKktpCounts,
+                undefined,
+                { trim: true, omitEmpty: true },
+              ),
+            }
+          : {}),
         gradeConfigs: cleanGradeConfigs,
       };
     });
@@ -645,7 +735,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
-              Pengaturan Mata Pelajaran, Guru, Kelas, TP, KKTP &amp; SLM
+              Pengaturan Mata Pelajaran, Guru, KKM, Kelas, TP, KKTP &amp; SLM
             </h2>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
               {isTeacherSignedIn && teacherName && (
@@ -759,7 +849,8 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900 tabular-nums">
-                Daftar Mata Pelajaran ({drafts.length})
+                Daftar Mata Pelajaran (
+                {searchQuery.trim() ? `${filteredDrafts.length}/${drafts.length}` : drafts.length})
               </h3>
               <span className="text-xs text-slate-500 whitespace-nowrap">
                 Pilih untuk edit
@@ -782,6 +873,43 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                 Tambah Mapel
               </button>
             </div>
+            {drafts.length > 0 && (
+              <div className="relative">
+                <label htmlFor="subject-list-search" className="sr-only">
+                  Cari nama guru, nama mapel, atau kode mapel
+                </label>
+                <Search
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="subject-list-search"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                    } else if (e.key === 'Escape' && searchQuery) {
+                      e.preventDefault();
+                      setSearchQuery('');
+                    }
+                  }}
+                  placeholder="Cari nama guru, mapel, atau kode..."
+                  className="w-full h-9 pl-8 pr-8 text-xs text-slate-900 bg-slate-50 border border-slate-300 rounded-lg placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-700"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Hapus pencarian"
+                    className="w-6 h-6 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-md absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {drafts.length === 0 ? (
@@ -797,69 +925,136 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                 Muat Template Mapel SD
               </button>
             </div>
+          ) : filteredDrafts.length === 0 ? (
+            <div className="p-4 text-center bg-slate-50 border border-dashed border-slate-300 rounded-lg space-y-2.5">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Tidak ada mata pelajaran yang cocok dengan{' '}
+                <span className="font-semibold text-slate-800">&quot;{searchQuery.trim()}&quot;</span>.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors"
+              >
+                Reset Pencarian
+              </button>
+            </div>
           ) : (
             <div
               ref={listContainerRef}
-              className="border border-slate-200 rounded-lg divide-y divide-slate-200 overflow-y-auto max-h-[224px] lg:max-h-[540px] bg-white"
+              className="border border-slate-200 rounded-xl divide-y divide-slate-200/80 overflow-y-auto max-h-[280px] lg:max-h-[560px] bg-white"
             >
-              {drafts.map((item) => {
+              {filteredDrafts.map((item) => {
                 const isSelected = activeDraft?.id === item.id;
                 const rombelLabel = formatSubjectRombelsSummary(item, effectivePoolRombels);
+                const hasRombels = (item.rombels?.length || 0) > 0;
                 const tpSlmLabel = formatSubjectTpSlmSummary(item);
-                const teacherShort = item.teacherName?.trim();
+                const teacherNames = getSubjectTeacherSearchNames(item);
+                const teacherDisplay =
+                  teacherNames.length > 1
+                    ? `${teacherNames[0]} (+${teacherNames.length - 1} guru)`
+                    : teacherNames[0] || '';
+                const teacherTitle = teacherNames.join(', ');
                 return (
                   <div
                     key={item.id}
-                    className={`flex items-center justify-between gap-2 px-3 py-1.5 transition-colors ${
+                    className={`group flex items-center gap-2 px-3.5 py-2.5 transition-colors ${
                       isSelected
-                        ? 'bg-sky-50 text-slate-900'
-                        : 'bg-white text-slate-800 hover:bg-slate-50/70'
+                        ? 'bg-sky-50/95 text-slate-900'
+                        : 'bg-white text-slate-800 hover:bg-slate-50/90'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => handleSelectSubject(item)}
-                      className="flex-1 text-left min-w-0 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 rounded"
+                      aria-current={isSelected ? 'true' : undefined}
+                      className="flex-1 text-left min-w-0 py-0.5 space-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 rounded-md"
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      {/* Baris 1: Kode & Nama Mata Pelajaran */}
+                      <div className="flex items-baseline gap-2 min-w-0">
                         <span
-                          className={`text-xs font-mono font-bold shrink-0 ${
-                            isSelected ? 'text-sky-900' : 'text-sky-800'
+                          className={`font-mono text-[11px] font-bold tracking-wide shrink-0 ${
+                            isSelected ? 'text-sky-800' : 'text-sky-700'
                           }`}
                         >
                           {item.code || 'MP'}
+                        </span>
+                        <span
+                          className={`text-[13px] leading-snug truncate ${
+                            isSelected
+                              ? 'font-semibold text-sky-950'
+                              : 'font-semibold text-slate-900'
+                          }`}
+                          title={item.name || '(Belum dinamai)'}
+                        >
+                          {item.name || '(Belum dinamai)'}
+                        </span>
+                      </div>
+
+                      {/* Baris 2: Nama Guru (baris khusus agar tidak terpotong oleh info kelas/TP) */}
+                      <p
+                        className={`text-xs truncate ${
+                          teacherDisplay
+                            ? isSelected
+                              ? 'text-slate-800 font-medium'
+                              : 'text-slate-600'
+                            : 'text-slate-400 italic'
+                        }`}
+                        title={teacherTitle || undefined}
+                      >
+                        {teacherDisplay ? `Guru: ${teacherDisplay}` : 'Belum ada guru mapel'}
+                      </p>
+
+                      {/* Baris 3: Cakupan Kelas & Struktur TP/SLM */}
+                      <div className="flex items-center gap-1.5 text-[11px] leading-tight truncate tabular-nums">
+                        <span
+                          className={
+                            hasRombels
+                              ? 'text-slate-500 truncate'
+                              : 'text-amber-700 font-medium shrink-0'
+                          }
+                        >
+                          {rombelLabel}
                         </span>
                         <span aria-hidden="true" className="text-slate-300 shrink-0">
                           ·
                         </span>
                         <span
-                          className={`text-xs truncate ${
-                            isSelected ? 'font-semibold text-slate-950' : 'font-medium text-slate-800'
+                          className={`font-mono shrink-0 ${
+                            isSelected ? 'text-sky-800 font-medium' : 'text-slate-600'
                           }`}
                         >
-                          {item.name || '(Belum dinamai)'}
+                          {tpSlmLabel}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300 shrink-0">
+                          ·
+                        </span>
+                        <span className="font-mono text-slate-500 shrink-0">
+                          KKM {resolveSubjectKkm(item, DEFAULT_SUBJECT_KKM)}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-600 mt-0.5 truncate tabular-nums">
-                        <span>{rombelLabel}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span className="font-mono text-sky-800">{tpSlmLabel}</span>
-                        {teacherShort && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span>{teacherShort}</span>
-                          </>
-                        )}
-                      </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPendingDeleteId(item.id)}
-                      aria-label={`Hapus mapel ${item.name || item.code}`}
-                      className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {isSelected && (
+                        <ChevronRight
+                          className="hidden lg:block w-4 h-4 text-sky-700 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteId(item.id)}
+                        aria-label={`Hapus mapel ${item.name || item.code}`}
+                        className={`w-9 h-9 inline-flex items-center justify-center rounded-lg transition-colors shrink-0 ${
+                          isSelected
+                            ? 'text-slate-500 hover:text-rose-700 hover:bg-rose-50'
+                            : 'text-slate-400 sm:opacity-70 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:text-rose-700 hover:bg-rose-50'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1071,12 +1266,97 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                 </div>
               </div>
 
-              {/* 2. Kelas / Rombel yang Diajar */}
+              {/* 2. KKM Mata Pelajaran */}
+              <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    2. KKM Mata Pelajaran
+                  </h3>
+                  <p className="text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
+                    Batas nilai minimal ketuntasan siswa pada mata pelajaran ini (0–100, default {DEFAULT_SUBJECT_KKM}).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <label htmlFor="subject-kkm-input" className="sr-only">
+                    KKM Mata Pelajaran (0–100)
+                  </label>
+                  <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white h-10">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          kkm: clampSubjectKkm(
+                            (prev.kkm ?? DEFAULT_SUBJECT_KKM) - 1,
+                            DEFAULT_SUBJECT_KKM,
+                          ),
+                        }))
+                      }
+                      disabled={resolveSubjectKkm(activeDraft, DEFAULT_SUBJECT_KKM) <= 0}
+                      aria-label="Kurangi nilai KKM"
+                      className="w-10 h-full flex items-center justify-center text-base font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors shrink-0"
+                    >
+                      -
+                    </button>
+                    <input
+                      id="subject-kkm-input"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={resolveSubjectKkm(activeDraft, DEFAULT_SUBJECT_KKM)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          kkm:
+                            raw === ''
+                              ? 0
+                              : clampSubjectKkm(Number(raw), DEFAULT_SUBJECT_KKM),
+                        }));
+                      }}
+                      className="w-14 h-full text-center font-mono tabular-nums text-sm font-semibold text-slate-900 border-x border-slate-200 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          kkm: clampSubjectKkm(
+                            (prev.kkm ?? DEFAULT_SUBJECT_KKM) + 1,
+                            DEFAULT_SUBJECT_KKM,
+                          ),
+                        }))
+                      }
+                      disabled={resolveSubjectKkm(activeDraft, DEFAULT_SUBJECT_KKM) >= 100}
+                      aria-label="Tambah nilai KKM"
+                      className="w-10 h-full flex items-center justify-center text-base font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors shrink-0"
+                    >
+                      +
+                    </button>
+                  </div>
+                  {resolveSubjectKkm(activeDraft, DEFAULT_SUBJECT_KKM) !== DEFAULT_SUBJECT_KKM && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          kkm: DEFAULT_SUBJECT_KKM,
+                        }))
+                      }
+                      className="h-10 px-3 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap transition-colors"
+                    >
+                      Default {DEFAULT_SUBJECT_KKM}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 3. Kelas / Rombel yang Diajar */}
               <div className="pt-6 border-t border-slate-200 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div>
                     <h3 className="text-base font-semibold text-slate-900 tabular-nums">
-                      2. Kelas / Rombel yang Diajar ({activeRombels.length}/{effectivePoolRombels.length})
+                      3. Kelas / Rombel yang Diajar ({activeRombels.length}/{effectivePoolRombels.length})
                     </h3>
                     <p className="text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
                       {availableRombels && availableRombels.length > 0
@@ -1179,12 +1459,12 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                 </div>
               </div>
 
-              {/* 3. Pengaturan TP, KKTP, SLM & Guru per Tingkat */}
+              {/* 4. Pengaturan TP, KKTP, SLM & Guru per Tingkat */}
               <div className="pt-6 border-t border-slate-200 space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div>
                     <h3 className="text-base font-semibold text-slate-900">
-                      3. Pengaturan TP, KKTP, SLM &amp; Guru per Tingkat
+                      4. Pengaturan TP, KKTP, SLM &amp; Guru per Tingkat
                     </h3>
                     <p className="text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
                       Pilih tab tingkat kelas di bawah untuk mengatur jumlah TP, KKTP tiap TP, SLM, dan guru khusus tingkat tersebut.
@@ -1402,11 +1682,11 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         </div>
                       </div>
 
-                      {/* Daftar Terpadu Tujuan Pembelajaran (TP) & KKTP per TP */}
+                      {/* Daftar Terpadu Tujuan Pembelajaran (TP), KKTP & Deskripsi KKTP per TP */}
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <h5 className="text-xs font-semibold text-slate-800">
-                            Daftar Tujuan Pembelajaran (TP) &amp; Jumlah KKTP — Kelas {activeConfigGrade}
+                            Daftar Tujuan Pembelajaran (TP), KKTP &amp; Deskripsi KKTP — Kelas {activeConfigGrade}
                           </h5>
                           <span className="text-xs text-slate-600">
                             Jika KKTP &gt; 1, nilai TP dihitung otomatis dari rata-rata KKTP-nya.
@@ -1414,91 +1694,180 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         </div>
 
                         <div className="border border-slate-200 rounded-xl overflow-hidden bg-white divide-y divide-slate-200">
-                          <div className="hidden sm:grid sm:grid-cols-12 gap-3 px-4 py-2.5 bg-slate-50 text-xs font-semibold text-slate-700">
-                            <div className="sm:col-span-2">Kode</div>
-                            <div className="sm:col-span-5">Nama / Topik TP (Opsional)</div>
-                            <div className="sm:col-span-3">Jumlah KKTP (1–8)</div>
-                            <div className="sm:col-span-2 text-right">Hitungan Nilai</div>
+                          <div className="hidden sm:flex items-center gap-4 px-4 py-2.5 bg-slate-50 text-xs font-semibold text-slate-700">
+                            <div className="w-16 shrink-0">Kode</div>
+                            <div className="flex-1 min-w-0">Topik TP &amp; Deskripsi KKTP (Opsional)</div>
+                            <div className="w-[236px] shrink-0 flex items-center justify-between gap-2">
+                              <span>Jumlah KKTP</span>
+                              <span className="text-right">Hitungan</span>
+                            </div>
                           </div>
 
                           {Array.from({ length: activeGradeConfig.tpCount }, (_, tIdx) => {
                             const kktpVal = activeGradeConfig.tpKktpCounts?.[tIdx] ?? 1;
+                            const tpKey = `tp${tIdx + 1}` as `tp${number}`;
+                            const kktpLabels = activeGradeConfig.tpKktpLabels?.[tpKey] || [];
+                            const hasMultipleKktp = kktpVal > 1;
                             return (
                               <div
                                 key={tIdx}
-                                className="grid grid-cols-1 sm:grid-cols-12 gap-3 px-4 py-3 items-center hover:bg-slate-50/50 transition-colors"
+                                className="px-3.5 sm:px-4 py-3.5 hover:bg-slate-50/40 transition-colors"
                               >
-                                <div className="sm:col-span-2 flex items-center justify-between sm:justify-start gap-2">
-                                  <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-sky-50 border border-sky-200 text-xs font-mono font-semibold text-sky-900 tabular-nums">
-                                    TP {tIdx + 1}
-                                  </span>
-                                  <span className="sm:hidden text-xs font-medium text-slate-600 tabular-nums">
-                                    {kktpVal > 1 ? `Rata-rata ${kktpVal} KKTP` : '1 nilai langsung'}
-                                  </span>
-                                </div>
-
-                                <div className="sm:col-span-5">
-                                  <label htmlFor={`tp-label-${tIdx}`} className="sr-only">
-                                    Nama TP {tIdx + 1} (Kelas {activeConfigGrade})
-                                  </label>
-                                  <input
-                                    id={`tp-label-${tIdx}`}
-                                    type="text"
-                                    value={activeGradeConfig.tpLabels[tIdx] || ''}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      updateActiveGradeConfig((prevCfg) => {
-                                        const nextLabels = Array.from(
-                                          { length: prevCfg.tpCount },
-                                          (_, i) =>
-                                            prevCfg.tpLabels[i] || `Tujuan Pembelajaran ${i + 1}`,
-                                        );
-                                        nextLabels[tIdx] = val;
-                                        return { ...prevCfg, tpLabels: nextLabels };
-                                      });
-                                    }}
-                                    placeholder={`Tujuan Pembelajaran ${tIdx + 1}`}
-                                    className="w-full h-10 sm:h-9 px-3 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-                                  />
-                                </div>
-
-                                <div className="sm:col-span-3 flex items-center justify-between sm:justify-start gap-2">
-                                  <span className="sm:hidden text-xs font-medium text-slate-700">
-                                    Jumlah KKTP:
-                                  </span>
-                                  <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white h-9">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleChangeTpKktpCount(tIdx, kktpVal - 1)}
-                                      disabled={kktpVal <= 1}
-                                      aria-label={`Kurangi KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
-                                      className="w-9 h-full flex items-center justify-center text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors"
-                                    >
-                                      -
-                                    </button>
-                                    <span className="w-9 text-center font-mono tabular-nums text-sm font-semibold text-sky-900 border-x border-slate-200">
-                                      {kktpVal}
+                                <div className="flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4">
+                                  {/* Kode TP + Ringkasan Mobile */}
+                                  <div className="flex items-center justify-between sm:w-16 sm:shrink-0">
+                                    <span className="inline-flex items-center justify-center min-w-[3.75rem] h-8 sm:h-9 px-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs font-mono font-semibold text-sky-900 tabular-nums whitespace-nowrap">
+                                      TP {tIdx + 1}
                                     </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleChangeTpKktpCount(tIdx, kktpVal + 1)}
-                                      disabled={kktpVal >= 8}
-                                      aria-label={`Tambah KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
-                                      className="w-9 h-full flex items-center justify-center text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                                    <span
+                                      className={`sm:hidden text-xs font-medium tabular-nums ${
+                                        hasMultipleKktp ? 'text-sky-800' : 'text-slate-500'
+                                      }`}
                                     >
-                                      +
-                                    </button>
+                                      {hasMultipleKktp
+                                        ? `Rata-rata ${kktpVal} KKTP`
+                                        : '1 nilai langsung'}
+                                    </span>
                                   </div>
-                                </div>
 
-                                <div className="hidden sm:block sm:col-span-2 text-right text-xs tabular-nums">
-                                  {kktpVal > 1 ? (
-                                    <span className="font-medium text-sky-800">
-                                      Rata-rata {kktpVal} KKTP
+                                  {/* Kolom Tengah: Nama TP + Grid Deskripsi KKTP */}
+                                  <div className="flex-1 min-w-0 space-y-2.5">
+                                    <div>
+                                      <label htmlFor={`tp-label-${tIdx}`} className="sr-only">
+                                        Nama TP {tIdx + 1} (Kelas {activeConfigGrade})
+                                      </label>
+                                      <input
+                                        id={`tp-label-${tIdx}`}
+                                        type="text"
+                                        value={activeGradeConfig.tpLabels[tIdx] || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          updateActiveGradeConfig((prevCfg) => {
+                                            const nextLabels = Array.from(
+                                              { length: prevCfg.tpCount },
+                                              (_, i) =>
+                                                prevCfg.tpLabels[i] ||
+                                                `Tujuan Pembelajaran ${i + 1}`,
+                                            );
+                                            nextLabels[tIdx] = val;
+                                            return { ...prevCfg, tpLabels: nextLabels };
+                                          });
+                                        }}
+                                        placeholder={`Tujuan Pembelajaran ${tIdx + 1}`}
+                                        className="w-full h-10 sm:h-9 px-3 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-lg placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                                      />
+                                    </div>
+
+                                    {/* Mobile Stepper Jumlah KKTP */}
+                                    <div className="flex sm:hidden items-center justify-between gap-3 py-1">
+                                      <span className="text-xs font-medium text-slate-700">
+                                        Jumlah KKTP (1–8)
+                                      </span>
+                                      <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white h-9 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleChangeTpKktpCount(tIdx, kktpVal - 1)}
+                                          disabled={kktpVal <= 1}
+                                          aria-label={`Kurangi KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                          className="w-9 h-full flex items-center justify-center text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                                        >
+                                          -
+                                        </button>
+                                        <span className="w-9 text-center font-mono tabular-nums text-sm font-semibold text-sky-900 border-x border-slate-200">
+                                          {kktpVal}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleChangeTpKktpCount(tIdx, kktpVal + 1)}
+                                          disabled={kktpVal >= 8}
+                                          aria-label={`Tambah KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                          className="w-9 h-full flex items-center justify-center text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                                        >
+                                          +
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {/* Input Deskripsi KKTP Simetris */}
+                                    <div className="space-y-1.5">
+                                      <span className="sm:hidden block text-xs font-medium text-slate-700">
+                                        Deskripsi KKTP (Opsional)
+                                      </span>
+                                      <div
+                                        className={`grid gap-2 ${
+                                          hasMultipleKktp ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+                                        }`}
+                                      >
+                                        {Array.from({ length: kktpVal }, (_, kIdx) => (
+                                          <div
+                                            key={kIdx}
+                                            className="flex items-stretch h-10 sm:h-9 bg-white border border-slate-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-sky-700 focus-within:border-sky-700 transition-shadow"
+                                          >
+                                            <label
+                                              htmlFor={`tp-kktp-desc-${tIdx}-${kIdx}`}
+                                              className="inline-flex items-center justify-center min-w-[2.5rem] px-2 bg-slate-50 border-r border-slate-200 font-mono tabular-nums text-[11px] font-semibold text-slate-600 select-none shrink-0"
+                                            >
+                                              K{kIdx + 1}
+                                            </label>
+                                            <input
+                                              id={`tp-kktp-desc-${tIdx}-${kIdx}`}
+                                              type="text"
+                                              maxLength={100}
+                                              value={kktpLabels[kIdx] || ''}
+                                              onChange={(e) =>
+                                                handleChangeTpKktpLabel(tIdx, kIdx, e.target.value)
+                                              }
+                                              aria-label={`Deskripsi KKTP ${kIdx + 1} TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                              placeholder={
+                                                kktpVal === 1
+                                                  ? 'Deskripsi KKTP (opsional)...'
+                                                  : `Deskripsi KKTP ${kIdx + 1} (opsional)...`
+                                              }
+                                              className="flex-1 min-w-0 h-full px-2.5 text-xs sm:text-[13px] text-slate-900 bg-transparent placeholder:text-slate-400 focus:outline-none"
+                                            />
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {/* Desktop Kontrol Jumlah KKTP & Hitungan Sejajar */}
+                                  <div className="hidden sm:flex sm:w-[236px] sm:shrink-0 items-center justify-between gap-2.5">
+                                    <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white h-9 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleChangeTpKktpCount(tIdx, kktpVal - 1)}
+                                        disabled={kktpVal <= 1}
+                                        aria-label={`Kurangi KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                        className="w-8 h-full flex items-center justify-center text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                                      >
+                                        -
+                                      </button>
+                                      <span className="w-8 text-center font-mono tabular-nums text-sm font-semibold text-sky-900 border-x border-slate-200">
+                                        {kktpVal}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleChangeTpKktpCount(tIdx, kktpVal + 1)}
+                                        disabled={kktpVal >= 8}
+                                        aria-label={`Tambah KKTP TP ${tIdx + 1} Kelas ${activeConfigGrade}`}
+                                        className="w-8 h-full flex items-center justify-center text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                    <span
+                                      className={`text-xs text-right tabular-nums whitespace-nowrap ${
+                                        hasMultipleKktp
+                                          ? 'font-medium text-sky-800'
+                                          : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {hasMultipleKktp
+                                        ? `Rata-rata ${kktpVal} KKTP`
+                                        : '1 nilai langsung'}
                                     </span>
-                                  ) : (
-                                    <span className="text-slate-600">1 nilai langsung</span>
-                                  )}
+                                  </div>
                                 </div>
                               </div>
                             );

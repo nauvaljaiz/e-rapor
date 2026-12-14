@@ -27,6 +27,7 @@ import {
   isSubjectAssignedToRombel,
   normalizeTpKktpCounts,
   resolveSubjectForRombel,
+  resolveSubjectKkm,
 } from './grading';
 
 export interface AnalyticsScopeParams {
@@ -366,7 +367,6 @@ interface EvaluatedEntry {
  */
 export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsReport {
   const config = params.config || DEFAULT_GRADING_CONFIG;
-  const kkm = config.kkm;
   const hariEfektif = Math.max(1, config.hariEfektif || 100);
 
   const { scopeMode, accessibleSubjects, accessibleRombels } = resolveAnalyticsAccess(
@@ -384,6 +384,10 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     subjectFilter === 'ALL'
       ? accessibleSubjects
       : accessibleSubjects.filter((s) => s.id === subjectFilter);
+  const kkm =
+    subjectFilter !== 'ALL' && activeSubjects.length === 1
+      ? resolveSubjectKkm(activeSubjects[0], config.kkm)
+      : config.kkm;
 
   // Determine valid rombels for the activeSubjects
   const schoolRombels = getSchoolRombelsFromStudents(params.students);
@@ -495,10 +499,12 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
   const stdDevScore = meanScore !== null ? computeStdDev(allScores, meanScore) : null;
   const deltaFromKkm = meanScore !== null ? roundOne(meanScore - kkm) : null;
 
-  const passedEntriesCount = allScores.filter((s) => s >= kkm).length;
-  const remedialEntriesCount = allScores.length - passedEntriesCount;
+  const passedEntriesCount = gradedEntries.filter(
+    (e) => (e.summary.nilaiRapor as number) >= resolveSubjectKkm(e.subject, config.kkm),
+  ).length;
+  const remedialEntriesCount = gradedEntries.length - passedEntriesCount;
   const passRate =
-    allScores.length > 0 ? roundOne((passedEntriesCount / allScores.length) * 100) : null;
+    gradedEntries.length > 0 ? roundOne((passedEntriesCount / gradedEntries.length) * 100) : null;
 
   // Predikat distribution (A, B, C, D)
   const predikatDefs: Array<{ kode: 'A' | 'B' | 'C' | 'D'; label: string; rangeLabel: string }> = [
@@ -631,11 +637,13 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
       kind: 'tp' | 'slm' | 'sas';
       subjectId: string;
       subjectName: string;
+      kkm: number;
       scores: number[];
     }
   >();
 
   for (const e of entries) {
+    const entryKkm = resolveSubjectKkm(e.subject, config.kkm);
     const tpKeys = getTpKeys(e.resolvedSubject.tpCount);
     const tpKktpCounts = normalizeTpKktpCounts(
       e.resolvedSubject.tpKktpCounts,
@@ -659,6 +667,7 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
           kind: 'tp',
           subjectId: e.subject.id,
           subjectName: e.subject.shortName || e.subject.name,
+          kkm: entryKkm,
           scores: [],
         });
       }
@@ -679,6 +688,7 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
           kind: 'slm',
           subjectId: e.subject.id,
           subjectName: e.subject.shortName || e.subject.name,
+          kkm: entryKkm,
           scores: [],
         });
       }
@@ -697,6 +707,7 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
         kind: 'sas',
         subjectId: e.subject.id,
         subjectName: e.subject.shortName || e.subject.name,
+        kkm: entryKkm,
         scores: [],
       });
     }
@@ -711,7 +722,7 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     const count = acc.scores.length;
     const avg =
       count > 0 ? roundOne(acc.scores.reduce((a, b) => a + b, 0) / count) : null;
-    const passed = acc.scores.filter((s) => s >= kkm).length;
+    const passed = acc.scores.filter((s) => s >= acc.kkm).length;
     return {
       key: acc.key,
       code: acc.code,
@@ -740,7 +751,8 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
       scores.length > 0
         ? roundOne(scores.reduce((a, b) => a + b, 0) / scores.length)
         : null;
-    const passed = scores.filter((s) => s >= kkm).length;
+    const subKkm = resolveSubjectKkm(sub, config.kkm);
+    const passed = scores.filter((s) => s >= subKkm).length;
     const attEntries = subGraded.length > 0 ? subGraded : subEntries;
     const attAvg =
       attEntries.length > 0
@@ -786,7 +798,9 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
       scores.length > 0
         ? roundOne(scores.reduce((a, b) => a + b, 0) / scores.length)
         : null;
-    const passed = scores.filter((s) => s >= kkm).length;
+    const passed = graded.filter(
+      (e) => (e.summary.nilaiRapor as number) >= resolveSubjectKkm(e.subject, config.kkm),
+    ).length;
     const gradedStuSet = new Set(graded.map((e) => e.student.id));
     const attEntries = graded.length > 0 ? graded : rombelEntries;
     const attPct =
@@ -853,7 +867,7 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     }
 
     const remedialSubjectNames = stuGraded
-      .filter((e) => (e.summary.nilaiRapor as number) < kkm)
+      .filter((e) => (e.summary.nilaiRapor as number) < resolveSubjectKkm(e.subject, config.kkm))
       .map((e) => e.subject.shortName || e.subject.name);
 
     let weakestSubject: { name: string; score: number } | null = null;
@@ -872,7 +886,9 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     const roundedAvgForPredikat = averageScore !== null ? Math.round(averageScore) : null;
     const isPassed =
       averageScore !== null
-        ? remedialSubjectNames.length === 0 && averageScore >= kkm
+        ? stuGraded.length > 0
+          ? remedialSubjectNames.length === 0
+          : averageScore >= kkm
         : null;
 
     return {
@@ -906,7 +922,7 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     .filter(
       (r) =>
         r.averageScore !== null &&
-        (r.averageScore < kkm || r.remedialSubjectNames.length > 0),
+        (r.isPassed === false || r.remedialSubjectNames.length > 0),
     )
     .sort((a, b) => (a.averageScore ?? 0) - (b.averageScore ?? 0));
 

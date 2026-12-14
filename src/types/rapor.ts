@@ -13,6 +13,7 @@ export interface SubjectGradeConfig {
   slmCount: number;
   tpLabels: string[];
   tpKktpCounts?: number[];
+  tpKktpLabels?: Partial<Record<`tp${number}`, string[]>>;
   teacherName?: string;
 }
 
@@ -23,6 +24,7 @@ export interface SubjectInfo {
   shortName: string;
   teacherName?: string;
   authorId?: string;
+  kkm?: number;
   grades?: GradeLevel[];
   rombels?: RombelId[];
   minGrade?: GradeLevel;
@@ -30,6 +32,7 @@ export interface SubjectInfo {
   slmCount: number;
   tpLabels: string[];
   tpKktpCounts?: number[];
+  tpKktpLabels?: Partial<Record<`tp${number}`, string[]>>;
   gradeConfigs?: Partial<Record<GradeLevel, SubjectGradeConfig>>;
 }
 

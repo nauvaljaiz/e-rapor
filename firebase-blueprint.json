@@ -431,6 +431,10 @@
           "type": "string",
           "maxLength": 100
         },
+        "kkm": {
+          "type": "integer",
+          "description": "Minimum passing score (0-100, default 70) for this subject"
+        },
         "rombels": {
           "type": "array",
           "items": {
@@ -457,9 +461,13 @@
             "type": "integer"
           }
         },
+        "tpKktpLabels": {
+          "type": "object",
+          "description": "Optional map of tp1..tp10 to arrays of KKTP descriptions (up to 8 entries per TP)"
+        },
         "gradeConfigs": {
           "type": "object",
-          "description": "Optional per-grade-level (1-6) overrides for tpCount, slmCount, tpLabels, and teacherName"
+          "description": "Optional per-grade-level (1-6) overrides for tpCount, slmCount, tpLabels, tpKktpCounts, tpKktpLabels, and teacherName"
         },
         "sortOrder": {
           "type": "integer"
