@@ -28,6 +28,7 @@ import {
   formatSubjectRombelsSummary,
   getEffectiveAdminRombels,
 } from '../utils/grading';
+import { notifyError, notifySuccess } from '../utils/notifications';
 
 type MemberFilter = 'all' | 'unassigned' | 'assigned';
 type DetailSectionTab = 'subjects' | 'rombels';
@@ -271,12 +272,14 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
         delete next[m.uid];
         return next;
       });
-      setMemberStatus(
-        `Tanggung jawab mengajar untuk ${m.displayName} (${draft.subjects.length} mapel) berhasil disimpan ke cloud.`,
-      );
+      const msg = `Tanggung jawab mengajar untuk ${m.displayName} (${draft.subjects.length} mapel) berhasil disimpan ke cloud.`;
+      setMemberStatus(msg);
+      notifySuccess(msg);
       setPendingSaveMember(null);
     } catch {
-      setMemberError(`Gagal menyimpan tanggung jawab mapel untuk ${m.displayName}.`);
+      const msg = `Gagal menyimpan tanggung jawab mapel untuk ${m.displayName}.`;
+      setMemberError(msg);
+      notifyError(msg);
     } finally {
       setSavingMemberUid(null);
     }
@@ -290,9 +293,13 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
       await onRemoveSchoolMember(target.uid);
       setPendingDeleteMember(null);
       resetMemberDraft(target.uid);
-      setMemberStatus(`Akun guru ${target.displayName} berhasil dihapus dari daftar sekolah.`);
+      const msg = `Akun guru ${target.displayName} berhasil dihapus dari daftar sekolah.`;
+      setMemberStatus(msg);
+      notifySuccess(msg);
     } catch {
-      setMemberError(`Gagal menghapus akun guru ${target.displayName}.`);
+      const msg = `Gagal menghapus akun guru ${target.displayName}.`;
+      setMemberError(msg);
+      notifyError(msg);
     } finally {
       setIsDeletingMember(false);
     }

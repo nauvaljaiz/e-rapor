@@ -23,6 +23,7 @@ import {
   resolveSubjectForRombel,
   sortStudentsAlphabetically,
 } from '../utils/grading';
+import { notifyError, notifySuccess } from '../utils/notifications';
 import { downloadClassRaporPdf, downloadStudentRaporPdf } from '../utils/pdfGenerator';
 import { downloadAllStudentsRecapXlsx } from '../utils/xlsxExport';
 
@@ -163,15 +164,21 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
     const cleanPredikat = activeNote.predikatEkskul.trim();
     const cleanCatatan = activeNote.catatanWali.trim();
     if (cleanEkskul && !cleanPredikat) {
-      setNoteError('Pilih predikat ekstrakurikuler terlebih dahulu jika nama kegiatan diisi.');
+      const msg = 'Pilih predikat ekstrakurikuler terlebih dahulu jika nama kegiatan diisi.';
+      setNoteError(msg);
+      notifyError(msg);
       return;
     }
     if (cleanCatatan.length > 600) {
-      setNoteError('Catatan wali kelas maksimal 600 karakter.');
+      const msg = 'Catatan wali kelas maksimal 600 karakter.';
+      setNoteError(msg);
+      notifyError(msg);
       return;
     }
     if (cleanEkskul.length > 120) {
-      setNoteError('Nama kegiatan ekstrakurikuler maksimal 120 karakter.');
+      const msg = 'Nama kegiatan ekstrakurikuler maksimal 120 karakter.';
+      setNoteError(msg);
+      notifyError(msg);
       return;
     }
     setNoteError(null);
@@ -187,7 +194,9 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       catatanWali: activeNote.catatanWali.trim(),
     });
     setConfirmSaveNoteOpen(false);
-    setNoteStatus(`Catatan rapor ${activeStudent?.name || ''} berhasil divalidasi & disimpan.`);
+    const msg = `Catatan rapor ${activeStudent?.name || ''} berhasil divalidasi & disimpan.`;
+    setNoteStatus(msg);
+    notifySuccess(msg);
   };
 
   const handleDownloadStudentPdf = () => {
@@ -201,7 +210,9 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       activeNote || undefined,
       allSubjects,
     );
-    setPdfFeedback(`Berhasil mengunduh ${filename}`);
+    const msg = `Berhasil mengunduh ${filename}`;
+    setPdfFeedback(msg);
+    notifySuccess(msg);
   };
 
   const handleDownloadClassPdf = () => {
@@ -216,7 +227,9 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       notes,
       allSubjects,
     );
-    setPdfFeedback(`Berhasil mengunduh PDF gabungan kelas ${filename}`);
+    const msg = `Berhasil mengunduh PDF gabungan kelas ${filename}`;
+    setPdfFeedback(msg);
+    notifySuccess(msg);
   };
 
   const handleExportAllRecapExcel = () => {
@@ -230,9 +243,9 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       school,
       semester: selectedSemester,
     });
-    setPdfFeedback(
-      `Berhasil mengekspor rekapitulasi nilai seluruh siswa (${result.studentCount} siswa · ${result.rombelCount} rombel) ke ${result.filename}`,
-    );
+    const msg = `Berhasil mengekspor rekapitulasi nilai seluruh siswa (${result.studentCount} siswa · ${result.rombelCount} rombel) ke ${result.filename}`;
+    setPdfFeedback(msg);
+    notifySuccess(msg);
   };
 
   const handlePrint = () => {

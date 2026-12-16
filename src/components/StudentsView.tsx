@@ -26,6 +26,7 @@ import {
   type ParsedXlsxImportResult,
 } from '../utils/xlsxImport';
 import { downloadAllStudentsRecapXlsx } from '../utils/xlsxExport';
+import { notifyError, notifySuccess } from '../utils/notifications';
 import { formatStudentName } from '../utils/teacherName';
 
 interface StudentsViewProps {
@@ -128,25 +129,40 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     );
   }, [classStudents, searchQuery]);
 
+  const showFormError = (msg: string) => {
+    setFormError(msg);
+    notifyError(msg);
+  };
+
+  const showEditError = (msg: string) => {
+    setEditError(msg);
+    notifyError(msg);
+  };
+
+  const showStatus = (msg: string) => {
+    setStatusMessage(msg);
+    notifySuccess(msg);
+  };
+
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanNis = nis.trim();
     const cleanName = formatStudentName(name);
     const targetRombel = normalizeRombelLabel(manualRombel) || selectedRombel;
     if (!cleanNis || !cleanName) {
-      setFormError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
+      showFormError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
       return;
     }
     if (!targetRombel) {
-      setFormError('Rombel kelas wajib diisi (contoh: 1A, 1E, 4B).');
+      showFormError('Rombel kelas wajib diisi (contoh: 1A, 1E, 4B).');
       return;
     }
     if (!/^[a-zA-Z0-9_\-]+$/.test(cleanNis)) {
-      setFormError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
+      showFormError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
       return;
     }
     if (students.some((s) => s.nis === cleanNis && s.rombel === targetRombel)) {
-      setFormError(`NIS ${cleanNis} sudah terdaftar di Rombel ${targetRombel}.`);
+      showFormError(`NIS ${cleanNis} sudah terdaftar di Rombel ${targetRombel}.`);
       return;
     }
 
@@ -161,7 +177,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     onAddStudent(newStudent);
     setNis('');
     setName('');
-    setStatusMessage(`Murid ${cleanName} ditambahkan ke Rombel ${targetRombel}.`);
+    showStatus(`Murid ${cleanName} ditambahkan ke Rombel ${targetRombel}.`);
   };
 
   const handleStartEditStudent = (student: Student) => {
@@ -190,15 +206,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     const targetRombel = normalizeRombelLabel(editRombel);
 
     if (!cleanNis || !cleanName) {
-      setEditError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
+      showEditError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
       return;
     }
     if (!/^[a-zA-Z0-9_\-]+$/.test(cleanNis)) {
-      setEditError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
+      showEditError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
       return;
     }
     if (!targetRombel) {
-      setEditError('Rombel kelas wajib valid (contoh: 1A, 2B, 4A).');
+      showEditError('Rombel kelas wajib valid (contoh: 1A, 2B, 4A).');
       return;
     }
     if (
@@ -206,7 +222,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         (s) => s.id !== editingStudent.id && s.rombel === targetRombel && s.nis === cleanNis,
       )
     ) {
-      setEditError(`NIS ${cleanNis} sudah digunakan siswa lain di Kelas ${targetRombel}.`);
+      showEditError(`NIS ${cleanNis} sudah digunakan siswa lain di Kelas ${targetRombel}.`);
       return;
     }
 
@@ -226,7 +242,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const handleConfirmUpdateStudent = () => {
     if (!pendingUpdateStudent || !onUpdateStudent) return;
     onUpdateStudent(pendingUpdateStudent);
-    setStatusMessage(
+    showStatus(
       `Data murid ${pendingUpdateStudent.name} (${pendingUpdateStudent.rombel}) berhasil diperbarui.`,
     );
     setPendingUpdateStudent(null);
@@ -237,7 +253,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const handleCsvImport = () => {
     const parsed = parseAttendanceCsv(csvText);
     if (parsed.length === 0) {
-      setFormError(
+      showFormError(
         'Format CSV tidak terbaca. Pastikan kolom mengikuti urutan: No, Nomor Induk, Nama Murid, JK, S, I, A.',
       );
       return;
@@ -245,7 +261,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setFormError(null);
     onImportCsvRows(selectedRombel, parsed);
     setCsvText('');
-    setStatusMessage(
+    showStatus(
       `${parsed.length} data murid dan kehadiran berhasil diimpor ke Rombel ${selectedRombel}.`,
     );
   };
@@ -271,7 +287,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       if (parsed.students.length === 0) {
         setXlsxPreview(null);
         setXlsxFileName('');
-        setFormError(
+        showFormError(
           'Tidak ada data siswa yang terbaca dari file Excel. Pastikan terdapat kolom: no, NIK, Nama Siswa, JK, dan rombel kelas.',
         );
         return;
@@ -282,7 +298,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     } catch {
       setXlsxPreview(null);
       setXlsxFileName('');
-      setFormError(
+      showFormError(
         'File Excel (.xlsx) gagal dibaca. Pastikan format file valid dan tidak terproteksi.',
       );
     }
@@ -291,7 +307,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const handleConfirmXlsxImport = () => {
     if (!xlsxPreview || xlsxPreview.students.length === 0) return;
     onImportXlsxStudents(xlsxPreview.students, xlsxMode);
-    setStatusMessage(
+    showStatus(
       `${xlsxPreview.students.length} siswa dari ${xlsxPreview.rombels.length} rombel (${xlsxPreview.rombels.join(', ')}) berhasil diimpor dan rombel otomatis disesuaikan.`,
     );
     setConfirmXlsxImportOpen(false);
@@ -313,7 +329,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   const handleDownloadXlsxTemplate = () => {
     const filename = downloadStudentsXlsxTemplate();
-    setStatusMessage(`Template ${filename} berhasil diunduh.`);
+    showStatus(`Template ${filename} berhasil diunduh.`);
   };
 
   const handleExportAllRecapExcel = () => {
@@ -328,7 +344,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       semester: selectedSemester,
     });
     setFormError(null);
-    setStatusMessage(
+    showStatus(
       `Berhasil mengekspor rekapitulasi nilai ${result.studentCount} siswa (${result.rombelCount} rombel) ke ${result.filename}`,
     );
   };
@@ -782,7 +798,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               const target = pendingDeleteStudent;
               setPendingDeleteStudent(null);
               onDeleteStudent(target.id);
-              setStatusMessage(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
+              showStatus(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
             }}
           />
 

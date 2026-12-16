@@ -1,8 +1,30 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronDown, Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal } from 'lucide-react';
+import { Check, ChevronDown, Copy, Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedSection, EASE_SMOOTH } from './MotionPrimitives';
+import { TableTooltipProvider, TooltipTh } from './TableTooltip';
+import {
+  getKktpCellHeaderTooltip,
+  getSlmHeaderTooltip,
+  getStaticColumnTooltip,
+  getTpAverageHeaderTooltip,
+  getTpHeaderTooltip,
+} from '../utils/gradebookTooltips';
+import {
+  buildSelectionTsv,
+  clearGradebookSelectionRange,
+  countEditableCellsInRange,
+  formatSelectionSummary,
+  getGradebookEditableTargets,
+  getGradebookRowGridValues,
+  getGradebookValueColCount,
+  getSelectionCellBoxShadow,
+  getSelectionEdgeFlags,
+  moveCoord,
+  normalizeSelectionRange,
+  type CellCoord,
+} from '../utils/gradebookSelection';
 import type {
   GradeLevel,
   GradingConfig,
@@ -35,9 +57,11 @@ import {
   isSubjectAssignedToRombel,
   normalizeTpKktpCounts,
   resolveSubjectForRombel,
+  resolveSubjectKkm,
   sortStudentsAlphabetically,
 } from '../utils/grading';
 import { formatCloudErrorMessage } from '../services/raporStorage';
+import { notifyError, notifyInfo, notifySuccess, notifyWarning } from '../utils/notifications';
 import { downloadRekapMapelPdf } from '../utils/pdfGenerator';
 import { downloadGradebookXlsx } from '../utils/gradebookXlsx';
 
@@ -89,12 +113,33 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   currentUserUid,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [draftGrades, setDraftGrades] = useState<Record<string, StudentSubjectGrade>>({});
+
+  const showValidationError = (msg: string) => {
+    setValidationError(msg);
+    notifyError(msg);
+  };
+
+  const showSuccessFeedback = (msg: string) => {
+    notifySuccess(msg);
+  };
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [isSavingGrades, setIsSavingGrades] = useState(false);
+  const [selectionAnchor, setSelectionAnchor] = useState<CellCoord | null>(null);
+  const [selectionFocus, setSelectionFocus] = useState<CellCoord | null>(null);
+  const [isSelectingDrag, setIsSelectingDrag] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState<string | null>(null);
+
   const gradeTableRef = useRef<HTMLTableElement>(null);
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const selectionBarRef = useRef<HTMLDivElement>(null);
+  const isDraggingRef = useRef(false);
+  const didDragRangeRef = useRef(false);
+  const dragStartCoordRef = useRef<CellCoord | null>(null);
+  const dragStartClientRef = useRef<{ x: number; y: number } | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const effectiveGrades = useMemo(
     () => ({ ...grades, ...draftGrades }),
@@ -104,6 +149,9 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   useEffect(() => {
     setConfirmSaveOpen(false);
     setValidationError(null);
+    setSelectionAnchor(null);
+    setSelectionFocus(null);
+    setCopiedSummary(null);
   }, [selectedRombel, selectedSubjectId, selectedSemester]);
 
   const activeGradeLevel = (Number(selectedRombel.charAt(0)) || 1) as GradeLevel;
@@ -199,6 +247,54 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     [rowModels, tpKeys, tpKktpCounts, slmKeys],
   );
 
+  const valueColCount = useMemo(
+    () => getGradebookValueColCount(tpKeys.length, tpKktpCounts, slmKeys.length),
+    [tpKeys.length, tpKktpCounts, slmKeys.length],
+  );
+
+  const selectionRange = useMemo(
+    () =>
+      selectionAnchor && selectionFocus
+        ? normalizeSelectionRange(selectionAnchor, selectionFocus)
+        : null,
+    [selectionAnchor, selectionFocus],
+  );
+
+  const gridValues = useMemo(
+    () =>
+      rowModels.map((row, idx) =>
+        getGradebookRowGridValues(row, idx, tpKeys, tpKktpCounts, slmKeys),
+      ),
+    [rowModels, tpKeys, tpKktpCounts, slmKeys],
+  );
+
+  const editableGridTargets = useMemo(
+    () => getGradebookEditableTargets(tpKeys, tpKktpCounts, slmKeys),
+    [tpKeys, tpKktpCounts, slmKeys],
+  );
+
+  const selectionEditableCount = useMemo(
+    () =>
+      canGradeCurrentSelection
+        ? countEditableCellsInRange(selectionRange, rowModels.length, editableGridTargets)
+        : 0,
+    [canGradeCurrentSelection, selectionRange, rowModels.length, editableGridTargets],
+  );
+
+  useEffect(() => {
+    setSelectionAnchor(null);
+    setSelectionFocus(null);
+  }, [searchQuery, rowModels.length]);
+
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    },
+    [],
+  );
+
   useLayoutEffect(() => {
     const table = gradeTableRef.current;
     if (!table) return;
@@ -285,7 +381,6 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const dirtyList = useMemo(() => Object.values(draftGrades), [draftGrades]);
 
   const stageDraftGrade = (updated: StudentSubjectGrade) => {
-    setFeedbackMessage(null);
     setConfirmSaveOpen(false);
     setDraftGrades((prev) => ({
       ...prev,
@@ -301,7 +396,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 365 || !Number.isInteger(n)) {
-        setValidationError(`Jumlah absensi (${field}) harus bilangan bulat antara 0 sampai 365 hari.`);
+        showValidationError(`Jumlah absensi (${field}) harus bilangan bulat antara 0 sampai 365 hari.`);
         return;
       }
     }
@@ -324,7 +419,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
-        setValidationError(`Nilai ${field} harus bilangan bulat antara 0 sampai 100.`);
+        showValidationError(`Nilai ${field} harus bilangan bulat antara 0 sampai 100.`);
         return;
       }
     }
@@ -349,7 +444,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
-        setValidationError(
+        showValidationError(
           `Nilai ${field.toUpperCase()} KKTP ${kktpIdx + 1} harus bilangan bulat antara 0 sampai 100.`,
         );
         return;
@@ -373,7 +468,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
-        setValidationError(`Nilai ${field.toUpperCase()} harus bilangan bulat antara 0 sampai 100.`);
+        showValidationError(`Nilai ${field.toUpperCase()} harus bilangan bulat antara 0 sampai 100.`);
         return;
       }
     }
@@ -435,7 +530,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
         const value = raw === '' ? null : Number(raw);
         const max = isAttendance ? 365 : 100;
         if (value !== null && (!Number.isInteger(value) || value < 0 || value > max)) {
-          setValidationError(
+          showValidationError(
             `${targetInput.getAttribute('aria-label') || 'Nilai'} harus berupa bilangan bulat antara 0 sampai ${max}.`,
           );
           return;
@@ -489,47 +584,406 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     setValidationError(null);
     setConfirmSaveOpen(false);
     setDraftGrades((prev) => ({ ...prev, ...Object.fromEntries(updatedRecords) }));
-    setFeedbackMessage(`Berhasil menempelkan ${pastedCount} nilai dari Excel.`);
+    showSuccessFeedback(`Berhasil menempelkan ${pastedCount} nilai dari Excel.`);
   };
 
-  const handleGradeTableKeyDown = (event: React.KeyboardEvent<HTMLTableElement>) => {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-grade-entry')) return;
+  const announceCopiedSelection = (cellCount: number, rowCount: number, colCount: number) => {
+    const label =
+      cellCount > 1 ? `${cellCount} sel (${rowCount}×${colCount}) disalin` : 'Nilai sel disalin';
+    setCopiedSummary(label);
+    showSuccessFeedback(
+      cellCount > 1
+        ? `${cellCount} sel (${rowCount}×${colCount}) disalin ke clipboard (siap ditempel ke Excel).`
+        : 'Nilai sel disalin ke clipboard.',
+    );
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
+      setCopiedSummary(null);
+    }, 2000);
+  };
+
+  const copySelectedCellsToClipboard = async () => {
+    if (!selectionRange || gridValues.length === 0) return;
+    const tsv = buildSelectionTsv(gridValues, selectionRange);
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(tsv);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = tsv;
+      textarea.setAttribute('readonly', 'true');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = document.execCommand('copy');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    if (copied) {
+      announceCopiedSelection(
+        selectionRange.cellCount,
+        selectionRange.rowCount,
+        selectionRange.colCount,
+      );
+    } else {
+      showValidationError('Gagal menyalin sel ke clipboard. Gunakan pintasan Ctrl+C / Cmd+C.');
+    }
+  };
+
+  const handleClearSelection = () => {
+    setSelectionAnchor(null);
+    setSelectionFocus(null);
+  };
+
+  const handleDeleteSelectedCells = () => {
+    if (!selectionRange || rowModels.length === 0) return;
+    if (!canGradeCurrentSelection) {
+      notifyWarning('Anda hanya memiliki akses lihat untuk mata pelajaran ini.');
+      return;
+    }
+
+    const { updatedRecords, clearedCellCount, editableCellCount } =
+      clearGradebookSelectionRange(
+        rowModels,
+        selectionRange,
+        tpKeys,
+        tpKktpCounts,
+        slmKeys,
+      );
+
+    if (editableCellCount === 0) {
+      notifyWarning('Tidak ada sel input nilai pada pilihan ini untuk dihapus.');
+      return;
+    }
+
+    if (clearedCellCount === 0 || updatedRecords.length === 0) {
+      notifyInfo('Semua sel nilai yang dipilih sudah kosong.');
+      return;
+    }
+
+    setValidationError(null);
+    setConfirmSaveOpen(false);
+    setDraftGrades((prev) => {
+      const next = { ...prev };
+      updatedRecords.forEach((record) => {
+        next[record.id] = record;
+      });
+      return next;
+    });
+    showSuccessFeedback(
+      clearedCellCount === 1
+        ? '1 nilai sel dihapus. Klik Simpan Nilai untuk menyinkronkan ke cloud.'
+        : `${clearedCellCount} nilai sel dihapus. Klik Simpan Nilai untuk menyinkronkan ke cloud.`,
+    );
+  };
+
+  const readCellCoordFromTarget = (target: EventTarget | null): CellCoord | null => {
+    if (!(target instanceof Element)) return null;
+    if (target.closest('button')) return null;
+    const td = target.closest<HTMLElement>('td[data-grid-row][data-grid-col]');
+    if (!td) return null;
+    const row = Number(td.dataset.gridRow);
+    const col = Number(td.dataset.gridCol);
+    if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+    return { row, col };
+  };
+
+  const focusCellElement = (coord: CellCoord) => {
+    const table = gradeTableRef.current;
+    if (!table) return;
+    const td = table.querySelector<HTMLElement>(
+      `td[data-grid-row="${coord.row}"][data-grid-col="${coord.col}"]`,
+    );
+    if (!td) return;
+    td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const input = td.querySelector<HTMLInputElement>('[data-grade-entry]');
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.select();
+    } else {
+      tableContainerRef.current?.focus({ preventScroll: true });
+    }
+  };
+
+  const handleTableMouseDown = (event: React.MouseEvent<HTMLTableSectionElement>) => {
+    if (event.button !== 0) return;
+    if (event.shiftKey && selectionAnchor) {
+      const coord = readCellCoordFromTarget(event.target);
+      if (coord) {
+        event.preventDefault();
+      }
+    }
+  };
+
+  const handleTablePointerDown = (event: React.PointerEvent<HTMLTableSectionElement>) => {
+    if (event.button !== 0 || event.pointerType === 'touch') return;
+    const coord = readCellCoordFromTarget(event.target);
+    if (!coord) return;
+
+    if (event.shiftKey && selectionAnchor) {
+      event.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      setSelectionFocus(coord);
+      tableContainerRef.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    dragStartCoordRef.current = coord;
+    dragStartClientRef.current = { x: event.clientX, y: event.clientY };
+    didDragRangeRef.current = false;
+    isDraggingRef.current = true;
+    setIsSelectingDrag(true);
+    setSelectionAnchor(coord);
+    setSelectionFocus(coord);
+
+    const targetEl = event.target as HTMLElement | null;
+    if (!targetEl?.closest('input')) {
+      window.getSelection()?.removeAllRanges();
+    }
+  };
+
+  useEffect(() => {
+    if (!isSelectingDrag) return;
+
+    const handlePointerMove = (event: PointerEvent) => {
+      if (!isDraggingRef.current || !dragStartCoordRef.current) return;
+
+      const scrollEl = tableScrollRef.current;
+      if (scrollEl) {
+        const rect = scrollEl.getBoundingClientRect();
+        const edgeThreshold = 36;
+        if (event.clientX > rect.right - edgeThreshold) {
+          scrollEl.scrollLeft += 18;
+        } else if (event.clientX < rect.left + edgeThreshold) {
+          scrollEl.scrollLeft -= 18;
+        }
+      }
+
+      const hoveredEl = document.elementFromPoint(event.clientX, event.clientY);
+      const coord = readCellCoordFromTarget(hoveredEl);
+      if (!coord) return;
+
+      const start = dragStartCoordRef.current;
+      const startPt = dragStartClientRef.current;
+      const movedFar =
+        startPt &&
+        (Math.abs(event.clientX - startPt.x) > 5 || Math.abs(event.clientY - startPt.y) > 5);
+
+      if (coord.row !== start.row || coord.col !== start.col || movedFar) {
+        didDragRangeRef.current = true;
+        window.getSelection()?.removeAllRanges();
+        if (
+          document.activeElement instanceof HTMLInputElement &&
+          gradeTableRef.current?.contains(document.activeElement)
+        ) {
+          document.activeElement.blur();
+          tableContainerRef.current?.focus({ preventScroll: true });
+        }
+      }
+
+      if (coord.row !== start.row || coord.col !== start.col) {
+        setSelectionFocus(coord);
+      } else if (didDragRangeRef.current) {
+        setSelectionFocus(start);
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (!isDraggingRef.current) return;
+      isDraggingRef.current = false;
+      setIsSelectingDrag(false);
+      if (didDragRangeRef.current) {
+        window.getSelection()?.removeAllRanges();
+        tableContainerRef.current?.focus({ preventScroll: true });
+      } else if (dragStartCoordRef.current) {
+        const table = gradeTableRef.current;
+        const start = dragStartCoordRef.current;
+        const td = table?.querySelector<HTMLElement>(
+          `td[data-grid-row="${start.row}"][data-grid-col="${start.col}"]`,
+        );
+        if (td && !td.querySelector('input')) {
+          tableContainerRef.current?.focus({ preventScroll: true });
+        }
+      }
+      dragStartCoordRef.current = null;
+      dragStartClientRef.current = null;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isSelectingDrag]);
+
+  useEffect(() => {
+    if (!selectionRange) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (tableContainerRef.current?.contains(target)) return;
+      if (selectionBarRef.current?.contains(target)) return;
+      setSelectionAnchor(null);
+      setSelectionFocus(null);
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
+  }, [selectionRange]);
+
+  const handleTableCopy = (event: React.ClipboardEvent<HTMLElement>) => {
+    if (!selectionRange || gridValues.length === 0) return;
+
+    const target = event.target;
+    const isInputTarget = target instanceof HTMLInputElement && target.hasAttribute('data-grade-entry');
+    if (selectionRange.cellCount === 1 && isInputTarget) {
+      const selectedText = window.getSelection()?.toString() ?? '';
+      if (selectedText.length > 0 && selectedText.length < target.value.length) {
+        return;
+      }
+    }
+
+    const tsv = buildSelectionTsv(gridValues, selectionRange);
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', tsv);
+    announceCopiedSelection(
+      selectionRange.cellCount,
+      selectionRange.rowCount,
+      selectionRange.colCount,
+    );
+  };
+
+  const handleGradeTableKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    const target = event.target;
+    const isInput = target instanceof HTMLInputElement && target.hasAttribute('data-grade-entry');
 
     if (event.key === 'Escape') {
-      input.blur();
+      if (selectionRange && selectionRange.cellCount > 1 && selectionAnchor) {
+        event.preventDefault();
+        setSelectionFocus(selectionAnchor);
+        return;
+      }
+      if (isInput) {
+        target.blur();
+      }
+      setSelectionAnchor(null);
+      setSelectionFocus(null);
+      return;
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (!selectionRange) return;
+      if (isInput && selectionRange.cellCount === 1) {
+        return;
+      }
+      event.preventDefault();
+      handleDeleteSelectedCells();
+      return;
+    }
+
+    const arrowDirectionMap: Record<string, 'up' | 'down' | 'left' | 'right'> = {
+      ArrowUp: 'up',
+      ArrowDown: 'down',
+      ArrowLeft: 'left',
+      ArrowRight: 'right',
+    };
+
+    if (event.shiftKey && event.key in arrowDirectionMap) {
+      const baseAnchor = selectionAnchor || readCellCoordFromTarget(target);
+      if (!baseAnchor) return;
+      event.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      const baseFocus = selectionFocus || baseAnchor;
+      const nextFocus = moveCoord(
+        baseFocus,
+        arrowDirectionMap[event.key],
+        rowModels.length,
+        valueColCount,
+      );
+      if (!selectionAnchor) setSelectionAnchor(baseAnchor);
+      setSelectionFocus(nextFocus);
+      if (isInput) {
+        target.blur();
+        tableContainerRef.current?.focus({ preventScroll: true });
+      }
+      const nextTd = gradeTableRef.current?.querySelector<HTMLElement>(
+        `td[data-grid-row="${nextFocus.row}"][data-grid-col="${nextFocus.col}"]`,
+      );
+      nextTd?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+
+    if (!isInput) {
+      if (selectionAnchor && event.key in arrowDirectionMap) {
+        event.preventDefault();
+        const base = selectionFocus || selectionAnchor;
+        const nextCoord = moveCoord(
+          base,
+          arrowDirectionMap[event.key],
+          rowModels.length,
+          valueColCount,
+        );
+        setSelectionAnchor(nextCoord);
+        setSelectionFocus(nextCoord);
+        focusCellElement(nextCoord);
+      }
       return;
     }
 
     if (!['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
 
     event.preventDefault();
-    const row = input.closest<HTMLTableRowElement>('tr');
+    const row = target.closest<HTMLTableRowElement>('tr');
     if (!row) return;
 
     if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const rows = Array.from(event.currentTarget.querySelectorAll('tbody tr'));
+      const rows = Array.from(gradeTableRef.current?.querySelectorAll('tbody tr') || []);
       const rowIndex = rows.indexOf(row);
       const targetRow = rows[rowIndex + (event.key === 'ArrowUp' ? -1 : 1)];
       if (!targetRow) return;
       const targetInputs = targetRow.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
       const currentInputs = row.querySelectorAll<HTMLInputElement>('[data-grade-entry]');
-      const inputIndex = Array.from(currentInputs).indexOf(input);
+      const inputIndex = Array.from(currentInputs).indexOf(target);
       const nextInput = targetInputs[inputIndex];
       if (nextInput) {
         nextInput.focus();
         nextInput.select();
+        const nextCoord = readCellCoordFromTarget(nextInput);
+        if (nextCoord) {
+          setSelectionAnchor(nextCoord);
+          setSelectionFocus(nextCoord);
+        }
       }
       return;
     }
 
     const rowInputs = Array.from(row.querySelectorAll<HTMLInputElement>('[data-grade-entry]'));
-    const inputIndex = rowInputs.indexOf(input);
+    const inputIndex = rowInputs.indexOf(target);
     const nextIndex = inputIndex + (event.key === 'ArrowRight' ? 1 : -1);
     const nextInput = rowInputs[nextIndex];
     if (nextInput) {
       nextInput.focus();
       nextInput.select();
+      const nextCoord = readCellCoordFromTarget(nextInput);
+      if (nextCoord) {
+        setSelectionAnchor(nextCoord);
+        setSelectionFocus(nextCoord);
+      }
     }
   };
 
@@ -575,13 +1029,13 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
   const handleRequestSaveGrades = () => {
     if (dirtyList.length === 0) {
-      setValidationError('Belum ada perubahan nilai untuk disimpan.');
+      showValidationError('Belum ada perubahan nilai untuk disimpan.');
       return;
     }
     for (const rec of dirtyList) {
       const err = validateGradeRecord(rec);
       if (err) {
-        setValidationError(err);
+        showValidationError(err);
         return;
       }
     }
@@ -604,9 +1058,9 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       const savedCount = dirtyList.length;
       setDraftGrades({});
       setConfirmSaveOpen(false);
-      setFeedbackMessage(`Berhasil memvalidasi & menyimpan ${savedCount} data nilai siswa.`);
+      showSuccessFeedback(`Berhasil memvalidasi & menyimpan ${savedCount} data nilai siswa.`);
     } catch (err) {
-      setValidationError(`Gagal menyimpan nilai ke cloud: ${formatCloudErrorMessage(err)}`);
+      showValidationError(`Gagal menyimpan nilai ke cloud: ${formatCloudErrorMessage(err)}`);
     } finally {
       setIsSavingGrades(false);
     }
@@ -625,7 +1079,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       tpKktpCounts,
       slmKeys,
     });
-    setFeedbackMessage(`XLSX ${filename} berhasil diunduh.`);
+    showSuccessFeedback(`XLSX ${filename} berhasil diunduh.`);
   };
 
   const handleExportRekapPdf = () => {
@@ -639,7 +1093,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       config,
       effectiveGrades,
     );
-    setFeedbackMessage(`PDF ${filename} berhasil dibuat.`);
+    showSuccessFeedback(`PDF ${filename} berhasil dibuat.`);
   };
 
   return (
@@ -982,11 +1436,6 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:items-center gap-2 w-full lg:w-auto">
-          {feedbackMessage && (
-            <span className="col-span-2 sm:col-span-3 lg:col-span-1 text-xs text-emerald-700 font-medium lg:mr-2" role="status">
-              {feedbackMessage}
-            </span>
-          )}
           <button
             type="button"
             onClick={handleRequestSaveGrades}
@@ -1151,184 +1600,320 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     : `${rowModels.length} dari ${classStudents.length} Murid`}
                 </span>
                 <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="tabular-nums">KKM {config.kkm}</span>
+                <span className="tabular-nums">
+                  KKM {resolveSubjectKkm(resolvedActiveSubject, config.kkm)}
+                </span>
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 h-3 bg-white border border-slate-300 inline-block" aria-hidden="true" />
-                  Input nilai
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 h-3 bg-slate-100 border border-slate-300 inline-block" aria-hidden="true" />
-                  Hitung otomatis
-                </span>
-                <span className="hidden md:inline text-slate-400">
-                  Panah / Enter untuk pindah sel
-                </span>
-                <span className="hidden md:inline text-slate-400">
-                  Tempel dari Excel untuk mengisi banyak sel
-                </span>
+              <div
+                ref={selectionBarRef}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-slate-500"
+              >
+                {selectionRange && selectionRange.cellCount > 1 ? (
+                  <div
+                    data-testid="gradebook-selection-controls"
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <span className="font-semibold text-sky-900 tabular-nums">
+                      {formatSelectionSummary(selectionRange)} dipilih
+                    </span>
+                    <button
+                      type="button"
+                      onClick={copySelectedCellsToClipboard}
+                      data-testid="copy-selected-cells-btn"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                        copiedSummary
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-sky-800 text-white border-sky-800 hover:bg-sky-900'
+                      }`}
+                    >
+                      {copiedSummary ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          Tersalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          Salin (Ctrl+C)
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteSelectedCells}
+                      disabled={selectionEditableCount === 0}
+                      data-testid="delete-selected-cells-btn"
+                      title={
+                        selectionEditableCount > 0
+                          ? `Hapus ${selectionEditableCount} sel input nilai (Delete / Backspace)`
+                          : 'Pilihan tidak memuat sel input nilai yang dapat dihapus'
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-md hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Hapus (Del)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearSelection}
+                      aria-label="Batalkan pilihan sel"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
+                    >
+                      <X className="w-3 h-3" aria-hidden="true" />
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-3 bg-white border border-slate-300 inline-block" aria-hidden="true" />
+                      Input nilai
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-3 bg-slate-100 border border-slate-300 inline-block" aria-hidden="true" />
+                      Hitung otomatis
+                    </span>
+                    <span className="text-sky-800/80 font-medium">
+                      Arahkan kursor / ketuk judul kolom untuk info &amp; bobot
+                    </span>
+                    <span className="hidden xl:inline text-slate-400">
+                      Seret sel · Ctrl+C salin · Del hapus · Tempel Excel
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <TableTooltipProvider>
+            <div
+              ref={tableContainerRef}
+              tabIndex={-1}
+              onKeyDown={handleGradeTableKeyDown}
+              onCopy={handleTableCopy}
+              className="focus:outline-none"
+            >
+            <div ref={tableScrollRef} className="overflow-x-auto">
               <table
                 ref={gradeTableRef}
-                onKeyDown={handleGradeTableKeyDown}
                 onPaste={handleGradeTablePaste}
                 className="w-full border-collapse text-xs"
               >
                 <thead>
                   {/* Tier 1: Domain Group Bands */}
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 text-[11px]">
-                    <th
+                    <TooltipTh
                       rowSpan={3}
                       data-sticky-column="0"
+                      tooltip={getStaticColumnTooltip('no', config, resolvedActiveSubject)}
                       className="md:sticky z-30 w-8 min-w-[32px] px-1 py-2 text-center font-semibold border-r border-slate-200 bg-slate-100"
                     >
                       No
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       rowSpan={3}
                       data-sticky-column="1"
+                      tooltip={getStaticColumnTooltip('nis', config, resolvedActiveSubject)}
+                      showDottedHint
                       className="md:sticky z-30 w-[80px] min-w-[80px] px-2 py-2 text-left font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100"
                     >
                       NIS
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       rowSpan={3}
                       data-sticky-column="2"
+                      tooltip={getStaticColumnTooltip('nama', config, resolvedActiveSubject)}
                       className="sticky z-30 w-[144px] sm:w-[164px] min-w-[144px] sm:min-w-[164px] max-w-[180px] px-2 py-2 text-left font-semibold border-r border-slate-200 whitespace-nowrap bg-slate-100 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none"
                     >
                       Nama Murid
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       rowSpan={3}
                       data-sticky-column="3"
+                      tooltip={getStaticColumnTooltip('jk', config, resolvedActiveSubject)}
+                      showDottedHint
                       className="md:sticky z-30 w-8 min-w-[32px] px-1 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)]"
                     >
                       JK
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       colSpan={5}
+                      tooltip={getStaticColumnTooltip('band-kehadiran', config, resolvedActiveSubject)}
                       className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-slate-800 shadow-[inset_0_2px_0_0_#10b981] whitespace-nowrap"
                     >
                       Kehadiran
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       colSpan={2}
+                      tooltip={getStaticColumnTooltip('band-sikap', config, resolvedActiveSubject)}
                       className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-slate-800 shadow-[inset_0_2px_0_0_#d97706] whitespace-nowrap"
                     >
                       Sikap &amp; Keaktifan
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       colSpan={totalFormatifCols + 1}
+                      tooltip={getStaticColumnTooltip('band-formatif', config, resolvedActiveSubject)}
                       className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-sky-950 shadow-[inset_0_2px_0_0_#0284c7] whitespace-nowrap"
                     >
                       Asesmen Formatif ({tpKeys.length} TP)
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       colSpan={slmKeys.length + 1}
+                      tooltip={getStaticColumnTooltip('band-sumatif', config, resolvedActiveSubject)}
                       className="px-1.5 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-teal-950 shadow-[inset_0_2px_0_0_#0d9488] whitespace-nowrap"
                     >
                       Asesmen Sumatif ({slmKeys.length} SLM)
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       rowSpan={3}
+                      tooltip={getStaticColumnTooltip('sas', config, resolvedActiveSubject)}
+                      showDottedHint
                       className="w-[42px] min-w-[42px] px-1 py-2 text-center font-semibold border-r border-slate-300 bg-slate-100 text-indigo-950 shadow-[inset_0_2px_0_0_#4f46e5] whitespace-nowrap"
-                      title="Sumatif Akhir Semester (terpisah dari Asesmen Sumatif)"
                     >
                       SAS
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       colSpan={3}
+                      darkSurface
+                      tooltip={getStaticColumnTooltip('band-akhir', config, resolvedActiveSubject)}
                       className="px-1.5 py-2 text-center font-semibold bg-slate-900 text-white shadow-[inset_0_2px_0_0_#0284c7] whitespace-nowrap"
                     >
                       Nilai Akhir Rapor
-                    </th>
+                    </TooltipTh>
                   </tr>
 
                   {/* Tier 2: Column & TP Headers */}
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 text-[11px]">
                     {/* Kehadiran */}
-                    <th rowSpan={2} className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap" title="Sakit">
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('sakit', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                    >
                       S
-                    </th>
-                    <th rowSpan={2} className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap" title="Ijin">
+                    </TooltipTh>
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('ijin', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                    >
                       I
-                    </th>
-                    <th rowSpan={2} className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap" title="Alfa">
+                    </TooltipTh>
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('alfa', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[34px] min-w-[34px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
+                    >
                       A
-                    </th>
-                    <th rowSpan={2} className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100/70 whitespace-nowrap" title="Hadir (Hari)">
+                    </TooltipTh>
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('hadir', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100/70 whitespace-nowrap"
+                    >
                       Hadir
-                    </th>
-                    <th rowSpan={2} className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-slate-100/70 whitespace-nowrap" title="Nilai Kehadiran">
+                    </TooltipTh>
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('nilai-hadir', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-slate-100/70 whitespace-nowrap"
+                    >
                       Nilai
-                    </th>
+                    </TooltipTh>
 
                     {/* Sikap & Keaktifan */}
-                    <th
+                    <TooltipTh
                       rowSpan={2}
+                      tooltip={getStaticColumnTooltip('keaktifan', config, resolvedActiveSubject)}
+                      showDottedHint
                       className="w-[58px] min-w-[58px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
-                      title="Keaktifan dan Partisipasi"
                     >
                       Keaktifan
-                    </th>
-                    <th
+                    </TooltipTh>
+                    <TooltipTh
                       rowSpan={2}
+                      tooltip={getStaticColumnTooltip('sikap', config, resolvedActiveSubject)}
+                      showDottedHint
                       className="w-[54px] min-w-[54px] px-1 py-1.5 text-center font-medium border-r border-slate-300 whitespace-nowrap"
-                      title="Sikap dan Perilaku"
                     >
                       Sikap
-                    </th>
+                    </TooltipTh>
 
                     {/* Formatif Dinamis (Header TP & Jumlah KKTP) */}
                     {tpKeys.map((field, tpIdx) => {
                       const count = tpKktpCounts[tpIdx] ?? 1;
                       return (
-                        <th
+                        <TooltipTh
                           key={field}
                           colSpan={count > 1 ? count + 1 : 1}
+                          tooltip={getTpHeaderTooltip(resolvedActiveSubject, tpIdx, count, config)}
                           className="px-1 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap text-sky-950"
-                          title={resolvedActiveSubject.tpLabels[tpIdx] || `Tujuan Pembelajaran ${tpIdx + 1}`}
                         >
                           <div>TP {tpIdx + 1}</div>
                           <div className="text-[10px] font-normal text-slate-500 tabular-nums">
                             {count} KKTP
                           </div>
-                        </th>
+                        </TooltipTh>
                       );
                     })}
-                    <th rowSpan={2} className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-sky-50/60 text-sky-950 whitespace-nowrap" title="Rata-rata Formatif">
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('rata-f', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-sky-50/60 text-sky-950 whitespace-nowrap"
+                    >
                       Rata-F
-                    </th>
+                    </TooltipTh>
 
                     {/* Sumatif Dinamis */}
                     {slmKeys.map((field, slmIdx) => (
-                      <th
+                      <TooltipTh
                         rowSpan={2}
                         key={field}
+                        tooltip={getSlmHeaderTooltip(slmIdx, config)}
+                        showDottedHint
                         className="w-[40px] min-w-[40px] px-1 py-1.5 text-center font-medium border-r border-slate-200 whitespace-nowrap"
-                        title={`Sumatif Lingkup Materi ${slmIdx + 1}`}
                       >
                         SLM {slmIdx + 1}
-                      </th>
+                      </TooltipTh>
                     ))}
-                    <th rowSpan={2} className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-teal-50/60 text-teal-950 whitespace-nowrap" title="Rata-rata Sumatif">
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('rata-s', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-300 bg-teal-50/60 text-teal-950 whitespace-nowrap"
+                    >
                       Rata-S
-                    </th>
+                    </TooltipTh>
 
                     {/* Nilai Akhir Rapor */}
-                    <th rowSpan={2} className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap" title="Nilai Akhir Rapor">
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('akhir', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[42px] min-w-[42px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap"
+                    >
                       Akhir
-                    </th>
-                    <th rowSpan={2} className="w-[38px] min-w-[38px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap" title="Predikat">
+                    </TooltipTh>
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('pred', config, resolvedActiveSubject)}
+                      showDottedHint
+                      className="w-[38px] min-w-[38px] px-1 py-1.5 text-center font-semibold border-r border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap"
+                    >
                       Pred
-                    </th>
-                    <th rowSpan={2} className="w-[50px] min-w-[50px] px-1 py-1.5 text-center font-semibold bg-slate-100 text-slate-900 whitespace-nowrap">
+                    </TooltipTh>
+                    <TooltipTh
+                      rowSpan={2}
+                      tooltip={getStaticColumnTooltip('rapor', config, resolvedActiveSubject)}
+                      className="w-[50px] min-w-[50px] px-1 py-1.5 text-center font-semibold bg-slate-100 text-slate-900 whitespace-nowrap"
+                    >
                       Rapor
-                    </th>
+                    </TooltipTh>
                   </tr>
 
                   {/* Tier 3: Sub-Headers KKTP & Rata-rata per TP */}
@@ -1338,21 +1923,23 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       return (
                         <React.Fragment key={field}>
                           {Array.from({ length: count }, (_, kIdx) => (
-                            <th
+                            <TooltipTh
                               key={`${field}-k${kIdx}`}
+                              tooltip={getKktpCellHeaderTooltip(resolvedActiveSubject, tpIdx, kIdx, count)}
+                              showDottedHint
                               className="w-[36px] min-w-[36px] px-0.5 py-1 text-center font-medium border-r border-slate-200 whitespace-nowrap"
-                              title={`${resolvedActiveSubject.tpLabels[tpIdx] || `TP ${tpIdx + 1}`} · KKTP ${kIdx + 1}`}
                             >
                               K{kIdx + 1}
-                            </th>
+                            </TooltipTh>
                           ))}
                           {count > 1 && (
-                            <th
+                            <TooltipTh
+                              tooltip={getTpAverageHeaderTooltip(tpIdx, count)}
+                              showDottedHint
                               className="w-[38px] min-w-[38px] px-0.5 py-1 text-center font-semibold border-r border-slate-200 whitespace-nowrap bg-sky-50/60 text-sky-900"
-                              title={`Rata-rata TP ${tpIdx + 1} dari ${count} KKTP`}
                             >
                               TP{tpIdx + 1}
-                            </th>
+                            </TooltipTh>
                           )}
                         </React.Fragment>
                       );
@@ -1360,7 +1947,15 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-slate-200 bg-white">
+                <tbody
+                  onMouseDown={handleTableMouseDown}
+                  onPointerDown={handleTablePointerDown}
+                  className={`divide-y divide-slate-200 bg-white ${
+                    isSelectingDrag || (selectionRange && selectionRange.cellCount > 1)
+                      ? 'select-none'
+                      : ''
+                  }`}
+                >
                   {rowModels.map(({ student, record, summary }, index) => {
                     const predColor =
                       summary.predikat.kode === 'A'
@@ -1373,6 +1968,43 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                               ? 'text-rose-700'
                               : 'text-slate-400';
 
+                    const isMultiRange = Boolean(selectionRange && selectionRange.cellCount > 1);
+                    let colCursor = 0;
+                    const nextCellMeta = (isEditableCell: boolean, stickyShadow?: string) => {
+                      const col = colCursor;
+                      colCursor += 1;
+                      const flags = getSelectionEdgeFlags(
+                        index,
+                        col,
+                        selectionRange,
+                        selectionAnchor,
+                        selectionFocus,
+                      );
+                      const showCellBox = flags.isSelected && (isMultiRange || !isEditableCell);
+                      const boxShadow = showCellBox
+                        ? getSelectionCellBoxShadow(flags, stickyShadow)
+                        : stickyShadow;
+                      const isRangeHighlight = flags.isSelected && isMultiRange && !flags.isAnchor;
+                      const isAnchorHighlight =
+                        flags.isSelected && flags.isAnchor && (isMultiRange || !isEditableCell);
+                      return {
+                        col,
+                        flags,
+                        boxShadow,
+                        dataAttrs: {
+                          'data-grid-row': index,
+                          'data-grid-col': col,
+                          'data-grid-selected': isRangeHighlight ? 'true' : undefined,
+                          'data-grid-anchor': isAnchorHighlight ? 'true' : undefined,
+                        },
+                      };
+                    };
+
+                    const noMeta = nextCellMeta(false);
+                    const nisMeta = nextCellMeta(false);
+                    const namaMeta = nextCellMeta(false);
+                    const jkMeta = nextCellMeta(false);
+
                     return (
                       <tr
                         key={student.id}
@@ -1381,26 +2013,34 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                       >
                         <td
                           data-sticky-column="0"
-                          className="md:sticky z-10 h-9 px-1 text-center font-mono tabular-nums text-[11px] text-slate-500 border-r border-slate-200 w-8 bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 transition-colors"
+                          {...noMeta.dataAttrs}
+                          style={noMeta.boxShadow ? { boxShadow: noMeta.boxShadow } : undefined}
+                          className="md:sticky z-10 h-9 px-1 text-center font-mono tabular-nums text-[11px] text-slate-500 border-r border-slate-200 w-8 bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white cursor-cell transition-colors"
                         >
                           {index + 1}
                         </td>
                         <td
                           data-sticky-column="1"
-                          className="md:sticky z-10 h-9 px-2 font-mono tabular-nums text-[11px] text-slate-600 border-r border-slate-200 whitespace-nowrap w-[80px] bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 transition-colors"
+                          {...nisMeta.dataAttrs}
+                          style={nisMeta.boxShadow ? { boxShadow: nisMeta.boxShadow } : undefined}
+                          className="md:sticky z-10 h-9 px-2 font-mono tabular-nums text-[11px] text-slate-600 border-r border-slate-200 whitespace-nowrap w-[80px] bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white cursor-cell transition-colors"
                         >
                           {student.nis}
                         </td>
                         <td
                           data-sticky-column="2"
                           title={student.name}
-                          className="sticky z-10 h-9 px-2 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[144px] sm:w-[164px] max-w-[180px] truncate bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none transition-colors"
+                          {...namaMeta.dataAttrs}
+                          style={namaMeta.boxShadow ? { boxShadow: namaMeta.boxShadow } : undefined}
+                          className="sticky z-10 h-9 px-2 font-medium text-slate-900 border-r border-slate-200 whitespace-nowrap w-[144px] sm:w-[164px] max-w-[180px] truncate bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] md:shadow-none cursor-cell transition-colors"
                         >
                           {student.name}
                         </td>
                         <td
                           data-sticky-column="3"
-                          className="md:sticky z-10 h-9 px-1 text-center text-[11px] text-slate-600 border-r border-slate-300 w-8 bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] transition-colors"
+                          {...jkMeta.dataAttrs}
+                          style={jkMeta.boxShadow ? { boxShadow: jkMeta.boxShadow } : undefined}
+                          className="md:sticky z-10 h-9 px-1 text-center text-[11px] text-slate-600 border-r border-slate-300 w-8 bg-white group-hover:bg-sky-50/90 group-focus-within:bg-sky-50 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white md:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] cursor-cell transition-colors"
                         >
                           {student.gender}
                         </td>
@@ -1408,8 +2048,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                         {/* Absensi inputs (Excel-style full cell) */}
                         {(['sakit', 'ijin', 'alfa'] as const).map((field) => {
                           const labelMap = { sakit: 'Sakit', ijin: 'Ijin', alfa: 'Alfa' };
+                          const meta = nextCellMeta(true);
                           return (
-                            <td key={field} className="p-0 border-r border-slate-200 text-center align-middle">
+                            <td
+                              key={field}
+                              {...meta.dataAttrs}
+                              style={meta.boxShadow ? { boxShadow: meta.boxShadow } : undefined}
+                              className="p-0 border-r border-slate-200 text-center align-middle data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white"
+                            >
                               <input
                                 type="number"
                                 data-grade-entry
@@ -1418,61 +2064,121 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                 max={config.hariEfektif}
                                 value={record.attendance[field]}
                                 aria-label={`${labelMap[field]} - ${student.name}`}
+                                onFocus={() => {
+                                  if (!isDraggingRef.current) {
+                                    setSelectionAnchor({ row: index, col: meta.col });
+                                    setSelectionFocus({ row: index, col: meta.col });
+                                  }
+                                }}
                                 onChange={(e) =>
                                   handleAttendanceChange(record, field, e.target.value)
                                 }
-                                className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
+                                className={`w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700 ${
+                                  isSelectingDrag ? 'pointer-events-none select-none' : ''
+                                }`}
                               />
                             </td>
                           );
                         })}
 
-                        <td
-                          data-testid={`hadir-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-700 bg-slate-50/80 group-hover:bg-sky-50/70 border-r border-slate-200 transition-colors"
-                        >
-                          {summary.hadir}
-                        </td>
-                        <td
-                          data-testid={`nilai-hadir-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-slate-900 bg-slate-50/80 group-hover:bg-sky-50/70 border-r border-slate-300 transition-colors"
-                        >
-                          {summary.nilaiKehadiran}
-                        </td>
+                        {(() => {
+                          const hadirMeta = nextCellMeta(false);
+                          const nilaiHadirMeta = nextCellMeta(false);
+                          return (
+                            <>
+                              <td
+                                data-testid={`hadir-${student.nis}`}
+                                {...hadirMeta.dataAttrs}
+                                style={hadirMeta.boxShadow ? { boxShadow: hadirMeta.boxShadow } : undefined}
+                                className="h-9 px-1.5 text-center font-mono tabular-nums text-slate-700 bg-slate-50/80 group-hover:bg-sky-50/70 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-200 cursor-cell transition-colors"
+                              >
+                                {summary.hadir}
+                              </td>
+                              <td
+                                data-testid={`nilai-hadir-${student.nis}`}
+                                {...nilaiHadirMeta.dataAttrs}
+                                style={
+                                  nilaiHadirMeta.boxShadow
+                                    ? { boxShadow: nilaiHadirMeta.boxShadow }
+                                    : undefined
+                                }
+                                className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-slate-900 bg-slate-50/80 group-hover:bg-sky-50/70 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-300 cursor-cell transition-colors"
+                              >
+                                {summary.nilaiKehadiran}
+                              </td>
+                            </>
+                          );
+                        })()}
 
                         {/* Keaktifan & Sikap inputs (Excel-style full cell) */}
-                        <td className="p-0 border-r border-slate-200 text-center align-middle">
-                          <input
-                            type="number"
-                            data-grade-entry
-                            data-grade-field="participation:keaktifan"
-                            min={0}
-                            max={100}
-                            placeholder="-"
-                            value={record.participation?.keaktifan ?? ''}
-                            aria-label={`Keaktifan dan Partisipasi - ${student.name}`}
-                            onChange={(e) =>
-                              handleParticipationChange(record, 'keaktifan', e.target.value)
-                            }
-                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
-                          />
-                        </td>
-                        <td className="p-0 border-r border-slate-300 text-center align-middle">
-                          <input
-                            type="number"
-                            data-grade-entry
-                            data-grade-field="participation:sikap"
-                            min={0}
-                            max={100}
-                            placeholder="-"
-                            value={record.participation?.sikap ?? ''}
-                            aria-label={`Sikap dan Perilaku - ${student.name}`}
-                            onChange={(e) =>
-                              handleParticipationChange(record, 'sikap', e.target.value)
-                            }
-                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
-                          />
-                        </td>
+                        {(() => {
+                          const keaktifanMeta = nextCellMeta(true);
+                          const sikapMeta = nextCellMeta(true);
+                          return (
+                            <>
+                              <td
+                                {...keaktifanMeta.dataAttrs}
+                                style={
+                                  keaktifanMeta.boxShadow
+                                    ? { boxShadow: keaktifanMeta.boxShadow }
+                                    : undefined
+                                }
+                                className="p-0 border-r border-slate-200 text-center align-middle data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white"
+                              >
+                                <input
+                                  type="number"
+                                  data-grade-entry
+                                  data-grade-field="participation:keaktifan"
+                                  min={0}
+                                  max={100}
+                                  placeholder="-"
+                                  value={record.participation?.keaktifan ?? ''}
+                                  aria-label={`Keaktifan dan Partisipasi - ${student.name}`}
+                                  onFocus={() => {
+                                    if (!isDraggingRef.current) {
+                                      setSelectionAnchor({ row: index, col: keaktifanMeta.col });
+                                      setSelectionFocus({ row: index, col: keaktifanMeta.col });
+                                    }
+                                  }}
+                                  onChange={(e) =>
+                                    handleParticipationChange(record, 'keaktifan', e.target.value)
+                                  }
+                                  className={`w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700 ${
+                                    isSelectingDrag ? 'pointer-events-none select-none' : ''
+                                  }`}
+                                />
+                              </td>
+                              <td
+                                {...sikapMeta.dataAttrs}
+                                style={sikapMeta.boxShadow ? { boxShadow: sikapMeta.boxShadow } : undefined}
+                                className="p-0 border-r border-slate-300 text-center align-middle data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white"
+                              >
+                                <input
+                                  type="number"
+                                  data-grade-entry
+                                  data-grade-field="participation:sikap"
+                                  min={0}
+                                  max={100}
+                                  placeholder="-"
+                                  value={record.participation?.sikap ?? ''}
+                                  aria-label={`Sikap dan Perilaku - ${student.name}`}
+                                  onFocus={() => {
+                                    if (!isDraggingRef.current) {
+                                      setSelectionAnchor({ row: index, col: sikapMeta.col });
+                                      setSelectionFocus({ row: index, col: sikapMeta.col });
+                                    }
+                                  }}
+                                  onChange={(e) =>
+                                    handleParticipationChange(record, 'sikap', e.target.value)
+                                  }
+                                  className={`w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700 ${
+                                    isSelectingDrag ? 'pointer-events-none select-none' : ''
+                                  }`}
+                                />
+                              </td>
+                            </>
+                          );
+                        })()}
 
                         {/* Formatif inputs (KKTP dinamis per TP) */}
                         {tpKeys.map((field, tpIdx) => {
@@ -1481,98 +2187,179 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                           const tpAvg = calculateAverage(kktpVals);
                           return (
                             <React.Fragment key={field}>
-                              {kktpVals.map((val, kIdx) => (
-                                <td key={`${field}-k${kIdx}`} className="p-0 border-r border-slate-200 text-center align-middle">
-                                  <input
-                                    type="number"
-                                    data-grade-entry
-                                    data-grade-field={`formative:${field}:${kIdx}:${count}`}
-                                    min={0}
-                                    max={100}
-                                    placeholder="-"
-                                    value={val ?? ''}
-                                    aria-label={`Formatif TP ${tpIdx + 1} KKTP ${kIdx + 1} - ${student.name}`}
-                                    onChange={(e) =>
-                                      handleKktpChange(record, field, kIdx, count, e.target.value)
-                                    }
-                                    className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700"
-                                  />
-                                </td>
-                              ))}
-                              {count > 1 && (
-                                <td
-                                  title={`Rata-rata TP ${tpIdx + 1}`}
-                                  className="h-9 px-1 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/40 group-hover:bg-sky-100/50 border-r border-slate-200 transition-colors"
-                                >
-                                  {tpAvg ?? '—'}
-                                </td>
-                              )}
+                              {kktpVals.map((val, kIdx) => {
+                                const kMeta = nextCellMeta(true);
+                                return (
+                                  <td
+                                    key={`${field}-k${kIdx}`}
+                                    {...kMeta.dataAttrs}
+                                    style={kMeta.boxShadow ? { boxShadow: kMeta.boxShadow } : undefined}
+                                    className="p-0 border-r border-slate-200 text-center align-middle data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white"
+                                  >
+                                    <input
+                                      type="number"
+                                      data-grade-entry
+                                      data-grade-field={`formative:${field}:${kIdx}:${count}`}
+                                      min={0}
+                                      max={100}
+                                      placeholder="-"
+                                      value={val ?? ''}
+                                      aria-label={`Formatif TP ${tpIdx + 1} KKTP ${kIdx + 1} - ${student.name}`}
+                                      onFocus={() => {
+                                        if (!isDraggingRef.current) {
+                                          setSelectionAnchor({ row: index, col: kMeta.col });
+                                          setSelectionFocus({ row: index, col: kMeta.col });
+                                        }
+                                      }}
+                                      onChange={(e) =>
+                                        handleKktpChange(record, field, kIdx, count, e.target.value)
+                                      }
+                                      className={`w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-sky-800 hover:bg-sky-100/70 hover:ring-1 hover:ring-inset hover:ring-sky-400 focus:outline-none focus:bg-sky-50 focus:ring-2 focus:ring-inset focus:ring-sky-700 ${
+                                        isSelectingDrag ? 'pointer-events-none select-none' : ''
+                                      }`}
+                                    />
+                                  </td>
+                                );
+                              })}
+                              {count > 1 &&
+                                (() => {
+                                  const tpAvgMeta = nextCellMeta(false);
+                                  return (
+                                    <td
+                                      title={`Rata-rata TP ${tpIdx + 1}`}
+                                      {...tpAvgMeta.dataAttrs}
+                                      style={
+                                        tpAvgMeta.boxShadow
+                                          ? { boxShadow: tpAvgMeta.boxShadow }
+                                          : undefined
+                                      }
+                                      className="h-9 px-1 text-center font-mono tabular-nums font-semibold text-[11px] text-sky-900 bg-sky-50/40 group-hover:bg-sky-100/50 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-200 cursor-cell transition-colors"
+                                    >
+                                      {tpAvg ?? '—'}
+                                    </td>
+                                  );
+                                })()}
                             </React.Fragment>
                           );
                         })}
-                        <td
-                          data-testid={`rata-formatif-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-sky-950 bg-sky-50/60 group-hover:bg-sky-100/60 border-r border-slate-300 transition-colors"
-                        >
-                          {summary.rataFormatif ?? '—'}
-                        </td>
+                        {(() => {
+                          const rataFMeta = nextCellMeta(false);
+                          return (
+                            <td
+                              data-testid={`rata-formatif-${student.nis}`}
+                              {...rataFMeta.dataAttrs}
+                              style={rataFMeta.boxShadow ? { boxShadow: rataFMeta.boxShadow } : undefined}
+                              className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-sky-950 bg-sky-50/60 group-hover:bg-sky-100/60 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-300 cursor-cell transition-colors"
+                            >
+                              {summary.rataFormatif ?? '—'}
+                            </td>
+                          );
+                        })()}
 
                         {/* Asesmen Sumatif (SLM 1..M) */}
-                        {slmKeys.map((field) => (
-                          <td key={field} className="p-0 border-r border-slate-200 text-center align-middle">
-                            <input
-                              type="number"
-                              data-grade-entry
-                              data-grade-field={`summative:${field}`}
-                              min={0}
-                              max={100}
-                              placeholder="-"
-                              value={record.summative[field] ?? ''}
-                              aria-label={`${field.toUpperCase()} - ${student.name}`}
-                              onChange={(e) =>
-                                handleSummativeChange(record, field, e.target.value)
-                              }
-                              className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-teal-800 hover:bg-teal-100/70 hover:ring-1 hover:ring-inset hover:ring-teal-400 focus:outline-none focus:bg-teal-50 focus:ring-2 focus:ring-inset focus:ring-teal-700"
-                            />
-                          </td>
-                        ))}
-                        <td
-                          data-testid={`rata-sumatif-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-teal-950 bg-teal-50/60 group-hover:bg-teal-100/60 border-r border-slate-300 transition-colors"
-                        >
-                          {summary.rataSumatif ?? '—'}
-                        </td>
+                        {slmKeys.map((field) => {
+                          const slmMeta = nextCellMeta(true);
+                          return (
+                            <td
+                              key={field}
+                              {...slmMeta.dataAttrs}
+                              style={slmMeta.boxShadow ? { boxShadow: slmMeta.boxShadow } : undefined}
+                              className="p-0 border-r border-slate-200 text-center align-middle data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white"
+                            >
+                              <input
+                                type="number"
+                                data-grade-entry
+                                data-grade-field={`summative:${field}`}
+                                min={0}
+                                max={100}
+                                placeholder="-"
+                                value={record.summative[field] ?? ''}
+                                aria-label={`${field.toUpperCase()} - ${student.name}`}
+                                onFocus={() => {
+                                  if (!isDraggingRef.current) {
+                                    setSelectionAnchor({ row: index, col: slmMeta.col });
+                                    setSelectionFocus({ row: index, col: slmMeta.col });
+                                  }
+                                }}
+                                onChange={(e) =>
+                                  handleSummativeChange(record, field, e.target.value)
+                                }
+                                className={`w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-teal-800 hover:bg-teal-100/70 hover:ring-1 hover:ring-inset hover:ring-teal-400 focus:outline-none focus:bg-teal-50 focus:ring-2 focus:ring-inset focus:ring-teal-700 ${
+                                  isSelectingDrag ? 'pointer-events-none select-none' : ''
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+                        {(() => {
+                          const rataSMeta = nextCellMeta(false);
+                          const sasMeta = nextCellMeta(true);
+                          const akhirMeta = nextCellMeta(false);
+                          const predMeta = nextCellMeta(false);
+                          return (
+                            <>
+                              <td
+                                data-testid={`rata-sumatif-${student.nis}`}
+                                {...rataSMeta.dataAttrs}
+                                style={
+                                  rataSMeta.boxShadow ? { boxShadow: rataSMeta.boxShadow } : undefined
+                                }
+                                className="h-9 px-1.5 text-center font-mono tabular-nums font-semibold text-teal-950 bg-teal-50/60 group-hover:bg-teal-100/60 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-300 cursor-cell transition-colors"
+                              >
+                                {summary.rataSumatif ?? '—'}
+                              </td>
 
-                        {/* SAS (Terpisah dari Asesmen Sumatif) */}
-                        <td className="p-0 border-r border-slate-300 text-center align-middle">
-                          <input
-                            type="number"
-                            data-grade-entry
-                            data-grade-field="summative:sas"
-                            min={0}
-                            max={100}
-                            placeholder="-"
-                            value={record.summative.sas ?? ''}
-                            aria-label={`SAS - ${student.name}`}
-                            onChange={(e) =>
-                              handleSummativeChange(record, 'sas', e.target.value)
-                            }
-                            className="w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-indigo-800 hover:bg-indigo-100/70 hover:ring-1 hover:ring-inset hover:ring-indigo-400 focus:outline-none focus:bg-indigo-50 focus:ring-2 focus:ring-inset focus:ring-indigo-700"
-                          />
-                        </td>
+                              {/* SAS (Terpisah dari Asesmen Sumatif) */}
+                              <td
+                                {...sasMeta.dataAttrs}
+                                style={sasMeta.boxShadow ? { boxShadow: sasMeta.boxShadow } : undefined}
+                                className="p-0 border-r border-slate-300 text-center align-middle data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-white"
+                              >
+                                <input
+                                  type="number"
+                                  data-grade-entry
+                                  data-grade-field="summative:sas"
+                                  min={0}
+                                  max={100}
+                                  placeholder="-"
+                                  value={record.summative.sas ?? ''}
+                                  aria-label={`SAS - ${student.name}`}
+                                  onFocus={() => {
+                                    if (!isDraggingRef.current) {
+                                      setSelectionAnchor({ row: index, col: sasMeta.col });
+                                      setSelectionFocus({ row: index, col: sasMeta.col });
+                                    }
+                                  }}
+                                  onChange={(e) =>
+                                    handleSummativeChange(record, 'sas', e.target.value)
+                                  }
+                                  className={`w-full h-9 px-1 text-center font-mono tabular-nums text-xs text-slate-900 bg-transparent border-0 rounded-none placeholder:text-slate-300 cursor-pointer focus:cursor-text caret-indigo-800 hover:bg-indigo-100/70 hover:ring-1 hover:ring-inset hover:ring-indigo-400 focus:outline-none focus:bg-indigo-50 focus:ring-2 focus:ring-inset focus:ring-indigo-700 ${
+                                    isSelectingDrag ? 'pointer-events-none select-none' : ''
+                                  }`}
+                                />
+                              </td>
 
-                        {/* Nilai Akhir Rapor */}
-                        <td
-                          data-testid={`nilai-rapor-${student.nis}`}
-                          className="h-9 px-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-100/80 group-hover:bg-slate-200/70 border-r border-slate-200 transition-colors"
-                        >
-                          {summary.nilaiRapor ?? '—'}
-                        </td>
-                        <td
-                          className={`h-9 px-1 text-center font-semibold bg-slate-100/80 group-hover:bg-slate-200/70 border-r border-slate-200 transition-colors ${predColor}`}
-                        >
-                          {summary.predikat.kode}
-                        </td>
+                              {/* Nilai Akhir Rapor */}
+                              <td
+                                data-testid={`nilai-rapor-${student.nis}`}
+                                {...akhirMeta.dataAttrs}
+                                style={
+                                  akhirMeta.boxShadow ? { boxShadow: akhirMeta.boxShadow } : undefined
+                                }
+                                className="h-9 px-1.5 text-center font-mono tabular-nums font-bold text-slate-900 bg-slate-100/80 group-hover:bg-slate-200/70 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-200 cursor-cell transition-colors"
+                              >
+                                {summary.nilaiRapor ?? '—'}
+                              </td>
+                              <td
+                                {...predMeta.dataAttrs}
+                                style={predMeta.boxShadow ? { boxShadow: predMeta.boxShadow } : undefined}
+                                className={`h-9 px-1 text-center font-semibold bg-slate-100/80 group-hover:bg-slate-200/70 data-[grid-selected=true]:bg-sky-100 data-[grid-anchor=true]:bg-sky-50 border-r border-slate-200 cursor-cell transition-colors ${predColor}`}
+                              >
+                                {summary.predikat.kode}
+                              </td>
+                            </>
+                          );
+                        })()}
                         <td className="h-9 px-1 text-center bg-slate-50/70 group-hover:bg-sky-50/70 transition-colors">
                           <button
                             type="button"
@@ -1670,6 +2457,8 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 </tfoot>
               </table>
             </div>
+            </div>
+            </TableTooltipProvider>
           </div>
         )}
       </AnimatedSection>

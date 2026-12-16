@@ -17,6 +17,7 @@ import {
   getAssignedRombels,
   getSchoolRombelsFromStudents,
 } from '../utils/grading';
+import { notifyError, notifySuccess } from '../utils/notifications';
 
 interface SettingsViewProps {
   students: Student[];
@@ -114,6 +115,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setResetAcknowledged(false);
   };
 
+  const showSettingsError = (msg: string) => {
+    setSettingsError(msg);
+    notifyError(msg);
+  };
+
+  const showSettingsStatus = (msg: string) => {
+    setSettingsStatus(msg);
+    notifySuccess(msg);
+  };
+
   const handleConfirmCloudReset = async () => {
     if (!isCloudResetConfirmed) return;
     setIsResettingCloud(true);
@@ -121,7 +132,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSettingsStatus(null);
     try {
       const deleted = await onResetAllSchoolData();
-      setSettingsStatus(
+      showSettingsStatus(
         `Reset selesai: ${deleted.students} siswa, ${deleted.subjects} mapel, ${deleted.grades} nilai, dan ${deleted.notes} catatan dihapus. Akun tetap ada; penugasan ${deleted.membersUpdated} anggota dikosongkan.`,
       );
       setConfirmResetCloud(false);
@@ -129,7 +140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setResetSchoolName('');
       setResetAcknowledged(false);
     } catch (error) {
-      setSettingsError(`Reset cloud gagal: ${formatCloudErrorMessage(error)}`);
+      showSettingsError(`Reset cloud gagal: ${formatCloudErrorMessage(error)}`);
     } finally {
       setIsResettingCloud(false);
     }
@@ -142,7 +153,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       configDraft.hariEfektif < 1 ||
       configDraft.hariEfektif > 365
     ) {
-      setSettingsError('Jumlah Hari Efektif harus antara 1 sampai 365 hari.');
+      showSettingsError('Jumlah Hari Efektif harus antara 1 sampai 365 hari.');
       return;
     }
     if (
@@ -153,23 +164,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       configDraft.potonganAlfa < 0 ||
       configDraft.potonganAlfa > 20
     ) {
-      setSettingsError('Potongan absensi (Sakit/Ijin/Alfa) harus antara 0 sampai 20.');
+      showSettingsError('Potongan absensi (Sakit/Ijin/Alfa) harus antara 0 sampai 20.');
       return;
     }
     if (totalBobot !== 100) {
-      setSettingsError(`Total Bobot Nilai Akhir harus tepat 100% (saat ini ${totalBobot}%).`);
+      showSettingsError(`Total Bobot Nilai Akhir harus tepat 100% (saat ini ${totalBobot}%).`);
       return;
     }
     if (!Number.isInteger(configDraft.kkm) || configDraft.kkm < 0 || configDraft.kkm > 100) {
-      setSettingsError('KKM harus antara 0 sampai 100.');
+      showSettingsError('KKM harus antara 0 sampai 100.');
       return;
     }
     if (!schoolDraft.schoolName.trim()) {
-      setSettingsError('Nama Sekolah wajib diisi.');
+      showSettingsError('Nama Sekolah wajib diisi.');
       return;
     }
     if (!schoolDraft.academicYear.trim()) {
-      setSettingsError('Tahun Ajaran wajib diisi.');
+      showSettingsError('Tahun Ajaran wajib diisi.');
       return;
     }
     setSettingsError(null);
@@ -189,9 +200,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         configDraft,
       );
       setConfirmSaveSettings(false);
-      setSettingsStatus('Pengaturan penilaian dan profil sekolah berhasil disimpan.');
+      showSettingsStatus('Pengaturan penilaian dan profil sekolah berhasil disimpan.');
     } catch (error) {
-      setSettingsError(
+      showSettingsError(
         `Pengaturan gagal disimpan: ${formatCloudErrorMessage(error)}`,
       );
     } finally {

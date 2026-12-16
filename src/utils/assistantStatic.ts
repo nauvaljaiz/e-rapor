@@ -108,7 +108,7 @@ const FAQS: StaticFaq[] = [
       'menu e rapor',
     ],
     reply:
-      'Menu utama e-Rapor memiliki fungsi berikut:\n\n- **Input Nilai**: mengisi nilai dan absensi per siswa, mapel, rombel, dan semester.\n- **Analisis Nilai**: melihat ringkasan capaian, ketuntasan KKM, remedial, dan analisis komponen.\n- **Atur Mapel**: menyiapkan mata pelajaran, rombel yang diajar, TP, KKTP, SLM, dan guru.\n- **Rapor PDF**: melihat pratinjau rapor, mengisi catatan wali kelas, serta mencetak atau mengunduh PDF.\n- **Siswa**: melihat daftar siswa, impor/ekspor data; perubahan daftar siswa hanya untuk Admin.\n- **Pengaturan**: melihat sinkronisasi; Admin mengatur identitas sekolah, bobot, KKM, dan tanda tangan.\n- **Kelola Guru** dan **Panel Admin**: hanya tersedia untuk Admin.\n\nDi komputer, menu tampil di bagian atas. Di HP, tekan tombol ☰ di pojok kanan atas.',
+      'Menu utama e-Rapor memiliki fungsi berikut:\n\n- **Input Nilai**: mengisi nilai dan absensi per siswa, mapel, rombel, dan semester.\n- **Analisis Nilai**: melihat ringkasan capaian, ketuntasan KKM, remedial, dan analisis komponen.\n- **Atur Mapel**: menyiapkan mata pelajaran, rombel yang diajar, TP, KKTP, SLM, dan guru.\n- **Rapor PDF**: melihat pratinjau rapor, mengisi catatan wali kelas, mengekspor rekap Excel, serta mencetak atau mengunduh PDF.\n- **Siswa**, **Pengaturan**, **Kelola Guru**, dan **Panel Admin**: hanya tersedia untuk Admin.\n\nDi komputer, menu tampil di bagian atas. Di HP, tekan tombol ☰ di pojok kanan atas.',
     actions: ['gradebook', 'analytics', 'settings', 'teachers', 'admin'],
     followUps: [
       'Apa urutan kerja dari menyiapkan data sampai mencetak rapor?',
@@ -443,7 +443,7 @@ const FAQS: StaticFaq[] = [
       'tombol tambah siswa',
     ],
     reply:
-      'Pengelolaan daftar siswa dilakukan oleh Admin:\n\n1. Buka menu **Siswa**.\n2. Pilih rombel yang benar.\n3. Untuk siswa baru, isi rombel, nomor induk, nama, dan jenis kelamin pada formulir **Tambah Murid Baru**, lalu tekan **Tambah**.\n4. Untuk mengubah data, gunakan ikon pensil di baris siswa.\n5. Untuk menghapus siswa yang sudah tidak digunakan, gunakan ikon tempat sampah dan periksa konfirmasi sebelum melanjutkan.\n\nGuru biasa dapat melihat daftar siswa, tetapi tidak dapat menambah, mengubah, atau menghapusnya.',
+      'Pengelolaan daftar siswa dilakukan oleh Admin:\n\n1. Buka menu **Siswa**.\n2. Pilih rombel yang benar.\n3. Untuk siswa baru, isi rombel, nomor induk, nama, dan jenis kelamin pada formulir **Tambah Murid Baru**, lalu tekan **Tambah**.\n4. Untuk mengubah data, gunakan ikon pensil di baris siswa.\n5. Untuk menghapus siswa yang sudah tidak digunakan, gunakan ikon tempat sampah dan periksa konfirmasi sebelum melanjutkan.\n\nHalaman **Siswa** hanya dapat diakses oleh akun **Admin Sekolah**.',
     actions: ['students'],
     followUps: [
       'Bagaimana cara impor siswa dari Excel?',
@@ -752,7 +752,7 @@ const FAQS: StaticFaq[] = [
     id: 'export',
     signals: ['unduh excel', 'ekspor excel', 'rekap excel', 'xlsx nilai', 'cetak rekap pdf', 'ekspor rekap'],
     reply:
-      'Ekspor tersedia di beberapa halaman sesuai kebutuhan:\n\n- Untuk nilai satu mapel dan satu kelas, buka **Input Nilai**, pilih kelas/mapel, lalu gunakan **Unduh XLSX** atau **Cetak Rekap PDF** di atas tabel.\n- Untuk rekap seluruh siswa, buka **Siswa** atau **Rapor PDF** dan gunakan tombol ekspor/rekap Excel.\n- Untuk laporan capaian dan analisis, buka **Analisis Nilai** lalu tekan **Ekspor CSV**.\n- Untuk rapor per siswa atau satu kelas, buka **Rapor PDF** dan pilih **Unduh PDF Siswa** atau **PDF Kelas [Rombel]**.',
+      'Ekspor tersedia di beberapa halaman sesuai kebutuhan:\n\n- Untuk nilai satu mapel dan satu kelas, buka **Input Nilai**, pilih kelas/mapel, lalu gunakan **Unduh XLSX** atau **Cetak Rekap PDF** di atas tabel.\n- Untuk rekap seluruh siswa, buka **Rapor PDF** lalu pilih **Rekap Excel** (Admin juga dapat mengekspornya dari menu **Siswa**).\n- Untuk laporan capaian dan analisis, buka **Analisis Nilai** lalu tekan **Ekspor CSV**.\n- Untuk rapor per siswa atau satu kelas, buka **Rapor PDF** dan pilih **Unduh PDF Siswa** atau **PDF Kelas [Rombel]**.',
     actions: ['gradebook', 'students', 'rapor'],
     followUps: [
       'Bagaimana cara mencetak rapor satu kelas?',

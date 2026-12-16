@@ -14,8 +14,12 @@ test('isTabAllowedForContext enforces workspace screen and admin-only tabs', () 
   assert.equal(isTabAllowedForContext('gradebook', { screen: 'login', role: 'guest' }), false);
   assert.equal(isTabAllowedForContext('gradebook', { screen: 'verify-email', role: 'teacher' }), false);
   assert.equal(isTabAllowedForContext('gradebook', { screen: 'workspace', role: 'teacher' }), true);
+  assert.equal(isTabAllowedForContext('students', { screen: 'workspace', role: 'teacher' }), false);
+  assert.equal(isTabAllowedForContext('settings', { screen: 'workspace', role: 'teacher' }), false);
   assert.equal(isTabAllowedForContext('teachers', { screen: 'workspace', role: 'teacher' }), false);
   assert.equal(isTabAllowedForContext('admin', { screen: 'workspace', role: 'teacher' }), false);
+  assert.equal(isTabAllowedForContext('students', { screen: 'workspace', role: 'admin' }), true);
+  assert.equal(isTabAllowedForContext('settings', { screen: 'workspace', role: 'admin' }), true);
   assert.equal(isTabAllowedForContext('teachers', { screen: 'workspace', role: 'admin' }), true);
   assert.equal(isTabAllowedForContext('admin', { screen: 'workspace', role: 'admin' }), true);
   assert.equal(isTabAllowedForContext('unknown', { screen: 'workspace', role: 'admin' }), false);
@@ -31,11 +35,11 @@ test('sanitizeSuggestedActions filters unauthorized, duplicate, and current-tab 
     [
       { label: 'Buka Input Nilai', targetTab: 'gradebook' }, // current tab -> skip
       { label: 'Buka Kelola Guru', targetTab: 'teachers' }, // admin only -> skip
+      { label: 'Buka Pengaturan', targetTab: 'settings' }, // admin only -> skip
+      { label: 'Buka Siswa', targetTab: 'students' }, // admin only -> skip
       { label: 'Buka Atur Mapel', targetTab: 'subjects' },
       { label: 'Duplikat Atur Mapel', targetTab: 'subjects' }, // duplicate -> skip
       { label: 'Lihat Rapor PDF', targetTab: 'rapor' },
-      { label: 'Buka Pengaturan', targetTab: 'settings' },
-      { label: 'Buka Siswa', targetTab: 'students' }, // capped at 3
     ],
     teacherContext,
   );
@@ -43,7 +47,6 @@ test('sanitizeSuggestedActions filters unauthorized, duplicate, and current-tab 
   assert.deepEqual(actions, [
     { label: 'Buka Atur Mapel', targetTab: 'subjects' },
     { label: 'Lihat Rapor PDF', targetTab: 'rapor' },
-    { label: 'Buka Pengaturan', targetTab: 'settings' },
   ]);
 
   assert.deepEqual(

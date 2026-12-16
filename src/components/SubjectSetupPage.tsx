@@ -46,6 +46,7 @@ import {
   resolveAutoTeacherName,
   saveRememberedTeacherName,
 } from '../utils/teacherName';
+import { notifyError, notifySuccess } from '../utils/notifications';
 import { capitalizeSubjectName } from '../utils/subjectName';
 
 interface SubjectSetupPageProps {
@@ -596,19 +597,25 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       const item = drafts[i];
       const trimmedName = item.name.trim();
       if (!trimmedName) {
+        const msg = `Nama mata pelajaran ke-${i + 1} wajib diisi.`;
         setSelectedId(item.id);
-        setFormError(`Nama mata pelajaran ke-${i + 1} wajib diisi.`);
+        setFormError(msg);
+        notifyError(msg);
         return;
       }
       if (!item.code.trim()) {
+        const msg = `Kode mata pelajaran "${trimmedName}" wajib diisi.`;
         setSelectedId(item.id);
-        setFormError(`Kode mata pelajaran "${trimmedName}" wajib diisi.`);
+        setFormError(msg);
+        notifyError(msg);
         return;
       }
       const rombels = item.rombels || [];
       if (rombels.length === 0) {
+        const msg = `Pilih minimal 1 kelas/rombel untuk "${trimmedName}".`;
         setSelectedId(item.id);
-        setFormError(`Pilih minimal 1 kelas/rombel untuk "${trimmedName}".`);
+        setFormError(msg);
+        notifyError(msg);
         return;
       }
     }
@@ -708,16 +715,16 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       }
       setConfirmSaveList(null);
       setIsDirty(false);
-      setSaveSuccessNotice(
-        `${confirmSaveList.length} mata pelajaran berhasil disimpan dan disinkronkan ke Input Nilai.`,
-      );
+      const successMsg = `${confirmSaveList.length} mata pelajaran berhasil disimpan dan disinkronkan ke Input Nilai.`;
+      setSaveSuccessNotice(successMsg);
+      notifySuccess(successMsg);
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      setFormError(
-        message.startsWith('Konflik ID mata pelajaran:')
-          ? message
-          : 'Gagal menyimpan daftar mata pelajaran ke cloud. Periksa koneksi dan izin akun, lalu coba lagi.',
-      );
+      const errMsg = message.startsWith('Konflik ID mata pelajaran:')
+        ? message
+        : 'Gagal menyimpan daftar mata pelajaran ke cloud. Periksa koneksi dan izin akun, lalu coba lagi.';
+      setFormError(errMsg);
+      notifyError(errMsg);
     } finally {
       setIsSaving(false);
     }

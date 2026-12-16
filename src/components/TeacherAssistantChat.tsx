@@ -1,32 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  AlertCircle,
   ArrowUp,
   ArrowUpRight,
   BookOpenCheck,
   History,
   ListTodo,
-  Loader2,
   Maximize2,
   MessageCircleQuestion,
   Minimize2,
   RotateCcw,
-  Sparkles,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { EASE_SMOOTH } from './MotionPrimitives';
-import { sendAssistantChatMessage } from '../services/assistantClient';
 import {
   isTabAllowedForContext,
   stripMarkdownForSpeech,
   TAB_LABELS,
-  type AssistantChatTurn,
   type AssistantContext,
   type AssistantTabId,
 } from '../utils/assistantKnowledge';
+import { getStaticAssistantResponse } from '../utils/assistantStatic';
+import { notifyWarning } from '../utils/notifications';
 import {
   advanceGuideStepAction,
   applyGuideChecklistToggle,
@@ -155,13 +152,10 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
   const [guideWarning, setGuideWarning] = useState<string | null>(null);
 
   const [inputValue, setInputValue] = useState('');
-  const [isAiLoading, setIsAiLoading] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
   const loadedUserIdRef = useRef<string | undefined>(context.userId);
 
   const speechSupported =
@@ -175,11 +169,14 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
       setStorageState(init.storage);
       setMainMode('chat');
       setGuideWarning(null);
-      setAiError(null);
       if (init.corruptedRecovered) {
-        setStorageNotice('Sebagian riwayat lokal sempat rusak dan sudah dipulihkan dengan aman.');
+        const msg = 'Sebagian riwayat lokal sempat rusak dan sudah dipulihkan dengan aman.';
+        setStorageNotice(msg);
+        notifyWarning(msg);
       } else if (init.storageUnavailable) {
-        setStorageNotice('Penyimpanan lokal peramban terbatas; sesi hanya bertahan di halaman ini.');
+        const msg = 'Penyimpanan lokal peramban terbatas; sesi hanya bertahan di halaman ini.';
+        setStorageNotice(msg);
+        notifyWarning(msg);
       } else {
         setStorageNotice(null);
       }
@@ -251,7 +248,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
         behavior: 'smooth',
       });
     }
-  }, [activeConversation.messages.length, isAiLoading, isOpen, mainMode]);
+  }, [activeConversation.messages.length, isOpen, mainMode]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -286,7 +283,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
 
   useEffect(() => {
     return () => {
-      abortControllerRef.current?.abort();
       stopSpeaking();
     };
   }, []);
@@ -361,7 +357,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
     if (!cleanQuestion) return;
 
     stopSpeaking();
-    setAiError(null);
     setGuideWarning(null);
     setMainMode('chat');
     setMobilePane('chat');
@@ -378,49 +373,24 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
     });
   };
 
-  const handleAskGeminiFallback = async (questionText: string) => {
-    if (isAiLoading) return;
-    setIsAiLoading(true);
-    setAiError(null);
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const turnsForApi: AssistantChatTurn[] = activeConversation.messages
-      .slice(-8)
-      .map((m) => ({ role: m.role, content: m.content }));
-    if (turnsForApi[turnsForApi.length - 1]?.role !== 'user') {
-      turnsForApi.push({ role: 'user', content: questionText });
-    }
-
-    try {
-      const data = await sendAssistantChatMessage(turnsForApi, context, controller.signal);
-      const aiMsg: HelpMessage = {
-        id: `ai-${Date.now()}`,
-        role: 'assistant',
-        kind: 'ai_reply',
-        createdAt: new Date().toISOString(),
-        content: data.reply,
-        actions: data.suggestedActions,
-        followUpQuestions: data.followUpQuestions,
-      };
-      updateActiveConversation((conv) => ({
-        conv: {
-          ...conv,
-          updatedAt: new Date().toISOString(),
-          messages: [...conv.messages, aiMsg],
-        },
-      }));
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') return;
-      setAiError(
-        err instanceof Error
-          ? err.message
-          : 'Asisten AI belum dapat dihubungi saat ini.',
-      );
-    } finally {
-      setIsAiLoading(false);
-    }
+  const handleLookupStaticFallback = (questionText: string) => {
+    const data = getStaticAssistantResponse(questionText, context);
+    const staticMsg: HelpMessage = {
+      id: `static-${Date.now()}`,
+      role: 'assistant',
+      kind: 'faq_answer',
+      createdAt: new Date().toISOString(),
+      content: data.reply,
+      actions: data.suggestedActions,
+      followUpQuestions: data.followUpQuestions,
+    };
+    updateActiveConversation((conv) => ({
+      conv: {
+        ...conv,
+        updatedAt: new Date().toISOString(),
+        messages: [...conv.messages, staticMsg],
+      },
+    }));
   };
 
   const handleSelectRoleFocus = (focus: ConversationalRoleFocus) => {
@@ -600,6 +570,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
       });
       if (res.warningMessage) {
         setGuideWarning(res.warningMessage);
+        notifyWarning(res.warningMessage);
       }
       return { conv: res.conv, todos: res.todos };
     });
@@ -624,10 +595,8 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
   };
 
   const handleCreateNewConversation = () => {
-    abortControllerRef.current?.abort();
     stopSpeaking();
     setGuideWarning(null);
-    setAiError(null);
     setMainMode('chat');
     setMobilePane('chat');
 
@@ -641,7 +610,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
 
   const handleSelectConversation = (conversationId: string) => {
     setGuideWarning(null);
-    setAiError(null);
     setMobilePane('chat');
     setStorageState((prev) => ({
       ...prev,
@@ -1252,25 +1220,20 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                                   </div>
                                 )}
 
-                                {/* Optional AI Elaboration when rule-based fallback occurs */}
+                                {/* Static Guide Fallback Lookup when orchestrator falls back */}
                                 {isLatestAssistant &&
                                   msg.kind === 'fallback' &&
                                   latestUserQuestion && (
                                     <div className="pt-1">
                                       <button
                                         type="button"
-                                        disabled={isAiLoading}
                                         onClick={() =>
-                                          void handleAskGeminiFallback(latestUserQuestion)
+                                          handleLookupStaticFallback(latestUserQuestion)
                                         }
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-900 border border-sky-200 hover:bg-sky-100 disabled:opacity-50"
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-900 border border-sky-200 hover:bg-sky-100"
                                       >
-                                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                                        <span>
-                                          {isAiLoading
-                                            ? 'Menghubungi Asisten AI...'
-                                            : 'Tanya Asisten AI Lebih Lanjut'}
-                                        </span>
+                                        <BookOpenCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                        <span>Cari di Panduan Lengkap</span>
                                       </button>
                                     </div>
                                   )}
@@ -1301,32 +1264,6 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                             </div>
                           );
                         })}
-
-                        {isAiLoading && (
-                          <div
-                            role="status"
-                            className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-slate-600"
-                          >
-                            <Loader2
-                              className="w-4 h-4 text-sky-800 animate-spin shrink-0"
-                              aria-hidden="true"
-                            />
-                            <span>Menyiapkan penjelasan tambahan...</span>
-                          </div>
-                        )}
-
-                        {aiError && (
-                          <div
-                            role="alert"
-                            className="bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2"
-                          >
-                            <AlertCircle
-                              className="w-4 h-4 text-rose-600 shrink-0 mt-0.5"
-                              aria-hidden="true"
-                            />
-                            <span>{aiError}</span>
-                          </div>
-                        )}
 
                       </div>
 

@@ -19,12 +19,14 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradebookSheet } from './components/GradebookSheet';
 import { LoginLoadingScreen, LoginPage } from './components/LoginPage';
 import { EASE_SMOOTH, pageVariants, TAB_INDICATOR_SPRING } from './components/MotionPrimitives';
+import { NotificationViewport } from './components/NotificationViewport';
 import { RaporPreviewView } from './components/RaporPreviewView';
 import { SettingsView } from './components/SettingsView';
 import { StudentsView } from './components/StudentsView';
 import { SubjectSetupPage } from './components/SubjectSetupPage';
 import { TeacherAssistantChat } from './components/TeacherAssistantChat';
 import { TeacherManagementView } from './components/TeacherManagementView';
+import { notifyError, notifyNotice, notifySuccess, notifyWarning } from './utils/notifications';
 import type { AssistantContext, AssistantTabId } from './utils/assistantKnowledge';
 import {
   mapFirebaseAuthError,
@@ -177,7 +179,6 @@ function AppShell() {
   const [emailVerifiedState, setEmailVerifiedState] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
 
   const [isAdmin, setIsAdmin] = useState(false);
   const [activeSchoolId, setActiveSchoolId] = useState<string>('');
@@ -218,7 +219,6 @@ function AppShell() {
         setAdminUsers([]);
         setSchoolMembers([]);
         setIsRefreshingMembers(false);
-        setCloudNotice(null);
         setActiveTab((prev) => (isAdminOnlyTab(prev) ? 'gradebook' : prev));
       }
     });
@@ -379,8 +379,6 @@ function AppShell() {
         setActiveTab('subjects');
       }
     }
-
-    setCloudNotice(null);
   };
 
   useEffect(() => {
@@ -402,7 +400,7 @@ function AppShell() {
       } catch (err) {
         if (!cancelled) {
           console.warn('Sinkronisasi cloud tertunda, menggunakan data lokal:', err);
-          setCloudNotice('Mode lokal aktif (sinkronisasi cloud tertunda)');
+          notifyWarning('Mode lokal aktif (sinkronisasi cloud tertunda).');
         }
       }
     };
@@ -491,10 +489,10 @@ function AppShell() {
               grades: overrides.grades,
               notes: overrides.notes,
             }));
-            setCloudNotice(
+            notifyNotice(
               updatedMember.assignedSubjectIds.length > 0
-                ? `Penugasan diperbarui (${updatedMember.assignedSubjectIds.length} mapel)`
-                : 'Menunggu penetapan mapel oleh Admin',
+                ? `Penugasan diperbarui (${updatedMember.assignedSubjectIds.length} mapel).`
+                : 'Menunggu penetapan mapel oleh Admin.',
             );
           }).catch(() => {
             // ignore
@@ -543,9 +541,10 @@ function AppShell() {
       ]);
       setAdminUsers(adminsList);
       setSchoolMembers(membersList);
+      notifySuccess('Daftar akun guru dan admin berhasil dimuat ulang.');
     } catch (err) {
       console.warn('Gagal menyegarkan daftar guru:', err);
-      setCloudNotice('Gagal memuat ulang daftar guru dari Firestore.');
+      notifyError('Gagal memuat ulang daftar guru dari Firestore.');
     } finally {
       setIsRefreshingMembers(false);
     }
@@ -556,9 +555,10 @@ function AppShell() {
     setIsSyncingCloud(true);
     try {
       await loadSingleSchoolWorkspace(user, isAdmin);
+      notifySuccess('Data sekolah berhasil disinkronkan dari cloud.');
     } catch (err) {
       console.warn('Gagal menyinkronkan ulang data cloud:', err);
-      setCloudNotice('Gagal menyinkronkan ulang data dari Firestore.');
+      notifyError('Gagal menyinkronkan ulang data dari Firestore.');
     } finally {
       setIsSyncingCloud(false);
     }
@@ -714,12 +714,8 @@ function AppShell() {
             setCurrentMember({ ...memberForAssignment, assignedSubjectIds });
           }
         }
-        setCloudNotice(
-          `${stampedEdited.length} mapel tersinkron ke cloud`,
-        );
       } catch (err) {
         console.warn('Gagal menyinkronkan mapel ke Firestore:', err);
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
         throw err;
       }
     }
@@ -752,7 +748,7 @@ function AppShell() {
     });
     if (user && isEmailVerified && targetSchoolId) {
       void saveCloudGrade(targetSchoolId, updated).catch(() => {
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+        notifyWarning('Perubahan nilai tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
   };
@@ -798,12 +794,8 @@ function AppShell() {
           setCurrentMember(ensured);
         }
         await saveCloudGradesBatch(targetSchoolId, validRecords);
-        setCloudNotice(
-          `Berhasil menyimpan ${validRecords.length} nilai siswa ke cloud`,
-        );
       } catch (err) {
         console.warn('Gagal menyimpan batch nilai ke Firestore:', err);
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud gagal/tertunda.');
         throw err;
       } finally {
         setIsSyncingCloud(false);
@@ -826,7 +818,7 @@ function AppShell() {
     });
     if (user && isEmailVerified && targetSchoolId) {
       void saveCloudRaporNote(targetSchoolId, note, selectedSemester).catch(() => {
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+        notifyWarning('Catatan tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
   };
@@ -878,11 +870,11 @@ function AppShell() {
 
     if (user && isEmailVerified && targetSchoolId) {
       void saveCloudStudent(targetSchoolId, student).catch(() => {
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+        notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
       if (nextSubjects.length > 0) {
         void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
-          setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+          notifyWarning('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
     }
@@ -901,7 +893,7 @@ function AppShell() {
     });
     if (user && isEmailVerified && targetSchoolId) {
       void deleteCloudStudent(targetSchoolId, studentId).catch(() => {
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+        notifyWarning('Penghapusan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
     }
   };
@@ -934,11 +926,11 @@ function AppShell() {
 
     if (user && isEmailVerified && targetSchoolId) {
       void saveCloudStudent(targetSchoolId, updated).catch(() => {
-        setCloudNotice('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
+        notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
       if (nextSubjects.length > 0 && nextRombels.join(',') !== prevRombels.join(',')) {
         void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
-          setCloudNotice('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
+          notifyWarning('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
     }
@@ -999,12 +991,12 @@ function AppShell() {
     if (user && isEmailVerified && targetSchoolId) {
       for (const st of touchedStudents) {
         void saveCloudStudent(targetSchoolId, st).catch(() => {
-          setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+          notifyWarning('Perubahan impor CSV tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
       for (const gr of touchedGrades) {
         void saveCloudGrade(targetSchoolId, gr).catch(() => {
-          setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud tertunda.');
+          notifyWarning('Perubahan impor CSV tersimpan di lokal; sinkronisasi cloud tertunda.');
         });
       }
     }
@@ -1068,54 +1060,41 @@ function AppShell() {
 
     if (user && isEmailVerified && targetSchoolId) {
       setIsSyncingCloud(true);
-      setCloudNotice(`Menyinkronkan ${nextStudents.length} siswa ke cloud...`);
       try {
         await syncCloudStudentsRoster(targetSchoolId, nextStudents, mode === 'replace');
         if (nextSubjects.length > 0) {
           await saveCloudSubjects(targetSchoolId, nextSubjects);
         }
-        setCloudNotice(
-          `Data ${nextStudents.length} siswa tersinkron ke cloud (${workspace.school.schoolName})`,
+        notifySuccess(
+          `Data ${nextStudents.length} siswa tersinkron ke cloud (${workspace.school.schoolName}).`,
         );
       } catch (err) {
         console.warn('Gagal menyinkronkan impor siswa ke Firestore:', err);
-        setCloudNotice('Perubahan tersimpan di lokal; sinkronisasi cloud gagal/tertunda.');
+        notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud gagal/tertunda.');
       } finally {
         setIsSyncingCloud(false);
       }
     } else {
-      setCloudNotice('Data siswa tersimpan lokal. Masuk akun Google untuk menyinkronkan ke cloud.');
+      notifyWarning('Data siswa tersimpan lokal. Masuk akun Google untuk menyinkronkan ke cloud.');
     }
   };
 
-  const handleUpdateConfig = (nextConfig: GradingConfig) => {
-    if (!verifiedAdmin) return;
+  const handleSaveSettings = async (
+    nextSchool: SchoolProfile,
+    nextConfig: GradingConfig,
+  ) => {
+    if (!verifiedAdmin) {
+      throw new Error('Hanya Admin Sekolah yang dapat mengubah pengaturan sekolah.');
+    }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    if (user && isEmailVerified && targetSchoolId) {
+      await saveCloudSchoolSettings(targetSchoolId, nextSchool, nextConfig);
+    }
     setWorkspace((prev) => {
-      const next = { ...prev, config: nextConfig };
+      const next = { ...prev, school: nextSchool, config: nextConfig };
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-    if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudSchoolSettings(targetSchoolId, workspace.school, nextConfig).catch(() => {
-        setCloudNotice('Pengaturan sekolah hanya dapat disimpan ke cloud oleh Admin Sekolah.');
-      });
-    }
-  };
-
-  const handleUpdateSchool = (nextSchool: SchoolProfile) => {
-    if (!verifiedAdmin) return;
-    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    setWorkspace((prev) => {
-      const next = { ...prev, school: nextSchool };
-      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
-      return next;
-    });
-    if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudSchoolSettings(targetSchoolId, nextSchool, workspace.config).catch(() => {
-        setCloudNotice('Profil sekolah hanya dapat disimpan ke cloud oleh Admin Sekolah.');
-      });
-    }
   };
 
   const handleResetDemo = () => {
@@ -1125,6 +1104,7 @@ function AppShell() {
     setSelectedRombel('');
     setSelectedSubjectId('');
     setSelectedStudentId(null);
+    notifySuccess('Data lokal pada perangkat berhasil diatur ulang.');
   };
 
   const handleResetAllSchoolData = async () => {
@@ -1140,9 +1120,6 @@ function AppShell() {
     setSelectedRombel('');
     setSelectedSubjectId('');
     setSelectedStudentId(null);
-    setCloudNotice(
-      `Reset cloud selesai: ${deleted.students} siswa, ${deleted.subjects} mapel, ${deleted.grades} nilai, dan ${deleted.notes} catatan dihapus. Akun tetap ada; penugasan ${deleted.membersUpdated} anggota dikosongkan.`,
-    );
     return deleted;
   };
 
@@ -1156,7 +1133,7 @@ function AppShell() {
       setSelectedRombel('');
       setSelectedSubjectId('');
       setSelectedStudentId(null);
-      setCloudNotice(null);
+      notifySuccess('Anda berhasil keluar dari akun.');
     } finally {
       setIsAuthenticating(false);
     }
@@ -1167,7 +1144,7 @@ function AppShell() {
     setIsAuthenticating(true);
     try {
       await signInWithPopup(auth, googleProvider);
-      setCloudNotice(null);
+      notifySuccess('Berhasil masuk dengan akun Google.');
       return null;
     } catch (err) {
       const msg = mapFirebaseAuthError(err);
@@ -1186,7 +1163,7 @@ function AppShell() {
     setIsAuthenticating(true);
     try {
       await signInWithEmailAndPassword(auth, emailInput, passwordInput);
-      setCloudNotice(null);
+      notifySuccess('Berhasil masuk ke akun.');
       return null;
     } catch (err) {
       return mapFirebaseAuthError(err) || null;
@@ -1248,6 +1225,7 @@ function AppShell() {
       if (!refreshed?.emailVerified) {
         return 'Email Anda belum terverifikasi. Klik tautan verifikasi pada kotak masuk email Anda terlebih dahulu.';
       }
+      notifySuccess('Email berhasil diverifikasi.');
       return null;
     } catch (err) {
       return mapFirebaseAuthError(err) || null;
@@ -1260,7 +1238,7 @@ function AppShell() {
       return;
     }
     const err = await handleGoogleSignInForLogin();
-    if (err) setCloudNotice(err);
+    if (err) notifyError(err);
   };
 
   const navTabs: Array<{ id: ActiveTab; label: string }> = [
@@ -1590,25 +1568,6 @@ function AppShell() {
                   </span>
                 </>
               )}
-              {cloudNotice && (
-                <>
-                  <span className="text-slate-300" aria-hidden="true">|</span>
-                  <span
-                    className={`font-medium ${
-                      cloudNotice.toLowerCase().includes('gagal') ||
-                      cloudNotice.toLowerCase().includes('tertunda') ||
-                      cloudNotice.toLowerCase().includes('hanya dapat') ||
-                      cloudNotice.toLowerCase().includes('menunggu')
-                        ? 'text-amber-700'
-                        : cloudNotice.toLowerCase().includes('menyinkronkan')
-                          ? 'text-sky-800'
-                          : 'text-emerald-700'
-                    }`}
-                  >
-                    {cloudNotice}
-                  </span>
-                </>
-              )}
             </p>
           </div>
           {user && user.emailVerified && (
@@ -1786,8 +1745,7 @@ function AppShell() {
                 school={workspace.school}
                 selectedRombel={selectedRombel}
                 onChangeRombel={handleChangeRombel}
-                onUpdateConfig={handleUpdateConfig}
-                onUpdateSchool={handleUpdateSchool}
+                onSaveSettings={handleSaveSettings}
                 onOpenSubjectModal={() => navigateTab('subjects')}
                 onResetDemoData={handleResetDemo}
                 onResetAllSchoolData={handleResetAllSchoolData}
@@ -1859,6 +1817,7 @@ export default function App() {
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
         <AppShell />
+        <NotificationViewport />
       </MotionConfig>
     </ErrorBoundary>
   );

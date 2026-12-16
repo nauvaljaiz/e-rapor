@@ -43,6 +43,7 @@ import {
   resolveSubjectForRombel,
   type AdminLedgerCell,
 } from '../utils/grading';
+import { notifyError, notifySuccess } from '../utils/notifications';
 
 interface AdminGradesPanelProps {
   currentUserUid: string;
@@ -213,11 +214,15 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     const cleanUid = newAdminUid.trim();
     const cleanEmail = newAdminEmail.trim();
     if (!cleanUid || !/^[a-zA-Z0-9_\-]+$/.test(cleanUid)) {
-      setAdminFormError('UID Firebase wajib diisi (hanya huruf, angka, garis bawah, atau hubung).');
+      const msg = 'UID Firebase wajib diisi (hanya huruf, angka, garis bawah, atau hubung).';
+      setAdminFormError(msg);
+      notifyError(msg);
       return;
     }
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setAdminFormError('Email akun Google Admin wajib diisi dengan benar.');
+      const msg = 'Email akun Google Admin wajib diisi dengan benar.';
+      setAdminFormError(msg);
+      notifyError(msg);
       return;
     }
     setAdminFormError(null);
@@ -228,9 +233,13 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
       setNewAdminUid('');
       setNewAdminEmail('');
       setNewAdminName('');
-      setAdminFormStatus(`Akses Admin untuk ${cleanEmail} berhasil disimpan.`);
+      const msg = `Akses Admin untuk ${cleanEmail} berhasil disimpan.`;
+      setAdminFormStatus(msg);
+      notifySuccess(msg);
     } catch {
-      setAdminFormError('Gagal menyimpan akses Admin ke Firestore.');
+      const msg = 'Gagal menyimpan akses Admin ke Firestore.';
+      setAdminFormError(msg);
+      notifyError(msg);
     } finally {
       setIsSavingAdmin(false);
     }
@@ -767,8 +776,16 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
               if (!pendingDeleteAdmin) return;
               const target = pendingDeleteAdmin;
               setPendingDeleteAdmin(null);
-              await onRemoveAdminUser(target.uid);
-              setAdminFormStatus(`Akses Admin ${target.email} telah dicabut.`);
+              try {
+                await onRemoveAdminUser(target.uid);
+                const msg = `Akses Admin ${target.email} telah dicabut.`;
+                setAdminFormStatus(msg);
+                notifySuccess(msg);
+              } catch {
+                const msg = `Gagal mencabut akses Admin ${target.email}.`;
+                setAdminFormError(msg);
+                notifyError(msg);
+              }
             }}
           />
 
@@ -869,11 +886,16 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
   const record = draftRecord;
   const summary = computeGradeSummary(student.name, resolved, record, config);
 
+  const showInlineEditorError = (msg: string) => {
+    setEditorError(msg);
+    notifyError(msg);
+  };
+
   const updateAtt = (field: 'sakit' | 'ijin' | 'alfa', raw: string) => {
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 365 || !Number.isInteger(n)) {
-        setEditorError(`Absensi ${field} harus bilangan bulat 0–365.`);
+        showInlineEditorError(`Absensi ${field} harus bilangan bulat 0–365.`);
         return;
       }
     }
@@ -890,7 +912,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
-        setEditorError(`Nilai ${field} harus bilangan bulat 0–100.`);
+        showInlineEditorError(`Nilai ${field} harus bilangan bulat 0–100.`);
         return;
       }
     }
@@ -910,7 +932,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
-        setEditorError(
+        showInlineEditorError(
           `Nilai ${field.toUpperCase()} KKTP ${kktpIdx + 1} harus bilangan bulat 0–100.`,
         );
         return;
@@ -931,7 +953,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
     if (raw !== '') {
       const n = Number(raw);
       if (Number.isNaN(n) || n < 0 || n > 100 || !Number.isInteger(n)) {
-        setEditorError(`Nilai ${field.toUpperCase()} harus bilangan bulat 0–100.`);
+        showInlineEditorError(`Nilai ${field.toUpperCase()} harus bilangan bulat 0–100.`);
         return;
       }
     }
@@ -946,7 +968,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
 
   const handleSaveInline = () => {
     if ((record.customDescription || '').length > 500) {
-      setEditorError('Deskripsi kustom maksimal 500 karakter.');
+      showInlineEditorError('Deskripsi kustom maksimal 500 karakter.');
       return;
     }
     setEditorError(null);
@@ -956,7 +978,9 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
   const handleConfirmSaveInline = () => {
     setConfirmSaveInline(false);
     onChange(record);
-    setEditorSaved(`Nilai ${student.name} (${cell.subject.code}) berhasil divalidasi & disimpan.`);
+    const msg = `Nilai ${student.name} (${cell.subject.code}) berhasil divalidasi & disimpan.`;
+    setEditorSaved(msg);
+    notifySuccess(msg);
   };
 
   return (

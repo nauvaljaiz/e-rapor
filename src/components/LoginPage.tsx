@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { EASE_SMOOTH } from './MotionPrimitives';
 import { validateLoginForm } from '../utils/authHelpers';
+import { notifyError, notifySuccess } from '../utils/notifications';
 import { formatTeacherNameWithTitles } from '../utils/teacherName';
 
 export type LoginMode = 'signin' | 'signup' | 'reset';
@@ -236,6 +237,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const busy = submitting || isAuthenticating;
   const activeError = localError || externalError || null;
 
+  const showError = (msg: string) => {
+    setLocalError(msg);
+    notifyError(msg);
+  };
+
+  const showSuccess = (msg: string) => {
+    setSuccessMessage(msg);
+    notifySuccess(msg);
+  };
+
+  useEffect(() => {
+    if (externalError) {
+      notifyError(externalError);
+    }
+  }, [externalError]);
+
   useEffect(() => {
     setLocalError(null);
     if (modeGate === 'login') {
@@ -257,7 +274,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     const validation = validateLoginForm(email, password, mode, displayName);
     if (!validation.valid) {
-      setLocalError(validation.error || 'Periksa kembali data yang Anda masukkan.');
+      showError(validation.error || 'Periksa kembali data yang Anda masukkan.');
       return;
     }
 
@@ -266,23 +283,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const normalizedEmail = email.trim();
       if (mode === 'signin') {
         const err = await onEmailSignIn(normalizedEmail, password);
-        if (err) setLocalError(err);
+        if (err) showError(err);
       } else if (mode === 'signup') {
         const formattedName = formatTeacherNameWithTitles(displayName.trim());
         const err = await onEmailSignUp(formattedName, normalizedEmail, password);
         if (err) {
-          setLocalError(err);
+          showError(err);
         } else {
-          setSuccessMessage(
+          showSuccess(
             'Akun berhasil dibuat. Periksa kotak masuk email Anda untuk verifikasi.',
           );
         }
       } else {
         const err = await onPasswordReset(normalizedEmail);
         if (err) {
-          setLocalError(err);
+          showError(err);
         } else {
-          setSuccessMessage(
+          showSuccess(
             'Tautan reset kata sandi telah dikirim ke email Anda. Periksa kotak masuk atau folder spam.',
           );
         }
@@ -297,7 +314,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setLocalError(null);
     setSuccessMessage(null);
     const err = await onGoogleSignIn();
-    if (err) setLocalError(err);
+    if (err) showError(err);
   };
 
   const handleResendClick = async () => {
@@ -308,9 +325,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     try {
       const err = await onResendVerification();
       if (err) {
-        setLocalError(err);
+        showError(err);
       } else {
-        setSuccessMessage('Email verifikasi baru telah dikirim. Silakan cek kotak masuk Anda.');
+        showSuccess('Email verifikasi baru telah dikirim. Silakan cek kotak masuk Anda.');
       }
     } finally {
       setSubmitting(false);
@@ -324,7 +341,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setSubmitting(true);
     try {
       const err = await onCheckVerification();
-      if (err) setLocalError(err);
+      if (err) showError(err);
     } finally {
       setSubmitting(false);
     }

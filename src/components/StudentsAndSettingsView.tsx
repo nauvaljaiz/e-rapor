@@ -23,6 +23,7 @@ import {
   parseStudentsWorkbookBuffer,
   type ParsedXlsxImportResult,
 } from '../utils/xlsxImport';
+import { notifyError, notifySuccess } from '../utils/notifications';
 
 interface StudentsAndSettingsViewProps {
   students: Student[];
@@ -123,25 +124,45 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
     [students, selectedRombel],
   );
 
+  const showFormError = (msg: string) => {
+    setFormError(msg);
+    notifyError(msg);
+  };
+
+  const showStatus = (msg: string) => {
+    setStatusMessage(msg);
+    notifySuccess(msg);
+  };
+
+  const showSettingsError = (msg: string) => {
+    setSettingsError(msg);
+    notifyError(msg);
+  };
+
+  const showSettingsStatus = (msg: string) => {
+    setSettingsStatus(msg);
+    notifySuccess(msg);
+  };
+
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanNis = nis.trim();
     const cleanName = name.trim().toUpperCase();
     const targetRombel = normalizeRombelLabel(manualRombel) || selectedRombel;
     if (!cleanNis || !cleanName) {
-      setFormError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
+      showFormError('Nomor Induk (NIS) dan Nama Murid wajib diisi.');
       return;
     }
     if (!targetRombel) {
-      setFormError('Rombel kelas wajib diisi (contoh: 1A, 1E, 4B).');
+      showFormError('Rombel kelas wajib diisi (contoh: 1A, 1E, 4B).');
       return;
     }
     if (!/^[a-zA-Z0-9_\-]+$/.test(cleanNis)) {
-      setFormError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
+      showFormError('Nomor Induk hanya boleh berisi huruf, angka, atau tanda hubung.');
       return;
     }
     if (students.some((s) => s.nis === cleanNis && s.rombel === targetRombel)) {
-      setFormError(`NIS ${cleanNis} sudah terdaftar di Rombel ${targetRombel}.`);
+      showFormError(`NIS ${cleanNis} sudah terdaftar di Rombel ${targetRombel}.`);
       return;
     }
 
@@ -156,13 +177,13 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
     onAddStudent(newStudent);
     setNis('');
     setName('');
-    setStatusMessage(`Murid ${cleanName} ditambahkan ke Rombel ${targetRombel}.`);
+    showStatus(`Murid ${cleanName} ditambahkan ke Rombel ${targetRombel}.`);
   };
 
   const handleCsvImport = () => {
     const parsed = parseAttendanceCsv(csvText);
     if (parsed.length === 0) {
-      setFormError(
+      showFormError(
         'Format CSV tidak terbaca. Pastikan kolom mengikuti urutan: No, Nomor Induk, Nama Murid, JK, S, I, A.',
       );
       return;
@@ -170,7 +191,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
     setFormError(null);
     onImportCsvRows(selectedRombel, parsed);
     setCsvText('');
-    setStatusMessage(
+    showStatus(
       `${parsed.length} data murid dan kehadiran berhasil diimpor ke Rombel ${selectedRombel}.`,
     );
   };
@@ -196,7 +217,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
       if (parsed.students.length === 0) {
         setXlsxPreview(null);
         setXlsxFileName('');
-        setFormError(
+        showFormError(
           'Tidak ada data siswa yang terbaca dari file Excel. Pastikan terdapat kolom: no, NIK, Nama Siswa, JK, dan rombel kelas.',
         );
         return;
@@ -207,14 +228,14 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
     } catch {
       setXlsxPreview(null);
       setXlsxFileName('');
-      setFormError('File Excel (.xlsx) gagal dibaca. Pastikan format file valid dan tidak terproteksi.');
+      showFormError('File Excel (.xlsx) gagal dibaca. Pastikan format file valid dan tidak terproteksi.');
     }
   };
 
   const handleConfirmXlsxImport = () => {
     if (!xlsxPreview || xlsxPreview.students.length === 0) return;
     onImportXlsxStudents(xlsxPreview.students, xlsxMode);
-    setStatusMessage(
+    showStatus(
       `${xlsxPreview.students.length} siswa dari ${xlsxPreview.rombels.length} rombel (${xlsxPreview.rombels.join(', ')}) berhasil diimpor dan rombel otomatis disesuaikan.`,
     );
     setFormError(null);
@@ -235,7 +256,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
 
   const handleDownloadXlsxTemplate = () => {
     const filename = downloadStudentsXlsxTemplate();
-    setStatusMessage(`Template ${filename} berhasil diunduh.`);
+    showStatus(`Template ${filename} berhasil diunduh.`);
   };
 
   const totalBobot =
@@ -253,7 +274,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
   const handleRequestSaveSettings = () => {
     setSettingsStatus(null);
     if (!Number.isInteger(configDraft.hariEfektif) || configDraft.hariEfektif < 1 || configDraft.hariEfektif > 365) {
-      setSettingsError('Jumlah Hari Efektif harus antara 1 sampai 365 hari.');
+      showSettingsError('Jumlah Hari Efektif harus antara 1 sampai 365 hari.');
       return;
     }
     if (
@@ -261,23 +282,23 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
       configDraft.potonganIjin < 0 || configDraft.potonganIjin > 20 ||
       configDraft.potonganAlfa < 0 || configDraft.potonganAlfa > 20
     ) {
-      setSettingsError('Potongan absensi (Sakit/Ijin/Alfa) harus antara 0 sampai 20.');
+      showSettingsError('Potongan absensi (Sakit/Ijin/Alfa) harus antara 0 sampai 20.');
       return;
     }
     if (totalBobot !== 100) {
-      setSettingsError(`Total Bobot Nilai Akhir harus tepat 100% (saat ini ${totalBobot}%).`);
+      showSettingsError(`Total Bobot Nilai Akhir harus tepat 100% (saat ini ${totalBobot}%).`);
       return;
     }
     if (!Number.isInteger(configDraft.kkm) || configDraft.kkm < 0 || configDraft.kkm > 100) {
-      setSettingsError('KKM harus antara 0 sampai 100.');
+      showSettingsError('KKM harus antara 0 sampai 100.');
       return;
     }
     if (!schoolDraft.schoolName.trim()) {
-      setSettingsError('Nama Sekolah wajib diisi.');
+      showSettingsError('Nama Sekolah wajib diisi.');
       return;
     }
     if (!schoolDraft.academicYear.trim()) {
-      setSettingsError('Tahun Ajaran wajib diisi.');
+      showSettingsError('Tahun Ajaran wajib diisi.');
       return;
     }
     setSettingsError(null);
@@ -293,7 +314,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
     });
     setConfirmSaveSettings(false);
     setSettingsError(null);
-    setSettingsStatus('Pengaturan penilaian dan identitas sekolah berhasil divalidasi & disimpan.');
+    showSettingsStatus('Pengaturan penilaian dan identitas sekolah berhasil divalidasi & disimpan.');
   };
 
   return (
@@ -664,7 +685,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                   const target = pendingDeleteStudent;
                   setPendingDeleteStudent(null);
                   onDeleteStudent(target.id);
-                  setStatusMessage(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
+                  showStatus(`Siswa ${target.name} (${target.rombel}) berhasil dihapus.`);
                 }}
                 className="px-3 py-1.5 font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800"
               >
@@ -1410,7 +1431,7 @@ export const StudentsAndSettingsView: React.FC<StudentsAndSettingsViewProps> = (
                   onClick={() => {
                     setConfirmClearLocal(false);
                     onResetDemoData();
-                    setStatusMessage('Seluruh data lokal pada perangkat ini telah dikosongkan.');
+                    showStatus('Seluruh data lokal pada perangkat ini telah dikosongkan.');
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-rose-700 rounded-lg hover:bg-rose-800"
                 >
