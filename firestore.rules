@@ -44,10 +44,6 @@ service cloud.firestore {
       return val == null || (val is number && val >= 0 && val <= 100);
     }
 
-    function isValidAttendanceCount(val) {
-      return val is int && val >= 0 && val <= 365;
-    }
-
     function isValidOptionalAttendanceCount(val) {
       return val == null || (val is number && val >= 0 && val <= 365);
     }
@@ -346,54 +342,13 @@ service cloud.firestore {
       (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
 
-    function isValidSubjectGradeCore(data) {
-      return (!('studentId' in data) || isValidId(data.studentId)) &&
-      (!('rombel' in data) || isValidRombel(data.rombel)) &&
-      (!('subjectId' in data) || isValidSubjectId(data.subjectId)) &&
-      (!('semester' in data) || isValidSemester(data.semester)) &&
-      (!('sakit' in data) || isValidAttendanceCount(data.sakit)) &&
-      (!('ijin' in data) || isValidAttendanceCount(data.ijin)) &&
-      (!('alfa' in data) || isValidAttendanceCount(data.alfa)) &&
-      (!('keaktifan' in data) || isValidOptionalScore(data.keaktifan)) &&
-      (!('sikap' in data) || isValidOptionalScore(data.sikap)) &&
-      (!('tp1' in data) || isValidOptionalScore(data.tp1)) &&
-      (!('tp2' in data) || isValidOptionalScore(data.tp2)) &&
-      (!('tp3' in data) || isValidOptionalScore(data.tp3)) &&
-      (!('tp4' in data) || isValidOptionalScore(data.tp4)) &&
-      (!('tp5' in data) || isValidOptionalScore(data.tp5)) &&
-      (!('tp6' in data) || isValidOptionalScore(data.tp6)) &&
-      (!('tp7' in data) || isValidOptionalScore(data.tp7)) &&
-      (!('tp8' in data) || isValidOptionalScore(data.tp8)) &&
-      (!('tp9' in data) || isValidOptionalScore(data.tp9)) &&
-      (!('tp10' in data) || isValidOptionalScore(data.tp10)) &&
-      (!('slm1' in data) || isValidOptionalScore(data.slm1)) &&
-      (!('slm2' in data) || isValidOptionalScore(data.slm2)) &&
-      (!('slm3' in data) || isValidOptionalScore(data.slm3)) &&
-      (!('slm4' in data) || isValidOptionalScore(data.slm4)) &&
-      (!('slm5' in data) || isValidOptionalScore(data.slm5)) &&
-      (!('slm6' in data) || isValidOptionalScore(data.slm6)) &&
-      (!('slm7' in data) || isValidOptionalScore(data.slm7)) &&
-      (!('slm8' in data) || isValidOptionalScore(data.slm8)) &&
-      (!('sts' in data) || isValidOptionalScore(data.sts)) &&
-      (!('sas' in data) || isValidOptionalScore(data.sas)) &&
-      (!('kktpScores' in data) || (data.kktpScores is map && data.kktpScores.size() <= 10 && data.kktpScores.keys().hasOnly(['tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10']))) &&
-      (!('customDescription' in data) || (data.customDescription is string && data.customDescription.size() <= 500)) &&
-      (!('authorId' in data) || isValidId(data.authorId)) &&
-      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
-      (!('createdAt' in data) || data.createdAt is timestamp) &&
-      (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidSubjectGrade(data) {
-      return data.keys().hasAll([
+    function isValidSubjectGradeCreate(data) {
+      let keys = data.keys().toSet();
+      return keys.hasAll([
         'studentId', 'rombel', 'subjectId', 'semester',
-        'sakit', 'ijin', 'alfa',
-        'keaktifan', 'sikap',
-        'tp1', 'tp2', 'tp3', 'tp4',
-        'slm1', 'slm2', 'sas',
-        'customDescription', 'authorId', 'createdAt', 'updatedAt'
+        'authorId', 'createdAt', 'updatedAt'
       ]) &&
-      data.keys().hasOnly([
+      keys.hasOnly([
         'studentId', 'rombel', 'subjectId', 'semester',
         'sakit', 'ijin', 'alfa',
         'keaktifan', 'sikap',
@@ -403,44 +358,85 @@ service cloud.firestore {
         'sts', 'sas',
         'customDescription', 'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
-      isValidSubjectGradeCore(data);
-    }
-
-    function isValidSubjectGradeUpdate(data) {
-      return ('updatedAt' in data) &&
-      data.updatedAt is timestamp &&
-      (!('studentId' in data) || data.studentId == null || (data.studentId is string && data.studentId.size() <= 128)) &&
-      (!('rombel' in data) || data.rombel == null || isValidRombel(data.rombel)) &&
-      (!('subjectId' in data) || data.subjectId == null || (data.subjectId is string && data.subjectId.size() <= 64)) &&
-      (!('semester' in data) || data.semester == null || isValidSemester(data.semester)) &&
+      data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+      isValidSemester(data.semester) &&
       (!('sakit' in data) || isValidOptionalAttendanceCount(data.sakit)) &&
       (!('ijin' in data) || isValidOptionalAttendanceCount(data.ijin)) &&
       (!('alfa' in data) || isValidOptionalAttendanceCount(data.alfa)) &&
-      (!('keaktifan' in data) || isValidOptionalScore(data.keaktifan)) &&
-      (!('sikap' in data) || isValidOptionalScore(data.sikap)) &&
-      (!('tp1' in data) || isValidOptionalScore(data.tp1)) &&
-      (!('tp2' in data) || isValidOptionalScore(data.tp2)) &&
-      (!('tp3' in data) || isValidOptionalScore(data.tp3)) &&
-      (!('tp4' in data) || isValidOptionalScore(data.tp4)) &&
-      (!('tp5' in data) || isValidOptionalScore(data.tp5)) &&
-      (!('tp6' in data) || isValidOptionalScore(data.tp6)) &&
-      (!('tp7' in data) || isValidOptionalScore(data.tp7)) &&
-      (!('tp8' in data) || isValidOptionalScore(data.tp8)) &&
-      (!('tp9' in data) || isValidOptionalScore(data.tp9)) &&
-      (!('tp10' in data) || isValidOptionalScore(data.tp10)) &&
-      (!('slm1' in data) || isValidOptionalScore(data.slm1)) &&
-      (!('slm2' in data) || isValidOptionalScore(data.slm2)) &&
-      (!('slm3' in data) || isValidOptionalScore(data.slm3)) &&
-      (!('slm4' in data) || isValidOptionalScore(data.slm4)) &&
-      (!('slm5' in data) || isValidOptionalScore(data.slm5)) &&
-      (!('slm6' in data) || isValidOptionalScore(data.slm6)) &&
-      (!('slm7' in data) || isValidOptionalScore(data.slm7)) &&
-      (!('slm8' in data) || isValidOptionalScore(data.slm8)) &&
-      (!('sts' in data) || isValidOptionalScore(data.sts)) &&
-      (!('sas' in data) || isValidOptionalScore(data.sas)) &&
-      (!('kktpScores' in data) || data.kktpScores == null || (data.kktpScores is map && data.kktpScores.size() <= 10 && data.kktpScores.keys().hasOnly(['tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10']))) &&
-      (!('customDescription' in data) || data.customDescription == null || (data.customDescription is string && data.customDescription.size() <= 500)) &&
-      (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+      (!('kktpScores' in data) ||
+        (data.kktpScores is map && data.kktpScores.size() <= 10) ||
+        data.kktpScores == null) &&
+      (!('customDescription' in data) ||
+        (data.customDescription is string && data.customDescription.size() <= 500) ||
+        data.customDescription == null);
+    }
+
+    function isValidAffectedSubjectGradeUpdate(data, previous) {
+      let affected = data.diff(previous).affectedKeys();
+      return affected.hasOnly([
+        'studentId', 'rombel', 'subjectId', 'semester',
+        'sakit', 'ijin', 'alfa',
+        'keaktifan', 'sikap',
+        'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
+        'kktpScores',
+        'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
+        'sts', 'sas',
+        'customDescription',
+        'authorId', 'createdAt', 'updatedBy', 'updatedAt'
+      ]) &&
+      (!affected.hasAny(['studentId']) || isValidId(data.get('studentId', ''))) &&
+      (!affected.hasAny(['rombel']) || isValidRombel(data.get('rombel', ''))) &&
+      (!affected.hasAny(['subjectId']) || isValidSubjectId(data.get('subjectId', ''))) &&
+      (!affected.hasAny(['semester']) || isValidSemester(data.get('semester', ''))) &&
+      (!affected.hasAny(['sakit']) || isValidOptionalAttendanceCount(data.get('sakit', null))) &&
+      (!affected.hasAny(['ijin']) || isValidOptionalAttendanceCount(data.get('ijin', null))) &&
+      (!affected.hasAny(['alfa']) || isValidOptionalAttendanceCount(data.get('alfa', null))) &&
+      (!affected.hasAny(['keaktifan', 'sikap', 'tp1', 'tp2', 'tp3', 'tp4',
+        'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
+        'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
+        'sts', 'sas']) ||
+        (
+          (!affected.hasAny(['keaktifan']) || isValidOptionalScore(data.get('keaktifan', null))) &&
+          (!affected.hasAny(['sikap']) || isValidOptionalScore(data.get('sikap', null))) &&
+          (!affected.hasAny(['tp1']) || isValidOptionalScore(data.get('tp1', null))) &&
+          (!affected.hasAny(['tp2']) || isValidOptionalScore(data.get('tp2', null))) &&
+          (!affected.hasAny(['tp3']) || isValidOptionalScore(data.get('tp3', null))) &&
+          (!affected.hasAny(['tp4']) || isValidOptionalScore(data.get('tp4', null))) &&
+          (!affected.hasAny(['tp5']) || isValidOptionalScore(data.get('tp5', null))) &&
+          (!affected.hasAny(['tp6']) || isValidOptionalScore(data.get('tp6', null))) &&
+          (!affected.hasAny(['tp7']) || isValidOptionalScore(data.get('tp7', null))) &&
+          (!affected.hasAny(['tp8']) || isValidOptionalScore(data.get('tp8', null))) &&
+          (!affected.hasAny(['tp9']) || isValidOptionalScore(data.get('tp9', null))) &&
+          (!affected.hasAny(['tp10']) || isValidOptionalScore(data.get('tp10', null))) &&
+          (!affected.hasAny(['slm1']) || isValidOptionalScore(data.get('slm1', null))) &&
+          (!affected.hasAny(['slm2']) || isValidOptionalScore(data.get('slm2', null))) &&
+          (!affected.hasAny(['slm3']) || isValidOptionalScore(data.get('slm3', null))) &&
+          (!affected.hasAny(['slm4']) || isValidOptionalScore(data.get('slm4', null))) &&
+          (!affected.hasAny(['slm5']) || isValidOptionalScore(data.get('slm5', null))) &&
+          (!affected.hasAny(['slm6']) || isValidOptionalScore(data.get('slm6', null))) &&
+          (!affected.hasAny(['slm7']) || isValidOptionalScore(data.get('slm7', null))) &&
+          (!affected.hasAny(['slm8']) || isValidOptionalScore(data.get('slm8', null))) &&
+          (!affected.hasAny(['sts']) || isValidOptionalScore(data.get('sts', null))) &&
+          (!affected.hasAny(['sas']) || isValidOptionalScore(data.get('sas', null)))
+        )) &&
+      (!affected.hasAny(['kktpScores']) ||
+        !('kktpScores' in data) ||
+        (data.kktpScores is map && data.kktpScores.size() <= 10) ||
+        data.kktpScores == null) &&
+      (!affected.hasAny(['customDescription']) ||
+        !('customDescription' in data) ||
+        (data.customDescription is string && data.customDescription.size() <= 500) ||
+        data.customDescription == null) &&
+      (!affected.hasAny(['authorId']) ||
+        (!('authorId' in previous) && data.get('authorId', null) == request.auth.uid) ||
+        isAdmin()) &&
+      (!affected.hasAny(['createdAt']) ||
+        (!('createdAt' in previous) && data.get('createdAt', null) == request.time) ||
+        isAdmin()) &&
+      (!affected.hasAny(['updatedBy']) ||
+        data.get('updatedBy', null) == null ||
+        data.get('updatedBy', null) == request.auth.uid ||
+        isAdmin());
     }
 
     function isValidSubjectConfigCore(data) {
@@ -608,9 +604,12 @@ service cloud.firestore {
             isSchoolOwner(schoolId) ||
             isAdmin() ||
             (
+              // Pendaftaran mandiri: tidak boleh menugaskan mapel/rombel sendiri
               isPrimarySchool(schoolId) &&
               request.auth.uid == memberId &&
-              incoming().role == 'teacher'
+              incoming().role == 'teacher' &&
+              incoming().get('assignedSubjectIds', []) == [] &&
+              incoming().get('assignedRombels', []) == []
             ) ||
             (
               request.auth.uid == memberId &&
@@ -729,22 +728,23 @@ service cloud.firestore {
         allow create: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
-          isValidSubjectGrade(incoming()) &&
           canAccessSchool(schoolId) &&
+          ('subjectId' in incoming()) &&
+          ('rombel' in incoming()) &&
           canGradeSubjectAndRombel(schoolId, incoming().subjectId, incoming().rombel) &&
           incoming().authorId == request.auth.uid &&
-          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == null || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+          incoming().updatedAt == request.time &&
+          isValidSubjectGradeCreate(incoming());
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
-          isValidSubjectGradeUpdate(incoming()) &&
           canAccessSchool(schoolId) &&
-          ('subjectId' in existing()) &&
-          ('rombel' in existing()) &&
-          canGradeSubjectAndRombel(schoolId, existing().subjectId, existing().rombel) &&
+          ('subjectId' in incoming()) &&
+          ('rombel' in incoming()) &&
+          canGradeSubjectAndRombel(schoolId, incoming().subjectId, incoming().rombel) &&
           (
             isSchoolAdminOrCustomOwner(schoolId) ||
             (
@@ -754,20 +754,8 @@ service cloud.firestore {
               (!('semester' in existing()) || incoming().semester == existing().semester)
             )
           ) &&
-          (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
-          (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
-          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'studentId', 'rombel', 'subjectId', 'semester',
-            'sakit', 'ijin', 'alfa',
-            'keaktifan', 'sikap',
-            'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
-            'kktpScores',
-            'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
-            'sts', 'sas',
-            'customDescription', 'updatedBy', 'updatedAt'
-          ]);
+          isValidAffectedSubjectGradeUpdate(incoming(), existing());
 
         allow delete: if isValidId(schoolId) &&
           isValidId(gradeId) &&

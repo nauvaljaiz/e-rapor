@@ -1009,6 +1009,83 @@ export function buildSubjectGradeCloudFields(
   };
 }
 
+function areCloudFieldValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+export function buildSubjectGradeUpdatePayload(
+  existingData: Record<string, unknown>,
+  createIdentityFields: {
+    studentId: string;
+    rombel: RombelId;
+    subjectId: string;
+    semester: '1' | '2';
+    authorId: string;
+  },
+  mutableFields: Record<string, unknown>,
+): {
+  updateFields: Record<string, unknown>;
+  needsCreatedAtBackfill: boolean;
+} {
+  const updateFields: Record<string, unknown> = {};
+
+  // Backfill legacy docs only when the identity/audit key is completely absent
+  if (!('studentId' in existingData)) {
+    updateFields.studentId = createIdentityFields.studentId;
+  }
+  if (!('rombel' in existingData)) {
+    updateFields.rombel = createIdentityFields.rombel;
+  }
+  if (!('subjectId' in existingData)) {
+    updateFields.subjectId = createIdentityFields.subjectId;
+  }
+  if (!('semester' in existingData)) {
+    updateFields.semester = createIdentityFields.semester;
+  }
+  if (!('authorId' in existingData)) {
+    updateFields.authorId = createIdentityFields.authorId;
+  }
+
+  for (const [key, nextVal] of Object.entries(mutableFields)) {
+    if (key === 'updatedBy') {
+      if (existingData.updatedBy !== nextVal) {
+        updateFields.updatedBy = nextVal;
+      }
+      continue;
+    }
+    const hasExisting = key in existingData;
+    const prevVal = hasExisting ? existingData[key] : undefined;
+    if (!hasExisting && nextVal === null) {
+      continue;
+    }
+    if (!hasExisting || !areCloudFieldValuesEqual(prevVal, nextVal)) {
+      updateFields[key] = nextVal;
+    }
+  }
+
+  // Clear previously stored kktpScores if all KKTP values were removed
+  if (
+    !('kktpScores' in mutableFields) &&
+    'kktpScores' in existingData &&
+    existingData.kktpScores !== null
+  ) {
+    updateFields.kktpScores = null;
+  }
+
+  return {
+    updateFields,
+    needsCreatedAtBackfill: !('createdAt' in existingData),
+  };
+}
+
 export function createEmptyGrade(
   studentId: string,
   rombel: RombelId,

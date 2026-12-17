@@ -36,6 +36,7 @@ import type {
 import {
   ALL_ROMBELS,
   buildSubjectGradeCloudFields,
+  buildSubjectGradeUpdatePayload,
   clampAttendanceCount,
   clampScore,
   clampSlmCount,
@@ -438,6 +439,40 @@ export { sanitizeSubjectId };
 function requireVerifiedActorUid(): string {
   const current = auth.currentUser;
   if (!current || !current.emailVerified || !current.uid) {
+    throw new Error(
+      'Sesi akun belum terverifikasi atau telah berakhir. Silakan login ulang dengan email terverifikasi.',
+    );
+  }
+  return validateCloudActorUid(current.uid);
+}
+
+async function refreshVerifiedActorUid(): Promise<string> {
+  const current = auth.currentUser;
+  if (!current || !current.uid) {
+    throw new Error(
+      'Sesi akun belum terverifikasi atau telah berakhir. Silakan login ulang dengan email terverifikasi.',
+    );
+  }
+
+  let tokenVerified = false;
+  try {
+    const tokenResult = await current.getIdTokenResult();
+    tokenVerified = tokenResult.claims?.email_verified === true;
+  } catch {
+    tokenVerified = false;
+  }
+
+  if (!current.emailVerified || !tokenVerified) {
+    try {
+      await current.reload();
+      const refreshed = await current.getIdTokenResult(true);
+      tokenVerified = refreshed.claims?.email_verified === true;
+    } catch {
+      // Fallback to current state check below
+    }
+  }
+
+  if (!current.emailVerified || !tokenVerified) {
     throw new Error(
       'Sesi akun belum terverifikasi atau telah berakhir. Silakan login ulang dengan email terverifikasi.',
     );
@@ -1972,18 +2007,61 @@ function isPermissionDeniedFailure(error: unknown): boolean {
   return lower.includes('permission') || lower.includes('insufficient');
 }
 
+function describeCreatePayloadSummary(
+  createIdentityFields: Record<string, unknown>,
+  mutableFields: Record<string, unknown>,
+  actorUid?: string,
+): string {
+  const merged = { ...createIdentityFields, ...mutableFields };
+  const keys = Object.keys(merged);
+  const kktpKeys =
+    merged.kktpScores && typeof merged.kktpScores === 'object'
+      ? Object.keys(merged.kktpScores as Record<string, unknown>).join(',')
+      : 'none';
+  return `payload(keys=${keys.length}, uid="${actorUid || ''}", author="${String(merged.authorId || '')}", updBy="${String(merged.updatedBy || '')}", studentId="${String(merged.studentId || '')}", sem="${String(merged.semester || '')}", rombel="${String(merged.rombel || '')}", sakit=${typeof merged.sakit}:${String(merged.sakit)}, kktp=[${kktpKeys}])`;
+}
+
 async function diagnoseGradePermissionDenial(
   schoolId: string,
   subjectId: string,
   rombel: RombelId,
   actorUid: string,
+  gradeId?: string,
+  payloadSummary?: string,
 ): Promise<string> {
   try {
     const cleanSubjectId = sanitizeSubjectId(subjectId);
-    const [subjectSnap, memberSnap] = await Promise.all([
+    const current = auth.currentUser;
+    let claimVerified: string = 'unknown';
+    if (current) {
+      try {
+        const tokenRes = await current.getIdTokenResult();
+        claimVerified = String(tokenRes.claims?.email_verified === true);
+      } catch {
+        claimVerified = 'error';
+      }
+    }
+    if (claimVerified === 'false') {
+      return `Token autentikasi belum memiliki klaim email_verified=true (silakan keluar lalu masuk kembali).`;
+    }
+
+    const [subjectSnap, memberSnap, gradeSnap] = await Promise.all([
       getDoc(doc(db, 'schools', schoolId, 'subjects', cleanSubjectId)),
       getDoc(doc(db, 'schools', schoolId, 'members', actorUid)),
+      gradeId ? getDoc(doc(db, 'schools', schoolId, 'grades', gradeId)).catch(() => null) : Promise.resolve(null),
     ]);
+
+    if (gradeSnap && gradeSnap.exists()) {
+      const gData = gradeSnap.data();
+      const docSubjectId = typeof gData.subjectId === 'string' ? gData.subjectId : '';
+      const docRombel = typeof gData.rombel === 'string' ? gData.rombel : '';
+      if (docSubjectId && docSubjectId !== cleanSubjectId) {
+        return `Dokumen nilai di server memiliki subjectId="${docSubjectId}" (berbeda dari "${cleanSubjectId}").`;
+      }
+      if (docRombel && docRombel !== rombel) {
+        return `Dokumen nilai di server memiliki rombel="${docRombel}" (berbeda dari "${rombel}").`;
+      }
+    }
 
     if (!subjectSnap.exists()) {
       return `Dokumen mapel "${cleanSubjectId}" belum ada di server Firestore (simpan ulang di menu Mata Pelajaran).`;
@@ -2001,7 +2079,8 @@ async function diagnoseGradePermissionDenial(
 
     const isAuthor = Boolean(subjectAuthor && subjectAuthor === actorUid);
     if (isAuthor) {
-      return `Data mapel "${cleanSubjectId}" di server sudah cocok (authorId="${subjectAuthor}", rombel "${rombel}"), namun aturan Firestore server menolak tulis.`;
+      const extra = payloadSummary ? ` [${payloadSummary}]` : '';
+      return `Data mapel "${cleanSubjectId}" di server sudah cocok (authorId="${subjectAuthor}", rombel "${rombel}"), namun aturan Firestore server menolak tulis${extra}.`;
     }
 
     if (!memberSnap.exists()) {
@@ -2062,10 +2141,10 @@ export function formatCloudErrorMessage(error: unknown): string {
 export async function saveCloudGrade(
   targetSchoolIdRaw: string,
   grade: StudentSubjectGrade,
-  options?: { skipPermissionDiagnosis?: boolean },
+  options?: { skipPermissionDiagnosis?: boolean; verifiedActorUid?: string },
 ): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = requireVerifiedActorUid();
+  const actorUid = options?.verifiedActorUid || await refreshVerifiedActorUid();
   const { gradeId, createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
     grade,
     actorUid,
@@ -2107,6 +2186,8 @@ export async function saveCloudGrade(
           createIdentityFields.subjectId,
           createIdentityFields.rombel,
           actorUid,
+          gradeId,
+          describeCreatePayloadSummary(createIdentityFields, mutableFields, actorUid),
         );
         if (hint) {
           const msg = error instanceof Error ? error.message : String(error);
@@ -2116,9 +2197,16 @@ export async function saveCloudGrade(
       handleFirestoreError(error, OperationType.CREATE, path);
     }
   } else {
+    const existingData = (snap.data() || {}) as Record<string, unknown>;
+    const { updateFields, needsCreatedAtBackfill } = buildSubjectGradeUpdatePayload(
+      existingData,
+      createIdentityFields,
+      mutableFields,
+    );
     try {
       await updateDoc(ref, {
-        ...mutableFields,
+        ...updateFields,
+        ...(needsCreatedAtBackfill ? { createdAt: serverTimestamp() } : {}),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
@@ -2128,6 +2216,7 @@ export async function saveCloudGrade(
           createIdentityFields.subjectId,
           createIdentityFields.rombel,
           actorUid,
+          gradeId,
         );
         if (hint) {
           const msg = error instanceof Error ? error.message : String(error);
@@ -2145,23 +2234,48 @@ export async function saveCloudGradesBatch(
 ): Promise<void> {
   if (gradesList.length === 0) return;
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = requireVerifiedActorUid();
-  const CHUNK_SIZE = 10;
+  const actorUid = await refreshVerifiedActorUid();
+  const CHUNK_SIZE = 6;
   const failures: Array<{ gradeId: string; grade: StudentSubjectGrade; error: string }> = [];
   for (let i = 0; i < gradesList.length; i += CHUNK_SIZE) {
     const slice = gradesList.slice(i, i + CHUNK_SIZE);
     const results = await Promise.allSettled(
-      slice.map((g) => saveCloudGrade(targetSchoolIdRaw, g, { skipPermissionDiagnosis: true })),
+      slice.map((g) =>
+        saveCloudGrade(targetSchoolIdRaw, g, {
+          skipPermissionDiagnosis: true,
+          verifiedActorUid: actorUid,
+        }),
+      ),
     );
-    results.forEach((result, index) => {
+    for (let index = 0; index < results.length; index++) {
+      const result = results[index];
       if (result.status === 'rejected') {
+        const firstErrMsg =
+          result.reason instanceof Error ? result.reason.message : String(result.reason);
+        // Retry once for transient non-permission errors during large batch updates
+        if (!isPermissionDeniedFailure(firstErrMsg)) {
+          try {
+            await saveCloudGrade(targetSchoolIdRaw, slice[index], {
+              skipPermissionDiagnosis: true,
+              verifiedActorUid: actorUid,
+            });
+            continue;
+          } catch (retryErr) {
+            failures.push({
+              gradeId: sanitizeId(slice[index].id),
+              grade: slice[index],
+              error: retryErr instanceof Error ? retryErr.message : String(retryErr),
+            });
+            continue;
+          }
+        }
         failures.push({
           gradeId: sanitizeId(slice[index].id),
           grade: slice[index],
-          error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+          error: firstErrMsg,
         });
       }
-    });
+    }
   }
 
   if (failures.length > 0) {
@@ -2174,11 +2288,14 @@ export async function saveCloudGradesBatch(
 
     let diagnosticHint = '';
     if (isPermissionDeniedFailure(firstFailure.error || failures[0].error)) {
+      const firstBuilt = buildSubjectGradeCloudFields(failures[0].grade, actorUid);
       diagnosticHint = await diagnoseGradePermissionDenial(
         schoolId,
         failures[0].grade.subjectId,
         failures[0].grade.rombel,
         actorUid,
+        failures[0].gradeId,
+        describeCreatePayloadSummary(firstBuilt.createIdentityFields, firstBuilt.mutableFields, actorUid),
       );
     }
 

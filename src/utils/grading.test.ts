@@ -1152,3 +1152,96 @@ test('buildSubjectGradeCloudFields create payload satisfies all required and all
     );
   }
 });
+
+test('buildSubjectGradeUpdatePayload sends minimal changed fields and preserves existing identity fields', async () => {
+  const {
+    buildSubjectGradeCloudFields,
+    buildSubjectGradeUpdatePayload,
+    createEmptyGrade,
+  } = await import('./grading');
+
+  const record = createEmptyGrade('6A_212201044', '6A', 'mapel_1_mxinpim3_fa7gn0', '1');
+  record.formative.tp1 = 88;
+  record.formative.tp2 = 91;
+  record.kktpScores = { tp1: [85, 91] };
+
+  const { createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
+    record,
+    'IrmPi3m49caudBKk8w5doZ7tFiE3',
+  );
+
+  const existingDoc: Record<string, unknown> = {
+    studentId: '6A_212201044',
+    rombel: '6A',
+    subjectId: 'mapel_1_mxinpim3_fa7gn0',
+    semester: '1',
+    authorId: 'IrmPi3m49caudBKk8w5doZ7tFiE3',
+    createdAt: { seconds: 1700000000 },
+    sakit: 0,
+    ijin: 0,
+    alfa: 0,
+    keaktifan: null,
+    sikap: null,
+    tp1: 80,
+    tp2: 91,
+    tp3: null,
+    tp4: null,
+    slm1: null,
+    slm2: null,
+    sas: null,
+    customDescription: '',
+    updatedBy: 'IrmPi3m49caudBKk8w5doZ7tFiE3',
+  };
+
+  const { updateFields, needsCreatedAtBackfill } = buildSubjectGradeUpdatePayload(
+    existingDoc,
+    createIdentityFields,
+    mutableFields,
+  );
+
+  assert.equal(needsCreatedAtBackfill, false);
+  assert.deepEqual(Object.keys(updateFields).sort(), ['kktpScores', 'tp1']);
+  assert.equal(updateFields.tp1, 88);
+  assert.deepEqual(updateFields.kktpScores, { tp1: [85, 91] });
+  assert.equal('studentId' in updateFields, false);
+  assert.equal('authorId' in updateFields, false);
+});
+
+test('buildSubjectGradeUpdatePayload backfills missing legacy identity/audit fields and clears removed kktpScores', async () => {
+  const {
+    buildSubjectGradeCloudFields,
+    buildSubjectGradeUpdatePayload,
+    createEmptyGrade,
+  } = await import('./grading');
+
+  const record = createEmptyGrade('6A_212201044', '6A', 'mapel_1_mxinpim3_fa7gn0', '1');
+  record.formative.tp1 = 84;
+
+  const { createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
+    record,
+    'IrmPi3m49caudBKk8w5doZ7tFiE3',
+  );
+
+  const legacyDoc: Record<string, unknown> = {
+    sakit: 0,
+    ijin: 0,
+    alfa: 0,
+    tp1: 75,
+    kktpScores: { tp1: [70, 80] },
+  };
+
+  const { updateFields, needsCreatedAtBackfill } = buildSubjectGradeUpdatePayload(
+    legacyDoc,
+    createIdentityFields,
+    mutableFields,
+  );
+
+  assert.equal(needsCreatedAtBackfill, true);
+  assert.equal(updateFields.studentId, '6A_212201044');
+  assert.equal(updateFields.rombel, '6A');
+  assert.equal(updateFields.subjectId, 'mapel_1_mxinpim3_fa7gn0');
+  assert.equal(updateFields.semester, '1');
+  assert.equal(updateFields.authorId, 'IrmPi3m49caudBKk8w5doZ7tFiE3');
+  assert.equal(updateFields.tp1, 84);
+  assert.equal(updateFields.kktpScores, null);
+});
