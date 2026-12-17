@@ -223,3 +223,36 @@ test('clearGradebookSelectionRange clears editable scores & attendance across mu
   assert.equal(clearedAtt.updatedRecords.length, 1);
   assert.deepEqual(clearedAtt.updatedRecords[0].attendance, { sakit: 0, ijin: 0, alfa: 0 });
 });
+
+test('filterActiveContextDrafts isolates unsaved drafts to active rombel, sanitized subjectId, and semester', async () => {
+  const { filterActiveContextDrafts } = await import('./gradebookSelection');
+
+  const matchActive = createEmptyGrade('s1', '6A', 'mapel_1_mxinpim3_fa7gn0', '1');
+  const matchUnsanitized = createEmptyGrade('s2', '6A', 'mapel_1_mxinpim3_fa7gn0 ', '1');
+  const otherRombel = createEmptyGrade('s3', '6B', 'mapel_1_mxinpim3_fa7gn0', '1');
+  const otherSubject = createEmptyGrade('s4', '6A', 'mapel_lain', '1');
+  const otherSemester = createEmptyGrade('s5', '6A', 'mapel_1_mxinpim3_fa7gn0', '2');
+
+  const drafts = {
+    [matchActive.id]: matchActive,
+    draft_space: matchUnsanitized,
+    [otherRombel.id]: otherRombel,
+    [otherSubject.id]: otherSubject,
+    [otherSemester.id]: otherSemester,
+  };
+
+  const filtered = filterActiveContextDrafts(
+    drafts,
+    '6A',
+    'mapel_1_mxinpim3_fa7gn0',
+    '1',
+  );
+  assert.deepEqual(
+    filtered.map((r) => r.studentId),
+    ['s1', 's2'],
+  );
+
+  assert.deepEqual(filterActiveContextDrafts(drafts, '6A', '', '1'), []);
+  assert.deepEqual(filterActiveContextDrafts(drafts, '6A', undefined, '1'), []);
+});
+

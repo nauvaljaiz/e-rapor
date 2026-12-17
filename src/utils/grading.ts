@@ -881,6 +881,16 @@ export function sanitizeDocIdSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
 }
 
+export function validateCloudActorUid(rawUid: string | null | undefined): string {
+  const uid = typeof rawUid === 'string' ? rawUid.trim() : '';
+  if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(uid)) {
+    throw new Error(
+      'UID akun tidak valid untuk penyimpanan cloud. Silakan logout lalu login ulang.',
+    );
+  }
+  return uid;
+}
+
 export function buildGradeRecordId(
   semester: '1' | '2',
   rombel: RombelId,

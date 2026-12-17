@@ -15,6 +15,7 @@ import {
   buildSelectionTsv,
   clearGradebookSelectionRange,
   countEditableCellsInRange,
+  filterActiveContextDrafts,
   formatSelectionSummary,
   getGradebookEditableTargets,
   getGradebookRowGridValues,
@@ -389,7 +390,16 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
     };
   }, [classStudents, effectiveGrades, selectedSemester, selectedRombel, resolvedActiveSubject, config]);
 
-  const dirtyList = useMemo(() => Object.values(draftGrades), [draftGrades]);
+  const dirtyList = useMemo(
+    () =>
+      filterActiveContextDrafts(
+        draftGrades,
+        selectedRombel,
+        resolvedActiveSubject?.id,
+        selectedSemester,
+      ),
+    [draftGrades, selectedRombel, resolvedActiveSubject?.id, selectedSemester],
+  );
 
   const stageDraftGrade = (updated: StudentSubjectGrade) => {
     if (!canGradeCurrentSelection) return;

@@ -52,6 +52,7 @@ import {
   sanitizeSubjectId,
   sortStudentsAlphabetically,
   SUBJECTS,
+  validateCloudActorUid,
 } from '../utils/grading';
 
 const LOCAL_STORAGE_KEY = 'erapor_sd_workspace_v1';
@@ -441,7 +442,7 @@ function requireVerifiedActorUid(): string {
       'Sesi akun belum terverifikasi atau telah berakhir. Silakan login ulang dengan email terverifikasi.',
     );
   }
-  return sanitizeId(current.uid);
+  return validateCloudActorUid(current.uid);
 }
 
 export async function checkIsAdminUser(): Promise<boolean> {
@@ -1965,6 +1966,70 @@ export async function deleteCloudStudent(targetSchoolIdRaw: string, studentIdRaw
   }
 }
 
+function isPermissionDeniedFailure(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  const lower = raw.toLowerCase();
+  return lower.includes('permission') || lower.includes('insufficient');
+}
+
+async function diagnoseGradePermissionDenial(
+  schoolId: string,
+  subjectId: string,
+  rombel: RombelId,
+  actorUid: string,
+): Promise<string> {
+  try {
+    const cleanSubjectId = sanitizeSubjectId(subjectId);
+    const [subjectSnap, memberSnap] = await Promise.all([
+      getDoc(doc(db, 'schools', schoolId, 'subjects', cleanSubjectId)),
+      getDoc(doc(db, 'schools', schoolId, 'members', actorUid)),
+    ]);
+
+    if (!subjectSnap.exists()) {
+      return `Dokumen mapel "${cleanSubjectId}" belum ada di server Firestore (simpan ulang di menu Mata Pelajaran).`;
+    }
+
+    const subjectData = subjectSnap.data();
+    const subjectAuthor = typeof subjectData.authorId === 'string' ? subjectData.authorId : '';
+    const subjectRombels = Array.isArray(subjectData.rombels)
+      ? subjectData.rombels.filter((r): r is string => typeof r === 'string')
+      : [];
+
+    if (subjectRombels.length > 0 && !subjectRombels.includes(rombel)) {
+      return `Rombel "${rombel}" belum terdaftar di dokumen mapel "${cleanSubjectId}" di server Firestore.`;
+    }
+
+    const isAuthor = Boolean(subjectAuthor && subjectAuthor === actorUid);
+    if (isAuthor) {
+      return `Data mapel "${cleanSubjectId}" di server sudah cocok (authorId="${subjectAuthor}", rombel "${rombel}"), namun aturan Firestore server menolak tulis.`;
+    }
+
+    if (!memberSnap.exists()) {
+      return `Akun Anda (${actorUid}) bukan pembuat mapel (authorId="${subjectAuthor || 'kosong'}") dan dokumen keanggotaan belum tercatat di sekolah ini.`;
+    }
+
+    const memberData = memberSnap.data();
+    const assignedSubjects = Array.isArray(memberData.assignedSubjectIds)
+      ? memberData.assignedSubjectIds.map((s) => String(s || ''))
+      : [];
+    const assignedRombels = Array.isArray(memberData.assignedRombels)
+      ? memberData.assignedRombels.map((r) => String(r || ''))
+      : [];
+
+    if (!assignedSubjects.includes(cleanSubjectId)) {
+      return `Akun Anda (${actorUid}) bukan pembuat mapel (authorId="${subjectAuthor || 'kosong'}") dan "${cleanSubjectId}" belum ada di assignedSubjectIds server.`;
+    }
+
+    if (assignedRombels.length > 0 && !assignedRombels.includes(rombel)) {
+      return `Penugasan guru di server membatasi rombel ke [${assignedRombels.join(', ')}], tidak termasuk "${rombel}".`;
+    }
+
+    return `Penugasan mapel "${cleanSubjectId}" & rombel "${rombel}" di server sudah cocok, namun aturan Firestore server menolak tulis.`;
+  } catch {
+    return '';
+  }
+}
+
 export function formatCloudErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error || '');
   let detail = raw;
@@ -1994,7 +2059,11 @@ export function formatCloudErrorMessage(error: unknown): string {
   return `${detail || 'Terjadi kesalahan saat menyinkronkan ke cloud.'}${pathInfo}`;
 }
 
-export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSubjectGrade): Promise<void> {
+export async function saveCloudGrade(
+  targetSchoolIdRaw: string,
+  grade: StudentSubjectGrade,
+  options?: { skipPermissionDiagnosis?: boolean },
+): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const actorUid = requireVerifiedActorUid();
   const { gradeId, createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
@@ -2008,6 +2077,18 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
   try {
     snap = await getDoc(ref);
   } catch (error) {
+    if (!options?.skipPermissionDiagnosis && isPermissionDeniedFailure(error)) {
+      const hint = await diagnoseGradePermissionDenial(
+        schoolId,
+        createIdentityFields.subjectId,
+        createIdentityFields.rombel,
+        actorUid,
+      );
+      if (hint) {
+        const msg = error instanceof Error ? error.message : String(error);
+        handleFirestoreError(new Error(`${msg} (${hint})`), OperationType.GET, path);
+      }
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 
@@ -2020,6 +2101,18 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
+      if (!options?.skipPermissionDiagnosis && isPermissionDeniedFailure(error)) {
+        const hint = await diagnoseGradePermissionDenial(
+          schoolId,
+          createIdentityFields.subjectId,
+          createIdentityFields.rombel,
+          actorUid,
+        );
+        if (hint) {
+          const msg = error instanceof Error ? error.message : String(error);
+          handleFirestoreError(new Error(`${msg} (${hint})`), OperationType.CREATE, path);
+        }
+      }
       handleFirestoreError(error, OperationType.CREATE, path);
     }
   } else {
@@ -2029,6 +2122,18 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
+      if (!options?.skipPermissionDiagnosis && isPermissionDeniedFailure(error)) {
+        const hint = await diagnoseGradePermissionDenial(
+          schoolId,
+          createIdentityFields.subjectId,
+          createIdentityFields.rombel,
+          actorUid,
+        );
+        if (hint) {
+          const msg = error instanceof Error ? error.message : String(error);
+          handleFirestoreError(new Error(`${msg} (${hint})`), OperationType.UPDATE, path);
+        }
+      }
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   }
@@ -2039,15 +2144,20 @@ export async function saveCloudGradesBatch(
   gradesList: StudentSubjectGrade[],
 ): Promise<void> {
   if (gradesList.length === 0) return;
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = requireVerifiedActorUid();
   const CHUNK_SIZE = 10;
-  const failures: Array<{ gradeId: string; error: string }> = [];
+  const failures: Array<{ gradeId: string; grade: StudentSubjectGrade; error: string }> = [];
   for (let i = 0; i < gradesList.length; i += CHUNK_SIZE) {
     const slice = gradesList.slice(i, i + CHUNK_SIZE);
-    const results = await Promise.allSettled(slice.map((g) => saveCloudGrade(targetSchoolIdRaw, g)));
+    const results = await Promise.allSettled(
+      slice.map((g) => saveCloudGrade(targetSchoolIdRaw, g, { skipPermissionDiagnosis: true })),
+    );
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
         failures.push({
           gradeId: sanitizeId(slice[index].id),
+          grade: slice[index],
           error: result.reason instanceof Error ? result.reason.message : String(result.reason),
         });
       }
@@ -2062,11 +2172,22 @@ export async function saveCloudGradesBatch(
       firstFailure = { error: failures[0].error };
     }
 
+    let diagnosticHint = '';
+    if (isPermissionDeniedFailure(firstFailure.error || failures[0].error)) {
+      diagnosticHint = await diagnoseGradePermissionDenial(
+        schoolId,
+        failures[0].grade.subjectId,
+        failures[0].grade.rombel,
+        actorUid,
+      );
+    }
+
     const failedIds = failures.slice(0, 10).map(({ gradeId }) => gradeId).join(', ');
     const moreFailures = failures.length > 10 ? `, dan ${failures.length - 10} lainnya` : '';
+    const detailSuffix = diagnosticHint ? ` — ${diagnosticHint}` : '';
     throw new Error(
       JSON.stringify({
-        error: `${failures.length} dari ${gradesList.length} nilai gagal; ID: ${failedIds}${moreFailures}. ${firstFailure.error || 'Periksa detail kesalahan di konsol.'}`,
+        error: `${failures.length} dari ${gradesList.length} nilai gagal; ID: ${failedIds}${moreFailures}. ${firstFailure.error || 'Periksa detail kesalahan di konsol.'}${detailSuffix}`,
         operationType: firstFailure.operationType || 'BATCH',
         path: firstFailure.path || null,
       }),

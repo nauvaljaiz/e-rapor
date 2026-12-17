@@ -1,5 +1,16 @@
-import type { ComputedGradeSummary, Student, StudentSubjectGrade } from '../types/rapor';
-import { applyKktpScoreUpdate, calculateAverage, getKktpScoresForTp } from './grading';
+import type {
+  ComputedGradeSummary,
+  RombelId,
+  Semester,
+  Student,
+  StudentSubjectGrade,
+} from '../types/rapor';
+import {
+  applyKktpScoreUpdate,
+  calculateAverage,
+  getKktpScoresForTp,
+  sanitizeSubjectId,
+} from './grading';
 
 export interface CellCoord {
   row: number;
@@ -401,4 +412,20 @@ export function getSelectionCellBoxShadow(
   if (stickyShadow) shadows.push(stickyShadow);
 
   return shadows.length > 0 ? shadows.join(', ') : undefined;
+}
+
+export function filterActiveContextDrafts(
+  draftGrades: Record<string, StudentSubjectGrade>,
+  rombel: RombelId,
+  subjectId: string | null | undefined,
+  semester: Semester,
+): StudentSubjectGrade[] {
+  if (!rombel || !subjectId) return [];
+  const cleanTargetSubjectId = sanitizeSubjectId(subjectId);
+  return Object.values(draftGrades).filter(
+    (rec) =>
+      rec.rombel === rombel &&
+      rec.semester === semester &&
+      sanitizeSubjectId(rec.subjectId) === cleanTargetSubjectId,
+  );
 }

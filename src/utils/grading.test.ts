@@ -1085,6 +1085,70 @@ test('buildSubjectGradeCloudFields separates immutable create identity fields fr
   assert.equal(mutableFields.updatedBy, 'teacher_uid_123');
 });
 
+test('validateCloudActorUid preserves valid Firebase UIDs verbatim and rejects unsafe characters', async () => {
+  const { validateCloudActorUid } = await import('./grading');
 
+  const mixedCaseUid = 'AbCdEf123_456-XyZ';
+  assert.equal(validateCloudActorUid(`  ${mixedCaseUid}  `), mixedCaseUid);
+  assert.equal(validateCloudActorUid('0'.repeat(128)), '0'.repeat(128));
 
+  assert.throws(() => validateCloudActorUid(''));
+  assert.throws(() => validateCloudActorUid('   '));
+  assert.throws(() => validateCloudActorUid(null));
+  assert.throws(() => validateCloudActorUid(undefined));
+  assert.throws(() => validateCloudActorUid('uid/with/slash'));
+  assert.throws(() => validateCloudActorUid('uid.with.dot'));
+  assert.throws(() => validateCloudActorUid('a'.repeat(129)));
+});
 
+test('buildSubjectGradeCloudFields create payload satisfies all required and allowed keys of firestore.rules isValidSubjectGrade', async () => {
+  const { buildSubjectGradeCloudFields, createEmptyGrade } = await import('./grading');
+
+  const requiredCreateKeys = [
+    'studentId', 'rombel', 'subjectId', 'semester',
+    'sakit', 'ijin', 'alfa',
+    'keaktifan', 'sikap',
+    'tp1', 'tp2', 'tp3', 'tp4',
+    'slm1', 'slm2', 'sas',
+    'customDescription', 'authorId', 'createdAt', 'updatedAt',
+  ];
+  const allowedCreateKeys = new Set([
+    'studentId', 'rombel', 'subjectId', 'semester',
+    'sakit', 'ijin', 'alfa',
+    'keaktifan', 'sikap',
+    'tp1', 'tp2', 'tp3', 'tp4', 'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
+    'kktpScores',
+    'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
+    'sts', 'sas',
+    'customDescription', 'authorId', 'updatedBy', 'createdAt', 'updatedAt',
+  ]);
+
+  const record = createEmptyGrade('6A_212201078', '6A', 'mapel_1_mxinpim3_fa7gn0', '1');
+  const { gradeId, createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
+    record,
+    'TeacherUid_CaseSensitive99',
+  );
+
+  assert.equal(gradeId, '1_6A_mapel_1_mxinpim3_fa7gn0_6A_212201078');
+  const simulatedCreateDoc = {
+    ...createIdentityFields,
+    ...mutableFields,
+    createdAt: 'SERVER_TIMESTAMP',
+    updatedAt: 'SERVER_TIMESTAMP',
+  };
+
+  for (const reqKey of requiredCreateKeys) {
+    assert.equal(
+      reqKey in simulatedCreateDoc,
+      true,
+      `Missing required Firestore key: ${reqKey}`,
+    );
+  }
+  for (const key of Object.keys(simulatedCreateDoc)) {
+    assert.equal(
+      allowedCreateKeys.has(key),
+      true,
+      `Disallowed Firestore key on create: ${key}`,
+    );
+  }
+});
