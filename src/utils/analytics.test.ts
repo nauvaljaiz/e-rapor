@@ -244,3 +244,26 @@ test('per-subject KKM overrides default KKM in breakdown, remedial list, and sub
   assert.equal(mtkOnlyReport.remedialEntriesCount, 2);
 });
 
+test('non-admin account with stale member role=admin does not gain global analytics access', () => {
+  const report = buildAnalyticsReport({
+    students: STUDENTS,
+    subjects: SUBJECTS,
+    grades: GRADES,
+    config: DEFAULT_GRADING_CONFIG,
+    semester: '1',
+    isAdmin: false,
+    isSignedIn: true,
+    currentUserUid: 'unrelated-teacher',
+    currentMember: {
+      role: 'admin',
+      assignedSubjectIds: [],
+      assignedRombels: [],
+    },
+  });
+
+  assert.equal(report.scopeMode, 'teacher');
+  assert.equal(report.accessibleSubjects.length, 0);
+  assert.equal(report.totalGradedEntries, 0);
+});
+
+

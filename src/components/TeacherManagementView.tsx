@@ -28,6 +28,7 @@ import {
   formatSubjectRombelsSummary,
   getEffectiveAdminRombels,
 } from '../utils/grading';
+import { isBootstrappedAdminEmail } from '../services/raporStorage';
 import { notifyError, notifySuccess } from '../utils/notifications';
 
 type MemberFilter = 'all' | 'unassigned' | 'assigned';
@@ -39,6 +40,7 @@ interface TeacherManagementViewProps {
   schoolRombels: RombelId[];
   isRefreshingMembers: boolean;
   schoolMembers: SchoolMemberRecord[];
+  adminUids?: string[];
   students: Student[];
   subjects: SubjectInfo[];
   onRefreshMembers: () => void;
@@ -68,6 +70,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
   schoolRombels,
   isRefreshingMembers,
   schoolMembers,
+  adminUids,
   students,
   subjects,
   onRefreshMembers,
@@ -90,14 +93,18 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
   const [pendingDeleteMember, setPendingDeleteMember] = useState<SchoolMemberRecord | null>(null);
   const [isDeletingMember, setIsDeletingMember] = useState(false);
 
-  const teacherMembers = useMemo(
-    () =>
-      schoolMembers
-        .filter((m) => m.role !== 'admin')
-        .slice()
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, 'id', { sensitivity: 'base' })),
-    [schoolMembers],
-  );
+  const teacherMembers = useMemo(() => {
+    const verifiedAdminSet = new Set(adminUids || []);
+    return schoolMembers
+      .filter((m) => {
+        if (isBootstrappedAdminEmail(m.email)) return false;
+        if (verifiedAdminSet.has(m.uid)) return false;
+        if (adminUids === undefined && m.role === 'admin') return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'id', { sensitivity: 'base' }));
+  }, [schoolMembers, adminUids]);
 
   const allRombels = useMemo(
     () => getEffectiveAdminRombels(students, subjects),

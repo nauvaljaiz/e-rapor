@@ -17,11 +17,14 @@ import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
 import type {
   GradeLevel,
   RombelId,
+  SchoolMemberRecord,
   SubjectGradeConfig,
   SubjectInfo,
 } from '../types/rapor';
 import {
   ALL_ROMBELS,
+  canDeleteSubject,
+  canManageSubject,
   clampKktpCount,
   clampSlmCount,
   clampSubjectKkm,
@@ -46,6 +49,7 @@ import {
   resolveAutoTeacherName,
   saveRememberedTeacherName,
 } from '../utils/teacherName';
+import { formatCloudErrorMessage } from '../services/raporStorage';
 import { notifyError, notifySuccess } from '../utils/notifications';
 import { capitalizeSubjectName } from '../utils/subjectName';
 
@@ -55,6 +59,7 @@ interface SubjectSetupPageProps {
   availableRombels?: RombelId[];
   isTeacherSignedIn: boolean;
   isAdmin?: boolean;
+  currentMember?: SchoolMemberRecord | null;
   currentUserUid?: string;
   teacherName?: string | null;
   onBackToGradebook: () => void;
@@ -121,11 +126,12 @@ function cloneOwnedSubjects(
   subjects: SubjectInfo[],
   effectivePoolRombels: RombelId[],
   isAdmin: boolean,
+  currentMember?: SchoolMemberRecord | null,
   currentUserUid?: string,
 ): SubjectInfo[] {
   const ownedSubjects = isAdmin
     ? subjects
-    : subjects.filter((s) => currentUserUid && s.authorId === currentUserUid);
+    : subjects.filter((s) => canManageSubject(s, false, currentMember, currentUserUid));
   return ownedSubjects.map((s) => {
     const tpCount = clampTpCount(s.tpCount);
     const tpKktpCounts = normalizeTpKktpCounts(s.tpKktpCounts, tpCount);
@@ -149,7 +155,8 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   allExistingSubjectIds = [],
   availableRombels,
   isTeacherSignedIn,
-  isAdmin = true,
+  isAdmin = false,
+  currentMember = null,
   currentUserUid,
   teacherName,
   onBackToGradebook,
@@ -164,7 +171,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   );
 
   const [drafts, setDrafts] = useState<SubjectInfo[]>(() =>
-    cloneOwnedSubjects(subjects, effectivePoolRombels, isAdmin, currentUserUid),
+    cloneOwnedSubjects(subjects, effectivePoolRombels, isAdmin, currentMember, currentUserUid),
   );
   const [selectedId, setSelectedId] = useState<string>(() => drafts[0]?.id || '');
   const [activeConfigGrade, setActiveConfigGrade] = useState<GradeLevel>(() =>
@@ -179,6 +186,8 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const manuallyClearedTeacherIdsRef = useRef<Set<string>>(new Set());
   const listContainerRef = useRef<HTMLDivElement>(null);
+  const selectedIdRef = useRef<string>(selectedId);
+  selectedIdRef.current = selectedId;
 
   const rememberedTeacherName = useMemo(
     () => (isTeacherSignedIn ? loadRememberedTeacherName(currentUserUid) : ''),
@@ -207,27 +216,55 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     ],
   );
 
+  // Reset drafts immediately if authenticated account or admin role changes
+  useEffect(() => {
+    const cloned = cloneOwnedSubjects(
+      subjects,
+      effectivePoolRombels,
+      isAdmin,
+      currentMember,
+      currentUserUid,
+    );
+    setDrafts(cloned);
+    setSelectedId(cloned[0]?.id || '');
+    setActiveConfigGrade(cloned[0] ? getSubjectActiveGrades(cloned[0])[0] || 1 : 1);
+    setIsDirty(false);
+    setConfirmSaveList(null);
+    setPendingDeleteId(null);
+    setFormError(null);
+    setSaveSuccessNotice(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserUid, isAdmin]);
+
   // Sync incoming cloud/workspace subjects cleanly when user has no unsaved edits
   useEffect(() => {
     if (isDirty) return;
-    const cloned = cloneOwnedSubjects(subjects, effectivePoolRombels, isAdmin, currentUserUid);
+    const cloned = cloneOwnedSubjects(
+      subjects,
+      effectivePoolRombels,
+      isAdmin,
+      currentMember,
+      currentUserUid,
+    );
     setDrafts(cloned);
     if (cloned.length === 0) {
       setSelectedId('');
       setActiveConfigGrade(1);
-    } else if (!cloned.some((item) => item.id === selectedId)) {
+    } else if (!cloned.some((item) => item.id === selectedIdRef.current)) {
       setSelectedId(cloned[0].id);
       setActiveConfigGrade(getSubjectActiveGrades(cloned[0])[0] || 1);
     }
-  }, [subjects, effectivePoolRombels, isAdmin, currentUserUid, isDirty, selectedId]);
+  }, [subjects, effectivePoolRombels, isAdmin, currentMember, currentUserUid, isDirty]);
 
-  // Auto-fill teacher name for signed-in users who already have created subjects
+  // Auto-fill teacher name for signed-in users who already have created/assigned subjects
   useEffect(() => {
     if (!isTeacherSignedIn || !autoTeacherName || drafts.length === 0) return;
     setDrafts((prev) => {
       let changed = false;
       const next = prev.map((item) => {
-        const isOwnedByUser = !isAdmin || !item.authorId || item.authorId === currentUserUid;
+        const isOwnedByUser = isAdmin
+          ? !item.authorId || item.authorId === currentUserUid
+          : canManageSubject(item, false, currentMember, currentUserUid);
         if (
           isOwnedByUser &&
           !item.teacherName?.trim() &&
@@ -243,7 +280,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       });
       return changed ? next : prev;
     });
-  }, [isTeacherSignedIn, autoTeacherName, isAdmin, currentUserUid, drafts.length]);
+  }, [isTeacherSignedIn, autoTeacherName, isAdmin, currentMember, currentUserUid, drafts.length]);
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === selectedId) || drafts[0] || null,
@@ -456,7 +493,13 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   };
 
   const handleResetDrafts = () => {
-    const resetList = cloneOwnedSubjects(subjects, effectivePoolRombels, isAdmin, currentUserUid);
+    const resetList = cloneOwnedSubjects(
+      subjects,
+      effectivePoolRombels,
+      isAdmin,
+      currentMember,
+      currentUserUid,
+    );
     setDrafts(resetList);
     setSelectedId(resetList[0]?.id || '');
     setActiveConfigGrade(resetList[0] ? getSubjectActiveGrades(resetList[0])[0] || 1 : 1);
@@ -593,6 +636,17 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      const unauthorizedDraft = drafts.find(
+        (item) => !canManageSubject(item, false, currentMember, currentUserUid),
+      );
+      if (unauthorizedDraft) {
+        const msg = `Akses ditolak: Anda tidak berhak mengubah mata pelajaran "${unauthorizedDraft.name || unauthorizedDraft.code}" milik guru lain.`;
+        setFormError(msg);
+        notifyError(msg);
+        return;
+      }
+    }
     for (let i = 0; i < drafts.length; i++) {
       const item = drafts[i];
       const trimmedName = item.name.trim();
@@ -719,10 +773,12 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       setSaveSuccessNotice(successMsg);
       notifySuccess(successMsg);
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
-      const errMsg = message.startsWith('Konflik ID mata pelajaran:')
-        ? message
-        : 'Gagal menyimpan daftar mata pelajaran ke cloud. Periksa koneksi dan izin akun, lalu coba lagi.';
+      const rawMessage = error instanceof Error ? error.message : '';
+      const errMsg =
+        rawMessage.startsWith('Konflik ID mata pelajaran:') ||
+        rawMessage.startsWith('Akses ditolak:')
+          ? rawMessage
+          : formatCloudErrorMessage(error);
       setFormError(errMsg);
       notifyError(errMsg);
     } finally {
@@ -1049,18 +1105,27 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                           aria-hidden="true"
                         />
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setPendingDeleteId(item.id)}
-                        aria-label={`Hapus mapel ${item.name || item.code}`}
-                        className={`w-9 h-9 inline-flex items-center justify-center rounded-lg transition-colors shrink-0 ${
-                          isSelected
-                            ? 'text-slate-500 hover:text-rose-700 hover:bg-rose-50'
-                            : 'text-slate-400 sm:opacity-70 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:text-rose-700 hover:bg-rose-50'
-                        }`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                      {canDeleteSubject(item, isAdmin, currentUserUid) ? (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(item.id)}
+                          aria-label={`Hapus mapel ${item.name || item.code}`}
+                          className={`w-9 h-9 inline-flex items-center justify-center rounded-lg transition-colors shrink-0 ${
+                            isSelected
+                              ? 'text-slate-500 hover:text-rose-700 hover:bg-rose-50'
+                              : 'text-slate-400 sm:opacity-70 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:text-rose-700 hover:bg-rose-50'
+                          }`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span
+                          title="Mapel ditugaskan oleh Admin (tidak dapat dihapus oleh guru)"
+                          className="px-2 py-0.5 text-[10px] font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-md whitespace-nowrap"
+                        >
+                          Ditugaskan
+                        </span>
+                      )}
                     </div>
                   </div>
                 );

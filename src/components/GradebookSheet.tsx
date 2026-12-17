@@ -46,6 +46,7 @@ import {
   computeGradebookColumnAverages,
   computeGradeSummary,
   createEmptyGrade,
+  findGradeRecordForStudent,
   formatRombelsListSummary,
   getAssignedRombels,
   getEffectiveAdminRombels,
@@ -233,9 +234,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const rowModels = useMemo(() => {
     if (!resolvedActiveSubject) return [];
     return filteredStudents.map((student) => {
-      const key = `${selectedSemester}_${selectedRombel}_${resolvedActiveSubject.id}_${student.id}`;
       const record =
-        effectiveGrades[key] ||
+        findGradeRecordForStudent(
+          effectiveGrades,
+          student.id,
+          selectedRombel,
+          resolvedActiveSubject.id,
+          selectedSemester,
+        ) ||
         createEmptyGrade(student.id, selectedRombel, resolvedActiveSubject.id, selectedSemester);
       const summary = computeGradeSummary(student.name, resolvedActiveSubject, record, config);
       return { student, record, summary };
@@ -349,9 +355,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       };
     }
     const allRecords = classStudents.map((student) => {
-      const key = `${selectedSemester}_${selectedRombel}_${resolvedActiveSubject.id}_${student.id}`;
       return (
-        effectiveGrades[key] ||
+        findGradeRecordForStudent(
+          effectiveGrades,
+          student.id,
+          selectedRombel,
+          resolvedActiveSubject.id,
+          selectedSemester,
+        ) ||
         createEmptyGrade(student.id, selectedRombel, resolvedActiveSubject.id, selectedSemester)
       );
     });
@@ -381,6 +392,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const dirtyList = useMemo(() => Object.values(draftGrades), [draftGrades]);
 
   const stageDraftGrade = (updated: StudentSubjectGrade) => {
+    if (!canGradeCurrentSelection) return;
     setConfirmSaveOpen(false);
     setDraftGrades((prev) => ({
       ...prev,
@@ -486,6 +498,10 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const handleGradeTablePaste = (event: React.ClipboardEvent<HTMLTableElement>) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-grade-entry')) return;
+    if (!canGradeCurrentSelection) {
+      event.preventDefault();
+      return;
+    }
 
     const text = event.clipboardData.getData('text/plain');
     if (!/[\t\r\n]/.test(text)) return;
@@ -1028,6 +1044,10 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   };
 
   const handleRequestSaveGrades = () => {
+    if (!canGradeCurrentSelection) {
+      showValidationError('Anda tidak memiliki izin untuk mengubah nilai mata pelajaran ini.');
+      return;
+    }
     if (dirtyList.length === 0) {
       showValidationError('Belum ada perubahan nilai untuk disimpan.');
       return;
@@ -1045,21 +1065,33 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
 
   const handleConfirmSaveGrades = async () => {
     if (dirtyList.length === 0 || isSavingGrades) return;
+    const recordsToSave = [...dirtyList];
     setIsSavingGrades(true);
     setValidationError(null);
     try {
       if (onSaveGrades) {
-        await onSaveGrades(dirtyList);
+        await onSaveGrades(recordsToSave);
       } else {
-        for (const rec of dirtyList) {
+        for (const rec of recordsToSave) {
           onUpdateGrade(rec);
         }
       }
-      const savedCount = dirtyList.length;
-      setDraftGrades({});
+      const savedIds = new Set(recordsToSave.map((rec) => rec.id));
+      setDraftGrades((prev) => {
+        const next: Record<string, StudentSubjectGrade> = {};
+        for (const [id, rec] of Object.entries(prev)) {
+          if (!savedIds.has(id)) {
+            next[id] = rec;
+          }
+        }
+        return next;
+      });
       setConfirmSaveOpen(false);
-      showSuccessFeedback(`Berhasil memvalidasi & menyimpan ${savedCount} data nilai siswa.`);
+      showSuccessFeedback(
+        `Berhasil memvalidasi & menyimpan ${recordsToSave.length} data nilai siswa.`,
+      );
     } catch (err) {
+      setConfirmSaveOpen(false);
       showValidationError(`Gagal menyimpan nilai ke cloud: ${formatCloudErrorMessage(err)}`);
     } finally {
       setIsSavingGrades(false);
@@ -2062,6 +2094,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                 data-grade-field={`attendance:${field}`}
                                 min={0}
                                 max={config.hariEfektif}
+                                disabled={!canGradeCurrentSelection}
                                 value={record.attendance[field]}
                                 aria-label={`${labelMap[field]} - ${student.name}`}
                                 onFocus={() => {
@@ -2132,6 +2165,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                   min={0}
                                   max={100}
                                   placeholder="-"
+                                  disabled={!canGradeCurrentSelection}
                                   value={record.participation?.keaktifan ?? ''}
                                   aria-label={`Keaktifan dan Partisipasi - ${student.name}`}
                                   onFocus={() => {
@@ -2160,6 +2194,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                   min={0}
                                   max={100}
                                   placeholder="-"
+                                  disabled={!canGradeCurrentSelection}
                                   value={record.participation?.sikap ?? ''}
                                   aria-label={`Sikap dan Perilaku - ${student.name}`}
                                   onFocus={() => {
@@ -2203,6 +2238,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                       min={0}
                                       max={100}
                                       placeholder="-"
+                                      disabled={!canGradeCurrentSelection}
                                       value={val ?? ''}
                                       aria-label={`Formatif TP ${tpIdx + 1} KKTP ${kIdx + 1} - ${student.name}`}
                                       onFocus={() => {
@@ -2273,6 +2309,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                 min={0}
                                 max={100}
                                 placeholder="-"
+                                disabled={!canGradeCurrentSelection}
                                 value={record.summative[field] ?? ''}
                                 aria-label={`${field.toUpperCase()} - ${student.name}`}
                                 onFocus={() => {
@@ -2322,6 +2359,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                                   min={0}
                                   max={100}
                                   placeholder="-"
+                                  disabled={!canGradeCurrentSelection}
                                   value={record.summative.sas ?? ''}
                                   aria-label={`SAS - ${student.name}`}
                                   onFocus={() => {

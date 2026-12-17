@@ -35,14 +35,15 @@ import {
 } from './utils/authHelpers';
 import {
   addCloudAdmin,
-  addOwnSubjectResponsibility,
   checkIsAdminUser,
   createDefaultWorkspaceState,
   deleteCloudStudent,
   ensureCloudSchoolDoc,
   ensureCurrentTeacherMember,
   ensureSingleSchoolMigratedForAdmin,
+  formatCloudErrorMessage,
   getLocalWorkspaceOwnerUid,
+  isBootstrappedAdminEmail,
   listCloudAdmins,
   listSchoolMembers,
   loadCloudOverrides,
@@ -81,6 +82,7 @@ import type {
 } from './types/rapor';
 import {
   canEditSubjectGrade,
+  canManageSubject,
   createEmptyGrade,
   DEFAULT_GRADING_CONFIG,
   filterGradesForTeacher,
@@ -207,11 +209,11 @@ function AppShell() {
 
   useEffect(() => {
     void testConnection();
+    let lastUid: string | null = null;
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setEmailVerifiedState(Boolean(currentUser?.emailVerified));
-      setAuthReady(true);
-      if (!currentUser) {
+      const nextUid = currentUser?.uid || null;
+      if (nextUid !== lastUid) {
+        lastUid = nextUid;
         setIsAdmin(false);
         setActiveSchoolId('');
         setCurrentMember(null);
@@ -219,6 +221,11 @@ function AppShell() {
         setAdminUsers([]);
         setSchoolMembers([]);
         setIsRefreshingMembers(false);
+      }
+      setUser(currentUser);
+      setEmailVerifiedState(Boolean(currentUser?.emailVerified));
+      setAuthReady(true);
+      if (!currentUser) {
         setActiveTab((prev) => (isAdminOnlyTab(prev) ? 'gradebook' : prev));
       }
     });
@@ -569,12 +576,17 @@ function AppShell() {
     assignedSubjectIds: string[],
     assignedRombels: RombelId[],
   ) => {
-    if (!user || !user.emailVerified || !isAdmin) return;
+    if (!user || !user.emailVerified || !verifiedAdmin) return;
+    const targetMember = schoolMembers.find((m) => m.uid === memberUid);
+    const isTargetActualAdmin =
+      adminUsers.some((a) => a.uid === memberUid) ||
+      isBootstrappedAdminEmail(targetMember?.email);
     await updateSchoolMemberAssignment(
       SINGLE_SCHOOL_ID,
       memberUid,
       assignedSubjectIds,
       assignedRombels,
+      isTargetActualAdmin ? 'admin' : 'teacher',
     );
     const membersList = await listSchoolMembers(SINGLE_SCHOOL_ID);
     setSchoolMembers(membersList);
@@ -615,24 +627,64 @@ function AppShell() {
 
   const handleSaveSubjects = async (nextEditedSubjects: SubjectInfo[]) => {
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const previousIds = new Set(workspace.subjects.map((s) => s.id));
     const isFullListEditor = verifiedAdmin || !isSignedIn;
-    const stampedEdited = nextEditedSubjects.map((s) => ({
-      ...s,
-      ...(s.authorId || (verifiedAdmin ? user?.uid : undefined)
-        ? { authorId: s.authorId || user?.uid }
-        : {}),
-    }));
 
+    const authorizedEditedSubjects = isFullListEditor
+      ? nextEditedSubjects
+      : nextEditedSubjects.filter(
+          (s) =>
+            Boolean(user?.uid) &&
+            (canManageSubject(s, false, currentMember, user?.uid) ||
+              (!s.authorId && !previousIds.has(s.id))),
+        );
+
+    const stampedEdited = authorizedEditedSubjects.map((s) => {
+      const resolvedAuthorId =
+        s.authorId ||
+        (user?.uid && (verifiedAdmin || !previousIds.has(s.id)) ? user.uid : undefined);
+      return {
+        ...s,
+        ...(resolvedAuthorId ? { authorId: resolvedAuthorId } : {}),
+      };
+    });
+
+    const editedIdSet = new Set(stampedEdited.map((s) => s.id));
     const mergedAllSubjects = isFullListEditor
       ? stampedEdited
       : [
           ...workspace.subjects.filter(
-            (s) => s.authorId !== user?.uid,
+            (s) => !canManageSubject(s, false, currentMember, user?.uid) && !editedIdSet.has(s.id),
           ),
           ...stampedEdited,
         ];
 
-    const previousIds = new Set(workspace.subjects.map((s) => s.id));
+    if (user && isEmailVerified && targetSchoolId) {
+      try {
+        let activeMember = currentMember;
+        if (!verifiedAdmin && !activeMember) {
+          activeMember = await ensureCurrentTeacherMember(
+            targetSchoolId,
+            user.uid,
+            user.email,
+            user.displayName,
+            false,
+          );
+          setCurrentMember(activeMember);
+        }
+        await saveCloudSubjects(
+          targetSchoolId,
+          stampedEdited,
+          verifiedAdmin ? undefined : user.uid,
+          verifiedAdmin ? undefined : activeMember?.assignedSubjectIds,
+        );
+        markTeacherSetupComplete(user.uid);
+      } catch (err) {
+        console.warn('Gagal menyinkronkan mapel ke Firestore:', err);
+        throw err;
+      }
+    }
+
     const newlyAdded = stampedEdited.find((s) => !previousIds.has(s.id));
 
     setWorkspace((prev) => {
@@ -679,46 +731,6 @@ function AppShell() {
         setSelectedSubjectId(validForCurrent[0].id);
       }
     }
-
-    if (user && isEmailVerified && targetSchoolId) {
-      markTeacherSetupComplete(user.uid);
-      try {
-        let memberForAssignment = currentMember;
-        if (!verifiedAdmin && !memberForAssignment) {
-          memberForAssignment = await ensureCurrentTeacherMember(
-            targetSchoolId,
-            user.uid,
-            user.email,
-            user.displayName,
-            false,
-          );
-          setCurrentMember(memberForAssignment);
-        }
-        await saveCloudSubjects(
-          targetSchoolId,
-          stampedEdited,
-          verifiedAdmin ? undefined : user.uid,
-        );
-        if (!verifiedAdmin && memberForAssignment) {
-          let assignedSubjectIds = memberForAssignment.assignedSubjectIds;
-          for (const subject of stampedEdited) {
-            if (
-              subject.authorId !== user.uid ||
-              assignedSubjectIds.includes(subject.id)
-            ) {
-              continue;
-            }
-            assignedSubjectIds = await addOwnSubjectResponsibility(targetSchoolId, subject.id);
-          }
-          if (assignedSubjectIds !== memberForAssignment.assignedSubjectIds) {
-            setCurrentMember({ ...memberForAssignment, assignedSubjectIds });
-          }
-        }
-      } catch (err) {
-        console.warn('Gagal menyinkronkan mapel ke Firestore:', err);
-        throw err;
-      }
-    }
   };
 
   const handleUpdateGrade = (updated: StudentSubjectGrade) => {
@@ -732,6 +744,7 @@ function AppShell() {
         user?.uid,
       )
     ) {
+      notifyWarning('Anda tidak memiliki izin mengubah nilai pada mata pelajaran atau rombel ini.');
       return;
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
@@ -747,26 +760,67 @@ function AppShell() {
       return next;
     });
     if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudGrade(targetSchoolId, updated).catch(() => {
-        notifyWarning('Perubahan nilai tersimpan di lokal; sinkronisasi cloud tertunda.');
+      void saveCloudGrade(targetSchoolId, updated).catch((err) => {
+        notifyWarning(
+          `Perubahan nilai tersimpan di lokal; sinkronisasi cloud tertunda (${formatCloudErrorMessage(err)}).`,
+        );
       });
     }
   };
 
   const handleSaveGradesBatch = async (records: StudentSubjectGrade[]) => {
+    if (records.length === 0) return;
+
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    let effectiveMember: SchoolMemberRecord | null = isSignedIn ? currentMember : null;
+
+    if (user && isEmailVerified && targetSchoolId && !verifiedAdmin && !effectiveMember) {
+      setIsSyncingCloud(true);
+      try {
+        effectiveMember = await ensureCurrentTeacherMember(
+          targetSchoolId,
+          user.uid,
+          user.email,
+          user.displayName,
+          false,
+        );
+        setCurrentMember(effectiveMember);
+      } catch (err) {
+        setIsSyncingCloud(false);
+        console.warn('Gagal memastikan keanggotaan guru:', err);
+        throw err;
+      }
+    }
+
     const validRecords = records.filter((rec) =>
       canEditSubjectGrade(
         rec.subjectId,
         rec.rombel,
         workspace.subjects,
         verifiedAdmin,
-        isSignedIn ? currentMember : null,
+        effectiveMember,
         user?.uid,
       ),
     );
-    if (validRecords.length === 0) return;
+    if (validRecords.length === 0 || validRecords.length !== records.length) {
+      setIsSyncingCloud(false);
+      throw new Error(
+        'Akses ditolak: akun Anda belum ditugaskan sebagai pengampu mata pelajaran atau rombel ini.',
+      );
+    }
 
-    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    if (user && isEmailVerified && targetSchoolId) {
+      setIsSyncingCloud(true);
+      try {
+        await saveCloudGradesBatch(targetSchoolId, validRecords);
+      } catch (err) {
+        console.warn('Gagal menyimpan batch nilai ke Firestore:', err);
+        throw err;
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    }
+
     setWorkspace((prev) => {
       const mergedGrades = { ...prev.grades };
       for (const rec of validRecords) {
@@ -779,28 +833,6 @@ function AppShell() {
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
-
-    if (user && isEmailVerified && targetSchoolId) {
-      setIsSyncingCloud(true);
-      try {
-        if (!verifiedAdmin && !currentMember) {
-          const ensured = await ensureCurrentTeacherMember(
-            targetSchoolId,
-            user.uid,
-            user.email,
-            user.displayName,
-            false,
-          );
-          setCurrentMember(ensured);
-        }
-        await saveCloudGradesBatch(targetSchoolId, validRecords);
-      } catch (err) {
-        console.warn('Gagal menyimpan batch nilai ke Firestore:', err);
-        throw err;
-      } finally {
-        setIsSyncingCloud(false);
-      }
-    }
   };
 
   const handleUpdateNote = (note: StudentRaporNote) => {
@@ -817,8 +849,10 @@ function AppShell() {
       return next;
     });
     if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudRaporNote(targetSchoolId, note, selectedSemester).catch(() => {
-        notifyWarning('Catatan tersimpan di lokal; sinkronisasi cloud tertunda.');
+      void saveCloudRaporNote(targetSchoolId, note, selectedSemester).catch((err) => {
+        notifyWarning(
+          `Catatan tersimpan di lokal; sinkronisasi cloud tertunda (${formatCloudErrorMessage(err)}).`,
+        );
       });
     }
   };
@@ -840,14 +874,13 @@ function AppShell() {
 
     const nextGrades = { ...workspace.grades };
     if (initialAttendance && selectedSubjectId) {
-      const gKey = `${selectedSemester}_${student.rombel}_${selectedSubjectId}_${student.id}`;
       const empty = createEmptyGrade(
         student.id,
         student.rombel,
         selectedSubjectId,
         selectedSemester,
       );
-      nextGrades[gKey] = {
+      nextGrades[empty.id] = {
         ...empty,
         attendance: initialAttendance,
       };
@@ -1651,7 +1684,7 @@ function AppShell() {
                 }}
                 onOpenSubjectModal={() => navigateTab('subjects')}
                 onOpenSettings={() => navigateTab('students')}
-                isAdmin={verifiedAdmin || !isSignedIn}
+                isAdmin={verifiedAdmin}
                 isSignedIn={isSignedIn}
                 currentMember={isSignedIn ? currentMember : null}
                 currentUserUid={user?.uid}
@@ -1662,12 +1695,12 @@ function AppShell() {
               <AnalyticsView
                 students={workspace.students}
                 subjects={visibleSubjects}
-                grades={verifiedAdmin || !isSignedIn ? workspace.grades : visibleGrades}
+                grades={verifiedAdmin ? workspace.grades : visibleGrades}
                 config={workspace.config}
                 school={workspace.school}
                 selectedSemester={selectedSemester}
                 onChangeSemester={setSelectedSemester}
-                isAdmin={verifiedAdmin || !isSignedIn}
+                isAdmin={verifiedAdmin}
                 isSignedIn={isSignedIn}
                 currentMember={isSignedIn ? currentMember : null}
                 currentUserUid={user?.uid}
@@ -1689,7 +1722,8 @@ function AppShell() {
                 allExistingSubjectIds={workspace.subjects.map((s) => s.id)}
                 availableRombels={schoolRombels}
                 isTeacherSignedIn={isSignedIn}
-                isAdmin={verifiedAdmin || !isSignedIn}
+                isAdmin={verifiedAdmin}
+                currentMember={isSignedIn ? currentMember : null}
                 currentUserUid={user?.uid}
                 teacherName={currentMember?.displayName || user?.displayName || user?.email}
                 onBackToGradebook={() => navigateTab('gradebook')}
@@ -1766,6 +1800,7 @@ function AppShell() {
                 schoolRombels={schoolRombels}
                 isRefreshingMembers={isRefreshingMembers}
                 schoolMembers={schoolMembers}
+                adminUids={adminUsers.map((a) => a.uid)}
                 students={workspace.students}
                 subjects={workspace.subjects}
                 onRefreshMembers={() => void handleRefreshMembers()}

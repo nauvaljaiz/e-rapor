@@ -201,6 +201,11 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -229,8 +234,8 @@
         },
         "subjectId": {
           "type": "string",
-          "maxLength": 32,
-          "pattern": "^[a-z0-9_\\-]+$"
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "semester": {
           "type": "string",

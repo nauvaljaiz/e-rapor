@@ -296,7 +296,7 @@ export function resolveAnalyticsAccess(
 } {
   const schoolRombels = getSchoolRombelsFromStudents(students);
   const poolRombels = schoolRombels.length > 0 ? schoolRombels : ALL_ROMBELS;
-  const effectiveAdmin = isAdmin || currentMember?.role === 'admin';
+  const effectiveAdmin = isAdmin;
 
   if (!isSignedIn) {
     const rombelSet = new Set<RombelId>(schoolRombels);

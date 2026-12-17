@@ -877,6 +877,128 @@ export function parseAttendanceCsv(csvText: string): ParsedCsvRow[] {
   return rows;
 }
 
+export function sanitizeDocIdSegment(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+}
+
+export function buildGradeRecordId(
+  semester: '1' | '2',
+  rombel: RombelId,
+  subjectId: string,
+  studentId: string,
+): string {
+  const raw = `${semester}_${rombel}_${subjectId}_${studentId}`;
+  return sanitizeDocIdSegment(raw);
+}
+
+export function findGradeRecordForStudent(
+  grades: Record<string, StudentSubjectGrade>,
+  studentId: string,
+  rombel: RombelId,
+  subjectId: string,
+  semester: '1' | '2',
+): StudentSubjectGrade | undefined {
+  const rawKey = `${semester}_${rombel}_${subjectId}_${studentId}`;
+  if (grades[rawKey]) return grades[rawKey];
+  const safeKey = sanitizeDocIdSegment(rawKey);
+  if (grades[safeKey]) return grades[safeKey];
+  const cleanSubjectId = sanitizeSubjectId(subjectId);
+  const cleanStudentId = sanitizeDocIdSegment(studentId);
+  for (const candidate of Object.values(grades)) {
+    if (
+      candidate.semester === semester &&
+      candidate.rombel === rombel &&
+      sanitizeSubjectId(candidate.subjectId) === cleanSubjectId &&
+      (candidate.studentId === studentId || sanitizeDocIdSegment(candidate.studentId) === cleanStudentId)
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+export function sanitizeKktpScores(
+  rawKktp: unknown,
+): Partial<Record<`tp${number}`, Array<number | null>>> | undefined {
+  if (!rawKktp || typeof rawKktp !== 'object' || Array.isArray(rawKktp)) return undefined;
+  const out: Partial<Record<`tp${number}`, Array<number | null>>> = {};
+  let hasAny = false;
+  for (let i = 1; i <= 10; i++) {
+    const key = `tp${i}` as `tp${number}`;
+    const arr = (rawKktp as Record<string, unknown>)[key];
+    if (Array.isArray(arr)) {
+      out[key] = arr.slice(0, 8).map((v) => clampScore(typeof v === 'number' ? v : null));
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+export function buildSubjectGradeCloudFields(
+  grade: StudentSubjectGrade,
+  actorUid: string,
+): {
+  gradeId: string;
+  createIdentityFields: {
+    studentId: string;
+    rombel: RombelId;
+    subjectId: string;
+    semester: '1' | '2';
+    authorId: string;
+  };
+  mutableFields: Record<string, unknown>;
+} {
+  const cleanStudentId = sanitizeDocIdSegment(grade.studentId);
+  const cleanSubjectId = sanitizeSubjectId(grade.subjectId);
+  const cleanSemester: '1' | '2' = grade.semester === '2' ? '2' : '1';
+  const gradeId = sanitizeDocIdSegment(
+    grade.id || `${cleanSemester}_${grade.rombel}_${cleanSubjectId}_${cleanStudentId}`,
+  );
+  const kktpScores = sanitizeKktpScores(grade.kktpScores);
+
+  const mutableFields: Record<string, unknown> = {
+    sakit: clampAttendanceCount(grade.attendance.sakit),
+    ijin: clampAttendanceCount(grade.attendance.ijin),
+    alfa: clampAttendanceCount(grade.attendance.alfa),
+    keaktifan: clampScore(grade.participation?.keaktifan),
+    sikap: clampScore(grade.participation?.sikap),
+    tp1: clampScore(grade.formative.tp1),
+    tp2: clampScore(grade.formative.tp2),
+    tp3: clampScore(grade.formative.tp3),
+    tp4: clampScore(grade.formative.tp4),
+    tp5: clampScore(grade.formative.tp5),
+    tp6: clampScore(grade.formative.tp6),
+    tp7: clampScore(grade.formative.tp7),
+    tp8: clampScore(grade.formative.tp8),
+    tp9: clampScore(grade.formative.tp9),
+    tp10: clampScore(grade.formative.tp10),
+    ...(kktpScores ? { kktpScores } : {}),
+    slm1: clampScore(grade.summative.slm1),
+    slm2: clampScore(grade.summative.slm2),
+    slm3: clampScore(grade.summative.slm3),
+    slm4: clampScore(grade.summative.slm4),
+    slm5: clampScore(grade.summative.slm5),
+    slm6: clampScore(grade.summative.slm6),
+    slm7: clampScore(grade.summative.slm7),
+    slm8: clampScore(grade.summative.slm8),
+    sas: clampScore(grade.summative.sas),
+    customDescription: (grade.customDescription || '').slice(0, 500),
+    updatedBy: actorUid,
+  };
+
+  return {
+    gradeId,
+    createIdentityFields: {
+      studentId: cleanStudentId,
+      rombel: grade.rombel,
+      subjectId: cleanSubjectId,
+      semester: cleanSemester,
+      authorId: actorUid,
+    },
+    mutableFields,
+  };
+}
+
 export function createEmptyGrade(
   studentId: string,
   rombel: RombelId,
@@ -884,7 +1006,7 @@ export function createEmptyGrade(
   semester: '1' | '2',
 ): StudentSubjectGrade {
   return {
-    id: `${semester}_${rombel}_${subjectId}_${studentId}`,
+    id: buildGradeRecordId(semester, rombel, subjectId, studentId),
     studentId,
     rombel,
     subjectId,
@@ -923,7 +1045,7 @@ export function canEditSubjectGrade(
   if (!isSubjectAssignedToRombel(subjectId, rombel, subjects)) {
     return false;
   }
-  if (isAdmin || teacherMember?.role === 'admin') {
+  if (isAdmin) {
     return Boolean(subjectId && rombel);
   }
   if (teacherMember === undefined && currentUserUid === undefined) {
@@ -946,6 +1068,44 @@ export function canEditSubjectGrade(
   return true;
 }
 
+export function canManageSubject(
+  subject: Pick<SubjectInfo, 'id' | 'authorId'>,
+  isAdmin: boolean,
+  teacherMember?: {
+    role?: 'admin' | 'teacher';
+    assignedSubjectIds?: string[];
+  } | null,
+  currentUserUid?: string,
+): boolean {
+  if (isAdmin) return true;
+  if (!currentUserUid) return false;
+  if (subject.authorId && subject.authorId === currentUserUid) return true;
+  if (teacherMember?.assignedSubjectIds?.includes(subject.id)) return true;
+  return false;
+}
+
+export function canDeleteSubject(
+  subject: Pick<SubjectInfo, 'authorId'>,
+  isAdmin: boolean,
+  currentUserUid?: string,
+): boolean {
+  if (isAdmin) return true;
+  return Boolean(currentUserUid && subject.authorId && subject.authorId === currentUserUid);
+}
+
+export function sanitizeSubjectId(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^[a-zA-Z0-9_\-]{1,64}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return (
+    trimmed
+      .replace(/[^a-zA-Z0-9_\-]/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 64) || 'mapel'
+  );
+}
+
 export function filterSubjectsForTeacher(
   subjects: SubjectInfo[],
   isAdmin: boolean,
@@ -957,7 +1117,7 @@ export function filterSubjectsForTeacher(
   availableRombels: RombelId[] = ALL_ROMBELS,
   currentUserUid?: string,
 ): SubjectInfo[] {
-  if (isAdmin || teacherMember?.role === 'admin') {
+  if (isAdmin) {
     return subjects;
   }
   const assignedSubIds = new Set(teacherMember?.assignedSubjectIds || []);
@@ -997,26 +1157,28 @@ export function filterGradesForTeacher<
   subjects: SubjectInfo[] = [],
   currentUserUid?: string,
 ): Record<string, T> {
-  if (isAdmin || teacherMember?.role === 'admin') {
+  if (isAdmin) {
     return grades;
   }
   const assignedSubIds = new Set(teacherMember?.assignedSubjectIds || []);
+  const authoredSubIds = new Set<string>();
   if (currentUserUid) {
     for (const s of subjects) {
       if (s.authorId === currentUserUid) {
-        assignedSubIds.add(s.id);
+        authoredSubIds.add(s.id);
       }
     }
   }
-  if (assignedSubIds.size === 0) {
+  if (assignedSubIds.size === 0 && authoredSubIds.size === 0) {
     return {};
   }
   const assignedRombels = teacherMember?.assignedRombels || [];
   const hasRombelRestriction = assignedRombels.length > 0;
   const out: Record<string, T> = {};
   for (const [k, g] of Object.entries(grades)) {
-    if (!assignedSubIds.has(g.subjectId)) continue;
-    if (hasRombelRestriction && !assignedRombels.includes(g.rombel)) continue;
+    const isAuthored = authoredSubIds.has(g.subjectId);
+    if (!isAuthored && !assignedSubIds.has(g.subjectId)) continue;
+    if (!isAuthored && hasRombelRestriction && !assignedRombels.includes(g.rombel)) continue;
     out[k] = g;
   }
   return out;

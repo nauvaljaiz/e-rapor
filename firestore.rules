@@ -66,12 +66,15 @@ service cloud.firestore {
       return schoolId == 'main_school';
     }
 
+    function isSchoolOwnerData(schoolData) {
+      return ('ownerId' in schoolData) && schoolData.ownerId == request.auth.uid;
+    }
+
     function isSchoolOwner(schoolId) {
       let schoolPath = /databases/$(database)/documents/schools/$(schoolId);
       return isVerified() &&
         exists(schoolPath) &&
-        ('ownerId' in get(schoolPath).data) &&
-        get(schoolPath).data.ownerId == request.auth.uid;
+        isSchoolOwnerData(get(schoolPath).data);
     }
 
     function isSchoolMember(schoolId) {
@@ -96,6 +99,79 @@ service cloud.firestore {
         isAdmin() ||
         (!isPrimarySchool(schoolId) && isSchoolOwner(schoolId))
       );
+    }
+
+    function isSubjectAuthorData(subjectData) {
+      return ('authorId' in subjectData) && subjectData.authorId == request.auth.uid;
+    }
+
+    function subjectDataTargetsRombel(subjectData, rombel) {
+      return !('rombels' in subjectData) ||
+        !(subjectData.rombels is list) ||
+        subjectData.rombels.size() == 0 ||
+        rombel in subjectData.rombels;
+    }
+
+    function isMemberAssignedToSubjectData(memberData, subjectId) {
+      return ('assignedSubjectIds' in memberData) &&
+        memberData.assignedSubjectIds is list &&
+        subjectId in memberData.assignedSubjectIds;
+    }
+
+    function isMemberAssignedForSubjectAndRombelData(memberData, subjectId, rombel) {
+      return isMemberAssignedToSubjectData(memberData, subjectId) &&
+        (
+          !('assignedRombels' in memberData) ||
+          !(memberData.assignedRombels is list) ||
+          memberData.assignedRombels.size() == 0 ||
+          rombel in memberData.assignedRombels
+        );
+    }
+
+    function isAssignedToSubject(schoolId, subjectId) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      return isVerified() &&
+        isValidSubjectId(subjectId) &&
+        exists(memberPath) &&
+        isMemberAssignedToSubjectData(get(memberPath).data, subjectId);
+    }
+
+    function canTeacherGradeExistingSubject(schoolId, subjectId, rombel) {
+      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
+      let subjectData = get(subjectPath).data;
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      return subjectDataTargetsRombel(subjectData, rombel) && (
+        isSubjectAuthorData(subjectData) ||
+        (
+          exists(memberPath) &&
+          isMemberAssignedForSubjectAndRombelData(get(memberPath).data, subjectId, rombel)
+        )
+      );
+    }
+
+    function canTeacherGradeMissingSubject(schoolId, subjectId, rombel) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      return exists(memberPath) &&
+        isMemberAssignedForSubjectAndRombelData(get(memberPath).data, subjectId, rombel);
+    }
+
+    function canGradeSubjectAndRombel(schoolId, subjectId, rombel) {
+      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
+      return isSchoolAdminOrCustomOwner(schoolId) || (
+        isValidSubjectId(subjectId) &&
+        isValidRombel(rombel) &&
+        (
+          exists(subjectPath)
+            ? canTeacherGradeExistingSubject(schoolId, subjectId, rombel)
+            : canTeacherGradeMissingSubject(schoolId, subjectId, rombel)
+        )
+      );
+    }
+
+    function isInviteAuthorMatch(inviteData, schoolId, role) {
+      return inviteData.schoolId == schoolId &&
+        isEmailInviteOwner(inviteData.email) &&
+        role == inviteData.role;
     }
 
     function isEmailInviteOwner(emailVal) {
@@ -541,9 +617,7 @@ service cloud.firestore {
               'inviteId' in incoming() &&
               isValidId(incoming().inviteId) &&
               exists(/databases/$(database)/documents/invites/$(incoming().inviteId)) &&
-              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.schoolId == schoolId &&
-              isEmailInviteOwner(get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.email) &&
-              incoming().role == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role
+              isInviteAuthorMatch(get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data, schoolId, incoming().role)
             )
           );
 
@@ -567,9 +641,9 @@ service cloud.firestore {
             (
               canAccessSchool(schoolId) &&
               request.auth.uid == memberId &&
-              (!('role' in existing()) || incoming().role == existing().role) &&
+              incoming().role == 'teacher' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'email', 'assignedSubjectIds', 'assignedRombels', 'updatedAt'
+                'displayName', 'email', 'role', 'updatedAt'
               ])
             )
           );
@@ -616,6 +690,7 @@ service cloud.firestore {
           isValidSubjectConfig(incoming()) &&
           canAccessSchool(schoolId) &&
           incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
 
@@ -624,6 +699,11 @@ service cloud.firestore {
           isValidSubjectId(subjectId) &&
           isValidSubjectConfigUpdate(incoming()) &&
           canAccessSchool(schoolId) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            ('authorId' in existing() && existing().authorId == request.auth.uid) ||
+            isAssignedToSubject(schoolId, subjectId)
+          ) &&
           (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
           (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
@@ -633,7 +713,13 @@ service cloud.firestore {
             'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'tpKktpLabels', 'gradeConfigs', 'sortOrder', 'updatedBy', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidSubjectId(subjectId) && canAccessSchool(schoolId);
+        allow delete: if isValidId(schoolId) &&
+          isValidSubjectId(subjectId) &&
+          canAccessSchool(schoolId) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            ('authorId' in existing() && existing().authorId == request.auth.uid)
+          );
       }
 
       match /grades/{gradeId} {
@@ -645,6 +731,7 @@ service cloud.firestore {
           isValidId(gradeId) &&
           isValidSubjectGrade(incoming()) &&
           canAccessSchool(schoolId) &&
+          canGradeSubjectAndRombel(schoolId, incoming().subjectId, incoming().rombel) &&
           incoming().authorId == request.auth.uid &&
           (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
           incoming().createdAt == request.time &&
@@ -655,6 +742,18 @@ service cloud.firestore {
           isValidId(gradeId) &&
           isValidSubjectGradeUpdate(incoming()) &&
           canAccessSchool(schoolId) &&
+          ('subjectId' in existing()) &&
+          ('rombel' in existing()) &&
+          canGradeSubjectAndRombel(schoolId, existing().subjectId, existing().rombel) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            (
+              (!('studentId' in existing()) || incoming().studentId == existing().studentId) &&
+              (!('rombel' in existing()) || incoming().rombel == existing().rombel) &&
+              (!('subjectId' in existing()) || incoming().subjectId == existing().subjectId) &&
+              (!('semester' in existing()) || incoming().semester == existing().semester)
+            )
+          ) &&
           (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
           (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
@@ -670,7 +769,17 @@ service cloud.firestore {
             'customDescription', 'updatedBy', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(schoolId) && isValidId(gradeId) && canAccessSchool(schoolId);
+        allow delete: if isValidId(schoolId) &&
+          isValidId(gradeId) &&
+          canAccessSchool(schoolId) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            (
+              ('subjectId' in existing()) &&
+              ('rombel' in existing()) &&
+              canGradeSubjectAndRombel(schoolId, existing().subjectId, existing().rombel)
+            )
+          );
       }
 
       match /notes/{noteId} {

@@ -35,6 +35,7 @@ import type {
 } from '../types/rapor';
 import {
   ALL_ROMBELS,
+  buildSubjectGradeCloudFields,
   clampAttendanceCount,
   clampScore,
   clampSlmCount,
@@ -46,6 +47,9 @@ import {
   isValidRombelId,
   normalizeTpKktpCounts,
   normalizeTpKktpLabels,
+  sanitizeDocIdSegment,
+  sanitizeKktpScores,
+  sanitizeSubjectId,
   sortStudentsAlphabetically,
   SUBJECTS,
 } from '../utils/grading';
@@ -128,22 +132,7 @@ export interface RaporWorkspaceState {
   school: SchoolProfile;
 }
 
-function sanitizeKktpScores(
-  rawKktp: unknown,
-): Partial<Record<`tp${number}`, Array<number | null>>> | undefined {
-  if (!rawKktp || typeof rawKktp !== 'object' || Array.isArray(rawKktp)) return undefined;
-  const out: Partial<Record<`tp${number}`, Array<number | null>>> = {};
-  let hasAny = false;
-  for (let i = 1; i <= 10; i++) {
-    const key = `tp${i}` as `tp${number}`;
-    const arr = (rawKktp as Record<string, unknown>)[key];
-    if (Array.isArray(arr)) {
-      out[key] = arr.slice(0, 8).map((v) => clampScore(typeof v === 'number' ? v : null));
-      hasAny = true;
-    }
-  }
-  return hasAny ? out : undefined;
-}
+// sanitizeKktpScores imported from ../utils/grading
 
 function normalizeGradeConfigs(
   rawConfigs: unknown,
@@ -194,10 +183,13 @@ function normalizeGradeConfigs(
 
 function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectInfo | null {
   if (!raw || typeof raw !== 'object') return null;
-  const cleanId = String(raw.id || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_\-]/g, '')
-    .slice(0, 32);
+  const rawId = String(raw.id || '').trim();
+  const cleanId = /^[a-zA-Z0-9_\-]{1,64}$/.test(rawId)
+    ? rawId
+    : rawId
+        .replace(/[^a-zA-Z0-9_\-]/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 64);
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 100) : '';
   if (!cleanId || !name) return null;
 
@@ -236,12 +228,18 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
     tpKktpLabels,
   );
 
+  const authorId =
+    typeof raw.authorId === 'string' && raw.authorId.trim()
+      ? raw.authorId.trim().slice(0, 128)
+      : undefined;
+
   return {
     id: cleanId,
     code,
     name,
     shortName,
     teacherName,
+    ...(authorId ? { authorId } : {}),
     kkm: clampSubjectKkm(raw.kkm, 70),
     rombels: validRombels && validRombels.length > 0 ? validRombels : undefined,
     grades: Array.isArray(raw.grades) ? raw.grades : undefined,
@@ -431,23 +429,19 @@ function sanitizeHomeroomTeachers(
 }
 
 function sanitizeId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  return sanitizeDocIdSegment(raw);
 }
 
-function sanitizeSubjectId(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/[^a-z0-9_\-]/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 32) || 'mapel';
-}
+export { sanitizeSubjectId };
 
-function getVerifiedActorUid(fallbackUid?: string): string {
+function requireVerifiedActorUid(): string {
   const current = auth.currentUser;
-  if (current && current.emailVerified) {
-    return current.uid;
+  if (!current || !current.emailVerified || !current.uid) {
+    throw new Error(
+      'Sesi akun belum terverifikasi atau telah berakhir. Silakan login ulang dengan email terverifikasi.',
+    );
   }
-  return fallbackUid || '';
+  return sanitizeId(current.uid);
 }
 
 export async function checkIsAdminUser(): Promise<boolean> {
@@ -557,6 +551,18 @@ export async function removeCloudAdmin(targetUidRaw: string): Promise<void> {
     await deleteDoc(doc(db, 'admins', adminId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  try {
+    const memberRef = doc(db, 'schools', SINGLE_SCHOOL_ID, 'members', adminId);
+    const memberSnap = await getDoc(memberRef);
+    if (memberSnap.exists() && memberSnap.data().role === 'admin') {
+      await updateDoc(memberRef, {
+        role: 'teacher',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // ignore optional member role demotion failure
   }
 }
 
@@ -896,10 +902,14 @@ export async function saveCloudSubjects(
   targetSchoolIdRaw: string,
   subjects: SubjectInfo[],
   ownedByUid?: string,
+  assignedSubjectIds?: string[],
 ): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = getVerifiedActorUid(schoolId);
+  const actorUid = requireVerifiedActorUid();
   const subjectsPath = `schools/${schoolId}/subjects`;
+  const assignedSet = new Set(
+    (assignedSubjectIds || []).map((id) => sanitizeSubjectId(id)).filter((id) => id.length > 0),
+  );
 
   const existingAuthorMap = new Map<string, string>();
   try {
@@ -918,9 +928,20 @@ export async function saveCloudSubjects(
     const subjectId = sanitizeSubjectId(sub.id);
     targetIds.add(subjectId);
     const existingOwner = existingAuthorMap.get(subjectId);
-    if (ownedByUid && existingAuthorMap.has(subjectId) && existingOwner !== ownedByUid) {
+    const isAssignedToUser = assignedSet.has(subjectId);
+    if (
+      ownedByUid &&
+      existingAuthorMap.has(subjectId) &&
+      existingOwner !== ownedByUid &&
+      !isAssignedToUser
+    ) {
       throw new Error(
         `Konflik ID mata pelajaran: "${sub.name}" bukan milik akun Anda. Muat ulang halaman, lalu tambahkan mata pelajaran kembali.`,
+      );
+    }
+    if (ownedByUid && sub.authorId && sub.authorId !== ownedByUid && !isAssignedToUser) {
+      throw new Error(
+        `Akses ditolak: Anda tidak berhak mengubah mata pelajaran "${sub.name}" milik guru lain.`,
       );
     }
 
@@ -973,6 +994,7 @@ export async function saveCloudSubjects(
       tpKktpLabels,
       gradeConfigs: firestoreGradeConfigs,
       sortOrder: Math.max(0, Math.min(200, idx)),
+      ...(actorUid ? { updatedBy: actorUid } : {}),
       updatedAt: serverTimestamp(),
     };
 
@@ -1052,7 +1074,7 @@ export async function saveCloudSchoolSettings(
 
 export async function saveCloudStudent(targetSchoolIdRaw: string, student: Student): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = getVerifiedActorUid(schoolId);
+  const actorUid = requireVerifiedActorUid();
   const studentId = sanitizeId(student.id);
   const path = `schools/${schoolId}/students/${studentId}`;
   try {
@@ -1090,7 +1112,7 @@ export async function syncCloudStudentsRoster(
   replaceAll: boolean,
 ): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = getVerifiedActorUid(schoolId);
+  const actorUid = requireVerifiedActorUid();
   const studentsPath = `schools/${schoolId}/students`;
 
   let existingIds = new Set<string>();
@@ -1354,22 +1376,26 @@ export async function ensureCurrentTeacherMember(
   }
 
   const existing = parseMemberRecord(snap.id, snap.data());
+  const shouldDemoteStaleAdminRole = !isAdmin && existing.role === 'admin';
   if (
+    shouldDemoteStaleAdminRole ||
     (cleanName && existing.displayName !== cleanName) ||
     (cleanEmail && existing.email !== cleanEmail)
   ) {
     try {
       await updateDoc(ref, {
+        ...(shouldDemoteStaleAdminRole ? { role: 'teacher' } : {}),
         displayName: cleanName,
         ...(cleanEmail ? { email: cleanEmail } : {}),
         updatedAt: serverTimestamp(),
       });
     } catch {
-      // ignore optional profile sync failure
+      // ignore optional profile/role sync failure
     }
   }
   return {
     ...existing,
+    role: shouldDemoteStaleAdminRole ? 'teacher' : existing.role,
     displayName: cleanName || existing.displayName,
     email: cleanEmail || existing.email,
   };
@@ -1490,47 +1516,6 @@ export async function resetSchoolCloudData(
   };
   await saveCloudSchoolSettings(schoolId, DEFAULT_SCHOOL_PROFILE, DEFAULT_GRADING_CONFIG);
   return result;
-}
-
-export async function addOwnSubjectResponsibility(
-  targetSchoolIdRaw: string,
-  subjectIdRaw: string,
-): Promise<string[]> {
-  const schoolId = sanitizeId(targetSchoolIdRaw);
-  const memberId = getVerifiedActorUid();
-  const subjectId = sanitizeSubjectId(subjectIdRaw);
-  if (!memberId) {
-    throw new Error('Akun guru terverifikasi diperlukan untuk menetapkan tanggung jawab mapel.');
-  }
-
-  const memberPath = `schools/${schoolId}/members/${memberId}`;
-  const ref = doc(db, 'schools', schoolId, 'members', memberId);
-  let snap;
-  try {
-    snap = await getDoc(ref);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, memberPath);
-  }
-  if (!snap.exists()) {
-    throw new Error(`Data anggota sekolah tidak ditemukan: ${memberPath}`);
-  }
-
-  const assignedSubjectIds = parseMemberRecord(snap.id, snap.data()).assignedSubjectIds;
-  if (assignedSubjectIds.includes(subjectId)) return assignedSubjectIds;
-  if (assignedSubjectIds.length >= 50) {
-    throw new Error('Batas 50 mapel tanggung jawab per akun telah tercapai.');
-  }
-
-  const nextAssignedSubjectIds = [...assignedSubjectIds, subjectId];
-  try {
-    await updateDoc(ref, {
-      assignedSubjectIds: nextAssignedSubjectIds,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, memberPath);
-  }
-  return nextAssignedSubjectIds;
 }
 
 export async function ensureSingleSchoolMigratedForAdmin(
@@ -2011,8 +1996,11 @@ export function formatCloudErrorMessage(error: unknown): string {
 
 export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSubjectGrade): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = getVerifiedActorUid(schoolId);
-  const gradeId = sanitizeId(grade.id);
+  const actorUid = requireVerifiedActorUid();
+  const { gradeId, createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
+    grade,
+    actorUid,
+  );
   const path = `schools/${schoolId}/grades/${gradeId}`;
   const ref = doc(db, 'schools', schoolId, 'grades', gradeId);
 
@@ -2023,55 +2011,23 @@ export async function saveCloudGrade(targetSchoolIdRaw: string, grade: StudentSu
     handleFirestoreError(error, OperationType.GET, path);
   }
 
-  const kktpScores = sanitizeKktpScores(grade.kktpScores);
-  const payloadFields: Record<string, unknown> = {
-    studentId: sanitizeId(grade.studentId),
-    rombel: grade.rombel,
-    subjectId: sanitizeSubjectId(grade.subjectId),
-    semester: grade.semester,
-    sakit: clampAttendanceCount(grade.attendance.sakit),
-    ijin: clampAttendanceCount(grade.attendance.ijin),
-    alfa: clampAttendanceCount(grade.attendance.alfa),
-    keaktifan: clampScore(grade.participation?.keaktifan),
-    sikap: clampScore(grade.participation?.sikap),
-    tp1: clampScore(grade.formative.tp1),
-    tp2: clampScore(grade.formative.tp2),
-    tp3: clampScore(grade.formative.tp3),
-    tp4: clampScore(grade.formative.tp4),
-    tp5: clampScore(grade.formative.tp5),
-    tp6: clampScore(grade.formative.tp6),
-    tp7: clampScore(grade.formative.tp7),
-    tp8: clampScore(grade.formative.tp8),
-    tp9: clampScore(grade.formative.tp9),
-    tp10: clampScore(grade.formative.tp10),
-    ...(kktpScores ? { kktpScores } : {}),
-    slm1: clampScore(grade.summative.slm1),
-    slm2: clampScore(grade.summative.slm2),
-    slm3: clampScore(grade.summative.slm3),
-    slm4: clampScore(grade.summative.slm4),
-    slm5: clampScore(grade.summative.slm5),
-    slm6: clampScore(grade.summative.slm6),
-    slm7: clampScore(grade.summative.slm7),
-    slm8: clampScore(grade.summative.slm8),
-    sas: clampScore(grade.summative.sas),
-    customDescription: (grade.customDescription || '').slice(0, 500),
-    updatedBy: actorUid,
-    updatedAt: serverTimestamp(),
-  };
-
   if (!snap.exists()) {
     try {
       await setDoc(ref, {
-        ...payloadFields,
-        authorId: actorUid,
+        ...createIdentityFields,
+        ...mutableFields,
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
   } else {
     try {
-      await updateDoc(ref, payloadFields);
+      await updateDoc(ref, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -2124,7 +2080,7 @@ export async function saveCloudRaporNote(
   semester: Semester,
 ): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
-  const actorUid = getVerifiedActorUid(schoolId);
+  const actorUid = requireVerifiedActorUid();
   const noteId = sanitizeId(note.id);
   const path = `schools/${schoolId}/notes/${noteId}`;
   try {

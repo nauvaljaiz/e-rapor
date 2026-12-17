@@ -845,3 +845,246 @@ test('normalizeTpKktpLabels and getKktpLabelForTp normalize, omit empty, and res
   assert.equal(getKktpLabelForTp(resolved1A, 0, 5), '');
 });
 
+test('non-admin account with stale member role=admin cannot view or edit other teachers subjects or grades', async () => {
+  const {
+    canEditSubjectGrade,
+    filterSubjectsForTeacher,
+    filterGradesForTeacher,
+  } = await import('./grading');
+
+  const subjects: SubjectInfo[] = [
+    {
+      ...SUBJECTS[0],
+      id: 'sub_other',
+      name: 'Mapel Guru Lain',
+      authorId: 'guru-b',
+      rombels: ['4A', '4B'],
+    },
+    {
+      ...SUBJECTS[1],
+      id: 'sub_own',
+      name: 'Mapel Buatan Sendiri',
+      authorId: 'guru-a',
+      rombels: ['4A', '4B'],
+    },
+    {
+      ...SUBJECTS[2],
+      id: 'sub_assigned',
+      name: 'Mapel Ditugaskan',
+      authorId: 'guru-b',
+      rombels: ['4A', '4B'],
+    },
+  ];
+
+  const staleAdminMember = {
+    role: 'admin' as const,
+    assignedSubjectIds: [],
+    assignedRombels: [],
+  };
+
+  // Without explicit admin flag or ownership/assignment, stale member.role='admin' gets ZERO access to other teachers' subjects
+  assert.equal(
+    canEditSubjectGrade('sub_other', '4A', subjects, false, staleAdminMember, 'guru-a'),
+    false,
+  );
+  assert.equal(
+    canEditSubjectGrade('sub_assigned', '4A', subjects, false, staleAdminMember, 'guru-a'),
+    false,
+  );
+  // Still allowed on self-authored subject
+  assert.equal(
+    canEditSubjectGrade('sub_own', '4A', subjects, false, staleAdminMember, 'guru-a'),
+    true,
+  );
+
+  const visibleWithStaleRole = filterSubjectsForTeacher(
+    subjects,
+    false,
+    staleAdminMember,
+    ['4A', '4B'],
+    'guru-a',
+  );
+  assert.deepEqual(
+    visibleWithStaleRole.map((s) => s.id),
+    ['sub_own'],
+  );
+
+  const sampleGrades = {
+    '1_4A_sub_other_s1': { subjectId: 'sub_other', rombel: '4A' },
+    '1_4A_sub_own_s1': { subjectId: 'sub_own', rombel: '4A' },
+    '1_4A_sub_assigned_s1': { subjectId: 'sub_assigned', rombel: '4A' },
+    '1_4B_sub_assigned_s2': { subjectId: 'sub_assigned', rombel: '4B' },
+  };
+  assert.deepEqual(
+    Object.keys(
+      filterGradesForTeacher(sampleGrades, false, staleAdminMember, subjects, 'guru-a'),
+    ),
+    ['1_4A_sub_own_s1'],
+  );
+
+  // When assigned strictly to sub_assigned in rombel 4A, 4B and sub_other remain denied
+  const scopedMember = {
+    role: 'teacher' as const,
+    assignedSubjectIds: ['sub_assigned'],
+    assignedRombels: ['4A'],
+  };
+  assert.equal(
+    canEditSubjectGrade('sub_other', '4A', subjects, false, scopedMember, 'guru-a'),
+    false,
+  );
+  assert.equal(
+    canEditSubjectGrade('sub_assigned', '4A', subjects, false, scopedMember, 'guru-a'),
+    true,
+  );
+  assert.equal(
+    canEditSubjectGrade('sub_assigned', '4B', subjects, false, scopedMember, 'guru-a'),
+    false,
+  );
+  // Authored subject remains accessible even when assignedRombels=['4A']
+  assert.equal(
+    canEditSubjectGrade('sub_own', '4B', subjects, false, scopedMember, 'guru-a'),
+    true,
+  );
+  assert.deepEqual(
+    Object.keys(filterGradesForTeacher(sampleGrades, false, scopedMember, subjects, 'guru-a')),
+    ['1_4A_sub_own_s1', '1_4A_sub_assigned_s1'],
+  );
+});
+
+test('penanggung jawab teachers can manage assigned subjects without cross-teacher edit or delete privileges', async () => {
+  const { canDeleteSubject, canManageSubject, sanitizeSubjectId } = await import('./grading');
+
+  const adminCreatedSubject: SubjectInfo = {
+    ...SUBJECTS[0],
+    id: 'Mapel_Khusus_Kelas4_2026',
+    name: 'Bahasa Daerah',
+    authorId: 'admin-uid',
+    rombels: ['4A', '4B'],
+  };
+  const selfCreatedSubject: SubjectInfo = {
+    ...SUBJECTS[1],
+    id: 'sub_guru_a',
+    name: 'Prakarya',
+    authorId: 'guru-a',
+    rombels: ['4A'],
+  };
+  const otherTeacherSubject: SubjectInfo = {
+    ...SUBJECTS[2],
+    id: 'sub_guru_b',
+    name: 'Seni Tari',
+    authorId: 'guru-b',
+    rombels: ['4A'],
+  };
+
+  const assignedTeacherMember = {
+    role: 'teacher' as const,
+    assignedSubjectIds: ['Mapel_Khusus_Kelas4_2026'],
+  };
+
+  // Penanggung jawab teacher CAN manage both self-authored and admin-assigned subjects
+  assert.equal(canManageSubject(selfCreatedSubject, false, assignedTeacherMember, 'guru-a'), true);
+  assert.equal(canManageSubject(adminCreatedSubject, false, assignedTeacherMember, 'guru-a'), true);
+  // Cross-teacher unauthorized edits remain strictly denied
+  assert.equal(canManageSubject(otherTeacherSubject, false, assignedTeacherMember, 'guru-a'), false);
+  assert.equal(canManageSubject(adminCreatedSubject, false, assignedTeacherMember, undefined), false);
+  // Admin can manage any subject
+  assert.equal(canManageSubject(otherTeacherSubject, true, assignedTeacherMember, 'admin-uid'), true);
+
+  // Assigned teachers cannot delete admin/other-authored subjects, only self-authored (or admin)
+  assert.equal(canDeleteSubject(selfCreatedSubject, false, 'guru-a'), true);
+  assert.equal(canDeleteSubject(adminCreatedSubject, false, 'guru-a'), false);
+  assert.equal(canDeleteSubject(otherTeacherSubject, false, 'guru-a'), false);
+  assert.equal(canDeleteSubject(adminCreatedSubject, true, 'admin-uid'), true);
+
+  // Subject ID sanitization preserves valid case, underscores, hyphens, and up to 64 chars
+  assert.equal(sanitizeSubjectId('Mapel_Khusus_Kelas4_2026'), 'Mapel_Khusus_Kelas4_2026');
+  const fortyEightCharId = 'Matematika_Kelas_4A_Semester_Ganjil_Tahun_2026_X';
+  assert.equal(fortyEightCharId.length, 48);
+  assert.equal(sanitizeSubjectId(fortyEightCharId), fortyEightCharId);
+  assert.equal(sanitizeSubjectId('  sub_A-1!@#  '), 'sub_A-1');
+  assert.equal(sanitizeSubjectId('a'.repeat(80)).length, 64);
+});
+
+test('buildGradeRecordId and findGradeRecordForStudent handle sanitized and >128 char grade keys', async () => {
+  const { buildGradeRecordId, createEmptyGrade, findGradeRecordForStudent } = await import('./grading');
+
+  const longSubjectId = 'mapel_super_panjang_yang_mendekati_batas_64_karakter_1234567890';
+  const longStudentId = 'siswa_dengan_id_yang_sangat_panjang_sekali_untuk_menguji_pemotongan_128_karakter_0123456789abcdef';
+  const builtId = buildGradeRecordId('1', '4A', longSubjectId, longStudentId);
+
+  assert.ok(builtId.length <= 128);
+  assert.match(builtId, /^[a-zA-Z0-9_\-]+$/);
+
+  const emptyGrade = createEmptyGrade(longStudentId, '4A', longSubjectId, '1');
+  assert.equal(emptyGrade.id, builtId);
+
+  // Exact match
+  const gradesMap = {
+    [builtId]: emptyGrade,
+  };
+  assert.equal(
+    findGradeRecordForStudent(gradesMap, longStudentId, '4A', longSubjectId, '1')?.id,
+    builtId,
+  );
+
+  // Legacy doc keyed differently in Firestore still matches by identity tuple
+  const legacyDoc = { ...emptyGrade, id: 'legacy_firestore_doc_id' };
+  const legacyMap = {
+    legacy_firestore_doc_id: legacyDoc,
+  };
+  assert.equal(
+    findGradeRecordForStudent(legacyMap, longStudentId, '4A', longSubjectId, '1')?.id,
+    'legacy_firestore_doc_id',
+  );
+  assert.equal(
+    findGradeRecordForStudent(legacyMap, longStudentId, '4B', longSubjectId, '1'),
+    undefined,
+  );
+});
+
+test('buildSubjectGradeCloudFields separates immutable create identity fields from update mutable fields', async () => {
+  const { buildSubjectGradeCloudFields, createEmptyGrade } = await import('./grading');
+
+  const record = createEmptyGrade('stu/101', '4A', 'mtk_khusus', '2');
+  record.attendance = { sakit: -2, ijin: 3.6, alfa: 500 };
+  record.participation = { keaktifan: 105, sikap: -4 };
+  record.formative = { tp1: 88.6, tp2: null, tp3: 75, tp4: 90 };
+  record.kktpScores = { tp1: [80, 120, -10] };
+  record.summative = { slm1: 92, slm2: 85, sas: 89 };
+  record.customDescription = 'D'.repeat(600);
+
+  const { gradeId, createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
+    record,
+    'teacher_uid_123',
+  );
+
+  assert.match(gradeId, /^[a-zA-Z0-9_\-]+$/);
+  assert.equal(createIdentityFields.studentId, 'stu_101');
+  assert.equal(createIdentityFields.rombel, '4A');
+  assert.equal(createIdentityFields.subjectId, 'mtk_khusus');
+  assert.equal(createIdentityFields.semester, '2');
+  assert.equal(createIdentityFields.authorId, 'teacher_uid_123');
+
+  // Update payload must not resend immutable identity fields or authorId
+  assert.equal('studentId' in mutableFields, false);
+  assert.equal('rombel' in mutableFields, false);
+  assert.equal('subjectId' in mutableFields, false);
+  assert.equal('semester' in mutableFields, false);
+  assert.equal('authorId' in mutableFields, false);
+
+  // Clamping and sanitization
+  assert.equal(mutableFields.sakit, 0);
+  assert.equal(mutableFields.ijin, 4);
+  assert.equal(mutableFields.alfa, 365);
+  assert.equal(mutableFields.keaktifan, 100);
+  assert.equal(mutableFields.sikap, 0);
+  assert.equal(mutableFields.tp1, 89);
+  assert.equal(mutableFields.tp2, null);
+  assert.deepEqual(mutableFields.kktpScores, { tp1: [80, 100, 0] });
+  assert.equal((mutableFields.customDescription as string).length, 500);
+  assert.equal(mutableFields.updatedBy, 'teacher_uid_123');
+});
+
+
+
+
