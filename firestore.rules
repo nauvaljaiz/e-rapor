@@ -132,36 +132,37 @@ service cloud.firestore {
         isMemberAssignedToSubjectData(get(memberPath).data, subjectId);
     }
 
-    function canTeacherGradeExistingSubject(schoolId, subjectId, rombel) {
-      let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
-      let subjectData = get(subjectPath).data;
-      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
-      return subjectDataTargetsRombel(subjectData, rombel) && (
-        isSubjectAuthorData(subjectData) ||
-        (
-          exists(memberPath) &&
-          isMemberAssignedForSubjectAndRombelData(get(memberPath).data, subjectId, rombel)
-        )
-      );
-    }
-
-    function canTeacherGradeMissingSubject(schoolId, subjectId, rombel) {
+    function isTeacherAssignedToSubjectRombel(schoolId, subjectId, rombel) {
       let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
       return exists(memberPath) &&
         isMemberAssignedForSubjectAndRombelData(get(memberPath).data, subjectId, rombel);
     }
 
-    function canGradeSubjectAndRombel(schoolId, subjectId, rombel) {
+    function canTeacherGradeExistingSubjectData(schoolId, subjectId, rombel, subjectData) {
+      return subjectDataTargetsRombel(subjectData, rombel) && (
+        isSubjectAuthorData(subjectData) ||
+        isTeacherAssignedToSubjectRombel(schoolId, subjectId, rombel)
+      );
+    }
+
+    function canTeacherGradeSubjectAndRombel(schoolId, subjectId, rombel) {
       let subjectPath = /databases/$(database)/documents/schools/$(schoolId)/subjects/$(subjectId);
-      return isSchoolAdminOrCustomOwner(schoolId) || (
-        isValidSubjectId(subjectId) &&
+      return isValidSubjectId(subjectId) &&
         isValidRombel(rombel) &&
         (
           exists(subjectPath)
-            ? canTeacherGradeExistingSubject(schoolId, subjectId, rombel)
-            : canTeacherGradeMissingSubject(schoolId, subjectId, rombel)
-        )
-      );
+            ? canTeacherGradeExistingSubjectData(schoolId, subjectId, rombel, get(subjectPath).data)
+            : isTeacherAssignedToSubjectRombel(schoolId, subjectId, rombel)
+        );
+    }
+
+    function canGradeSubjectAndRombel(schoolId, subjectId, rombel) {
+      return isSchoolAdminOrCustomOwner(schoolId) ||
+        canTeacherGradeSubjectAndRombel(schoolId, subjectId, rombel);
+    }
+
+    function isLegacyMissingString(map, key) {
+      return !(key in map) || map[key] == null || map[key] == '';
     }
 
     function isInviteAuthorMatch(inviteData, schoolId, role) {
@@ -371,7 +372,7 @@ service cloud.firestore {
         data.customDescription == null);
     }
 
-    function isValidAffectedSubjectGradeUpdate(data, previous) {
+    function isValidAffectedSubjectGradeUpdate(data, previous, isAdminActor) {
       let affected = data.diff(previous).affectedKeys();
       return affected.hasOnly([
         'studentId', 'rombel', 'subjectId', 'semester',
@@ -384,59 +385,87 @@ service cloud.firestore {
         'customDescription',
         'authorId', 'createdAt', 'updatedBy', 'updatedAt'
       ]) &&
-      (!affected.hasAny(['studentId']) || isValidId(data.get('studentId', ''))) &&
-      (!affected.hasAny(['rombel']) || isValidRombel(data.get('rombel', ''))) &&
-      (!affected.hasAny(['subjectId']) || isValidSubjectId(data.get('subjectId', ''))) &&
-      (!affected.hasAny(['semester']) || isValidSemester(data.get('semester', ''))) &&
-      (!affected.hasAny(['sakit']) || isValidOptionalAttendanceCount(data.get('sakit', null))) &&
-      (!affected.hasAny(['ijin']) || isValidOptionalAttendanceCount(data.get('ijin', null))) &&
-      (!affected.hasAny(['alfa']) || isValidOptionalAttendanceCount(data.get('alfa', null))) &&
-      (!affected.hasAny(['keaktifan', 'sikap', 'tp1', 'tp2', 'tp3', 'tp4',
-        'tp5', 'tp6', 'tp7', 'tp8', 'tp9', 'tp10',
-        'slm1', 'slm2', 'slm3', 'slm4', 'slm5', 'slm6', 'slm7', 'slm8',
-        'sts', 'sas']) ||
-        (
-          (!affected.hasAny(['keaktifan']) || isValidOptionalScore(data.get('keaktifan', null))) &&
-          (!affected.hasAny(['sikap']) || isValidOptionalScore(data.get('sikap', null))) &&
-          (!affected.hasAny(['tp1']) || isValidOptionalScore(data.get('tp1', null))) &&
-          (!affected.hasAny(['tp2']) || isValidOptionalScore(data.get('tp2', null))) &&
-          (!affected.hasAny(['tp3']) || isValidOptionalScore(data.get('tp3', null))) &&
-          (!affected.hasAny(['tp4']) || isValidOptionalScore(data.get('tp4', null))) &&
-          (!affected.hasAny(['tp5']) || isValidOptionalScore(data.get('tp5', null))) &&
-          (!affected.hasAny(['tp6']) || isValidOptionalScore(data.get('tp6', null))) &&
-          (!affected.hasAny(['tp7']) || isValidOptionalScore(data.get('tp7', null))) &&
-          (!affected.hasAny(['tp8']) || isValidOptionalScore(data.get('tp8', null))) &&
-          (!affected.hasAny(['tp9']) || isValidOptionalScore(data.get('tp9', null))) &&
-          (!affected.hasAny(['tp10']) || isValidOptionalScore(data.get('tp10', null))) &&
-          (!affected.hasAny(['slm1']) || isValidOptionalScore(data.get('slm1', null))) &&
-          (!affected.hasAny(['slm2']) || isValidOptionalScore(data.get('slm2', null))) &&
-          (!affected.hasAny(['slm3']) || isValidOptionalScore(data.get('slm3', null))) &&
-          (!affected.hasAny(['slm4']) || isValidOptionalScore(data.get('slm4', null))) &&
-          (!affected.hasAny(['slm5']) || isValidOptionalScore(data.get('slm5', null))) &&
-          (!affected.hasAny(['slm6']) || isValidOptionalScore(data.get('slm6', null))) &&
-          (!affected.hasAny(['slm7']) || isValidOptionalScore(data.get('slm7', null))) &&
-          (!affected.hasAny(['slm8']) || isValidOptionalScore(data.get('slm8', null))) &&
-          (!affected.hasAny(['sts']) || isValidOptionalScore(data.get('sts', null))) &&
-          (!affected.hasAny(['sas']) || isValidOptionalScore(data.get('sas', null)))
-        )) &&
-      (!affected.hasAny(['kktpScores']) ||
+      (!('studentId' in affected) || isValidId(data.get('studentId', ''))) &&
+      (!('rombel' in affected) || isValidRombel(data.get('rombel', ''))) &&
+      (!('subjectId' in affected) || isValidSubjectId(data.get('subjectId', ''))) &&
+      (!('semester' in affected) || isValidSemester(data.get('semester', ''))) &&
+      (!('sakit' in affected) || isValidOptionalAttendanceCount(data.get('sakit', null))) &&
+      (!('ijin' in affected) || isValidOptionalAttendanceCount(data.get('ijin', null))) &&
+      (!('alfa' in affected) || isValidOptionalAttendanceCount(data.get('alfa', null))) &&
+      (!('keaktifan' in affected) || isValidOptionalScore(data.get('keaktifan', null))) &&
+      (!('sikap' in affected) || isValidOptionalScore(data.get('sikap', null))) &&
+      (!('tp1' in affected) || isValidOptionalScore(data.get('tp1', null))) &&
+      (!('tp2' in affected) || isValidOptionalScore(data.get('tp2', null))) &&
+      (!('tp3' in affected) || isValidOptionalScore(data.get('tp3', null))) &&
+      (!('tp4' in affected) || isValidOptionalScore(data.get('tp4', null))) &&
+      (!('tp5' in affected) || isValidOptionalScore(data.get('tp5', null))) &&
+      (!('tp6' in affected) || isValidOptionalScore(data.get('tp6', null))) &&
+      (!('tp7' in affected) || isValidOptionalScore(data.get('tp7', null))) &&
+      (!('tp8' in affected) || isValidOptionalScore(data.get('tp8', null))) &&
+      (!('tp9' in affected) || isValidOptionalScore(data.get('tp9', null))) &&
+      (!('tp10' in affected) || isValidOptionalScore(data.get('tp10', null))) &&
+      (!('slm1' in affected) || isValidOptionalScore(data.get('slm1', null))) &&
+      (!('slm2' in affected) || isValidOptionalScore(data.get('slm2', null))) &&
+      (!('slm3' in affected) || isValidOptionalScore(data.get('slm3', null))) &&
+      (!('slm4' in affected) || isValidOptionalScore(data.get('slm4', null))) &&
+      (!('slm5' in affected) || isValidOptionalScore(data.get('slm5', null))) &&
+      (!('slm6' in affected) || isValidOptionalScore(data.get('slm6', null))) &&
+      (!('slm7' in affected) || isValidOptionalScore(data.get('slm7', null))) &&
+      (!('slm8' in affected) || isValidOptionalScore(data.get('slm8', null))) &&
+      (!('sts' in affected) || isValidOptionalScore(data.get('sts', null))) &&
+      (!('sas' in affected) || isValidOptionalScore(data.get('sas', null))) &&
+      (!('kktpScores' in affected) ||
         !('kktpScores' in data) ||
         (data.kktpScores is map && data.kktpScores.size() <= 10) ||
         data.kktpScores == null) &&
-      (!affected.hasAny(['customDescription']) ||
+      (!('customDescription' in affected) ||
         !('customDescription' in data) ||
         (data.customDescription is string && data.customDescription.size() <= 500) ||
         data.customDescription == null) &&
-      (!affected.hasAny(['authorId']) ||
-        (!('authorId' in previous) && data.get('authorId', null) == request.auth.uid) ||
-        isAdmin()) &&
-      (!affected.hasAny(['createdAt']) ||
-        (!('createdAt' in previous) && data.get('createdAt', null) == request.time) ||
-        isAdmin()) &&
-      (!affected.hasAny(['updatedBy']) ||
+      (!('authorId' in affected) ||
+        (isLegacyMissingString(previous, 'authorId') && data.get('authorId', null) == request.auth.uid) ||
+        isAdminActor) &&
+      (!('createdAt' in affected) ||
+        ((!('createdAt' in previous) || previous.createdAt == null) && data.get('createdAt', null) == request.time) ||
+        isAdminActor) &&
+      (!('updatedBy' in affected) ||
         data.get('updatedBy', null) == null ||
         data.get('updatedBy', null) == request.auth.uid ||
-        isAdmin());
+        isAdminActor);
+    }
+
+    function canCreateSubjectGrade(schoolId) {
+      let data = request.resource.data;
+      return (isPrimarySchool(schoolId) || schoolId == request.auth.uid || isSchoolMember(schoolId) || isAdmin()) &&
+        ('subjectId' in data) &&
+        ('rombel' in data) &&
+        canGradeSubjectAndRombel(schoolId, data.subjectId, data.rombel) &&
+        data.authorId == request.auth.uid &&
+        (!('updatedBy' in data) || data.updatedBy == null || data.updatedBy == request.auth.uid) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        isValidSubjectGradeCreate(data);
+    }
+
+    function canUpdateSubjectGrade(schoolId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let admin = isSchoolAdminOrCustomOwner(schoolId);
+      return (isPrimarySchool(schoolId) || schoolId == request.auth.uid || admin || isSchoolMember(schoolId)) &&
+        ('subjectId' in data) &&
+        ('rombel' in data) &&
+        (admin || canTeacherGradeSubjectAndRombel(schoolId, data.subjectId, data.rombel)) &&
+        (
+          admin ||
+          (
+            (isLegacyMissingString(prev, 'studentId') || data.studentId == prev.studentId) &&
+            (isLegacyMissingString(prev, 'rombel') || data.rombel == prev.rombel) &&
+            (isLegacyMissingString(prev, 'subjectId') || data.subjectId == prev.subjectId) &&
+            (isLegacyMissingString(prev, 'semester') || data.semester == prev.semester)
+          )
+        ) &&
+        data.updatedAt == request.time &&
+        isValidAffectedSubjectGradeUpdate(data, prev, admin);
     }
 
     function isValidSubjectConfigCore(data) {
@@ -728,34 +757,12 @@ service cloud.firestore {
         allow create: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
-          canAccessSchool(schoolId) &&
-          ('subjectId' in incoming()) &&
-          ('rombel' in incoming()) &&
-          canGradeSubjectAndRombel(schoolId, incoming().subjectId, incoming().rombel) &&
-          incoming().authorId == request.auth.uid &&
-          (!('updatedBy' in incoming()) || incoming().updatedBy == null || incoming().updatedBy == request.auth.uid) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          isValidSubjectGradeCreate(incoming());
+          canCreateSubjectGrade(schoolId);
 
         allow update: if isVerified() &&
           isValidId(schoolId) &&
           isValidId(gradeId) &&
-          canAccessSchool(schoolId) &&
-          ('subjectId' in incoming()) &&
-          ('rombel' in incoming()) &&
-          canGradeSubjectAndRombel(schoolId, incoming().subjectId, incoming().rombel) &&
-          (
-            isSchoolAdminOrCustomOwner(schoolId) ||
-            (
-              (!('studentId' in existing()) || incoming().studentId == existing().studentId) &&
-              (!('rombel' in existing()) || incoming().rombel == existing().rombel) &&
-              (!('subjectId' in existing()) || incoming().subjectId == existing().subjectId) &&
-              (!('semester' in existing()) || incoming().semester == existing().semester)
-            )
-          ) &&
-          incoming().updatedAt == request.time &&
-          isValidAffectedSubjectGradeUpdate(incoming(), existing());
+          canUpdateSubjectGrade(schoolId);
 
         allow delete: if isValidId(schoolId) &&
           isValidId(gradeId) &&
@@ -765,7 +772,7 @@ service cloud.firestore {
             (
               ('subjectId' in existing()) &&
               ('rombel' in existing()) &&
-              canGradeSubjectAndRombel(schoolId, existing().subjectId, existing().rombel)
+              canTeacherGradeSubjectAndRombel(schoolId, existing().subjectId, existing().rombel)
             )
           );
       }

@@ -2018,7 +2018,21 @@ function describeCreatePayloadSummary(
     merged.kktpScores && typeof merged.kktpScores === 'object'
       ? Object.keys(merged.kktpScores as Record<string, unknown>).join(',')
       : 'none';
-  return `payload(keys=${keys.length}, uid="${actorUid || ''}", author="${String(merged.authorId || '')}", updBy="${String(merged.updatedBy || '')}", studentId="${String(merged.studentId || '')}", sem="${String(merged.semester || '')}", rombel="${String(merged.rombel || '')}", sakit=${typeof merged.sakit}:${String(merged.sakit)}, kktp=[${kktpKeys}])`;
+  return `createPayload(keys=${keys.length}, uid="${actorUid || ''}", author="${String(merged.authorId || '')}", updBy="${String(merged.updatedBy || '')}", studentId="${String(merged.studentId || '')}", sem="${String(merged.semester || '')}", rombel="${String(merged.rombel || '')}", sakit=${typeof merged.sakit}:${String(merged.sakit)}, kktp=[${kktpKeys}])`;
+}
+
+function describeUpdatePayloadSummary(
+  existingData: Record<string, unknown>,
+  updateFields: Record<string, unknown>,
+  needsCreatedAtBackfill: boolean,
+  actorUid?: string,
+): string {
+  const sentKeys = [
+    ...Object.keys(updateFields),
+    ...(needsCreatedAtBackfill ? ['createdAt'] : []),
+    'updatedAt',
+  ];
+  return `updatePayload(keys=${sentKeys.length}:[${sentKeys.join(',')}], uid="${actorUid || ''}", existingAuthor="${String(existingData.authorId ?? '')}", hasCreatedAt=${Boolean(existingData.createdAt)}, existingSubj="${String(existingData.subjectId ?? '')}", existingRombel="${String(existingData.rombel ?? '')}", existingSem="${String(existingData.semester ?? '')}")`;
 }
 
 async function diagnoseGradePermissionDenial(
@@ -2028,6 +2042,7 @@ async function diagnoseGradePermissionDenial(
   actorUid: string,
   gradeId?: string,
   payloadSummary?: string,
+  gradeForUpdateDiff?: StudentSubjectGrade,
 ): Promise<string> {
   try {
     const cleanSubjectId = sanitizeSubjectId(subjectId);
@@ -2051,15 +2066,30 @@ async function diagnoseGradePermissionDenial(
       gradeId ? getDoc(doc(db, 'schools', schoolId, 'grades', gradeId)).catch(() => null) : Promise.resolve(null),
     ]);
 
+    let effectiveSummary = payloadSummary;
     if (gradeSnap && gradeSnap.exists()) {
-      const gData = gradeSnap.data();
-      const docSubjectId = typeof gData.subjectId === 'string' ? gData.subjectId : '';
-      const docRombel = typeof gData.rombel === 'string' ? gData.rombel : '';
+      const gData = gradeSnap.data() as Record<string, unknown>;
+      const docSubjectId = typeof gData.subjectId === 'string' ? gData.subjectId.trim() : '';
+      const docRombel = typeof gData.rombel === 'string' ? gData.rombel.trim() : '';
       if (docSubjectId && docSubjectId !== cleanSubjectId) {
         return `Dokumen nilai di server memiliki subjectId="${docSubjectId}" (berbeda dari "${cleanSubjectId}").`;
       }
       if (docRombel && docRombel !== rombel) {
         return `Dokumen nilai di server memiliki rombel="${docRombel}" (berbeda dari "${rombel}").`;
+      }
+      if (gradeForUpdateDiff) {
+        const built = buildSubjectGradeCloudFields(gradeForUpdateDiff, actorUid);
+        const { updateFields, needsCreatedAtBackfill } = buildSubjectGradeUpdatePayload(
+          gData,
+          built.createIdentityFields,
+          built.mutableFields,
+        );
+        effectiveSummary = describeUpdatePayloadSummary(
+          gData,
+          updateFields,
+          needsCreatedAtBackfill,
+          actorUid,
+        );
       }
     }
 
@@ -2079,7 +2109,7 @@ async function diagnoseGradePermissionDenial(
 
     const isAuthor = Boolean(subjectAuthor && subjectAuthor === actorUid);
     if (isAuthor) {
-      const extra = payloadSummary ? ` [${payloadSummary}]` : '';
+      const extra = effectiveSummary ? ` [${effectiveSummary}]` : '';
       return `Data mapel "${cleanSubjectId}" di server sudah cocok (authorId="${subjectAuthor}", rombel "${rombel}"), namun aturan Firestore server menolak tulis${extra}.`;
     }
 
@@ -2103,7 +2133,8 @@ async function diagnoseGradePermissionDenial(
       return `Penugasan guru di server membatasi rombel ke [${assignedRombels.join(', ')}], tidak termasuk "${rombel}".`;
     }
 
-    return `Penugasan mapel "${cleanSubjectId}" & rombel "${rombel}" di server sudah cocok, namun aturan Firestore server menolak tulis.`;
+    const extra = effectiveSummary ? ` [${effectiveSummary}]` : '';
+    return `Penugasan mapel "${cleanSubjectId}" & rombel "${rombel}" di server sudah cocok, namun aturan Firestore server menolak tulis${extra}.`;
   } catch {
     return '';
   }
@@ -2217,6 +2248,7 @@ export async function saveCloudGrade(
           createIdentityFields.rombel,
           actorUid,
           gradeId,
+          describeUpdatePayloadSummary(existingData, updateFields, needsCreatedAtBackfill, actorUid),
         );
         if (hint) {
           const msg = error instanceof Error ? error.message : String(error);
@@ -2289,6 +2321,7 @@ export async function saveCloudGradesBatch(
     let diagnosticHint = '';
     if (isPermissionDeniedFailure(firstFailure.error || failures[0].error)) {
       const firstBuilt = buildSubjectGradeCloudFields(failures[0].grade, actorUid);
+      const isUpdateFailure = firstFailure.operationType === OperationType.UPDATE;
       diagnosticHint = await diagnoseGradePermissionDenial(
         schoolId,
         failures[0].grade.subjectId,
@@ -2296,6 +2329,7 @@ export async function saveCloudGradesBatch(
         actorUid,
         failures[0].gradeId,
         describeCreatePayloadSummary(firstBuilt.createIdentityFields, firstBuilt.mutableFields, actorUid),
+        isUpdateFailure ? failures[0].grade : undefined,
       );
     }
 

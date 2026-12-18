@@ -1245,3 +1245,43 @@ test('buildSubjectGradeUpdatePayload backfills missing legacy identity/audit fie
   assert.equal(updateFields.tp1, 84);
   assert.equal(updateFields.kktpScores, null);
 });
+
+test('buildSubjectGradeUpdatePayload repairs null or empty legacy identity and createdAt fields', async () => {
+  const {
+    buildSubjectGradeCloudFields,
+    buildSubjectGradeUpdatePayload,
+    createEmptyGrade,
+  } = await import('./grading');
+
+  const record = createEmptyGrade('6C_252605099', '6C', 'mapel_1_mxinpim3_fa7gn0', '1');
+  record.formative.tp1 = 90;
+
+  const { createIdentityFields, mutableFields } = buildSubjectGradeCloudFields(
+    record,
+    'IrmPi3m49caudBKk8w5doZ7tFiE3',
+  );
+
+  const brokenLegacyDoc: Record<string, unknown> = {
+    studentId: '',
+    rombel: null,
+    subjectId: '',
+    semester: null,
+    authorId: '',
+    createdAt: null,
+    tp1: 75,
+  };
+
+  const { updateFields, needsCreatedAtBackfill } = buildSubjectGradeUpdatePayload(
+    brokenLegacyDoc,
+    createIdentityFields,
+    mutableFields,
+  );
+
+  assert.equal(needsCreatedAtBackfill, true);
+  assert.equal(updateFields.studentId, '6C_252605099');
+  assert.equal(updateFields.rombel, '6C');
+  assert.equal(updateFields.subjectId, 'mapel_1_mxinpim3_fa7gn0');
+  assert.equal(updateFields.semester, '1');
+  assert.equal(updateFields.authorId, 'IrmPi3m49caudBKk8w5doZ7tFiE3');
+  assert.equal(updateFields.tp1, 90);
+});

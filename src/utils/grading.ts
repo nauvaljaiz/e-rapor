@@ -1021,6 +1021,12 @@ function areCloudFieldValuesEqual(a: unknown, b: unknown): boolean {
   }
 }
 
+function isMissingLegacyStringField(data: Record<string, unknown>, key: string): boolean {
+  if (!(key in data)) return true;
+  const val = data[key];
+  return val === null || val === undefined || (typeof val === 'string' && val.trim() === '');
+}
+
 export function buildSubjectGradeUpdatePayload(
   existingData: Record<string, unknown>,
   createIdentityFields: {
@@ -1037,20 +1043,20 @@ export function buildSubjectGradeUpdatePayload(
 } {
   const updateFields: Record<string, unknown> = {};
 
-  // Backfill legacy docs only when the identity/audit key is completely absent
-  if (!('studentId' in existingData)) {
+  // Backfill legacy docs when the identity/audit key is absent, null, or empty string
+  if (isMissingLegacyStringField(existingData, 'studentId')) {
     updateFields.studentId = createIdentityFields.studentId;
   }
-  if (!('rombel' in existingData)) {
+  if (isMissingLegacyStringField(existingData, 'rombel')) {
     updateFields.rombel = createIdentityFields.rombel;
   }
-  if (!('subjectId' in existingData)) {
+  if (isMissingLegacyStringField(existingData, 'subjectId')) {
     updateFields.subjectId = createIdentityFields.subjectId;
   }
-  if (!('semester' in existingData)) {
+  if (isMissingLegacyStringField(existingData, 'semester')) {
     updateFields.semester = createIdentityFields.semester;
   }
-  if (!('authorId' in existingData)) {
+  if (isMissingLegacyStringField(existingData, 'authorId')) {
     updateFields.authorId = createIdentityFields.authorId;
   }
 
@@ -1082,7 +1088,8 @@ export function buildSubjectGradeUpdatePayload(
 
   return {
     updateFields,
-    needsCreatedAtBackfill: !('createdAt' in existingData),
+    needsCreatedAtBackfill:
+      !('createdAt' in existingData) || existingData.createdAt === null || existingData.createdAt === undefined,
   };
 }
 
