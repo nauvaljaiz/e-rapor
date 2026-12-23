@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Bell,
   BookOpen,
-  Calendar,
   CalendarDays,
   Check,
   ChevronLeft,
@@ -13,7 +12,6 @@ import {
   MapPin,
   Printer,
   Send,
-  X,
 } from 'lucide-react';
 import type {
   AssignmentLearningPlan,
@@ -34,9 +32,13 @@ import {
   BTN_SECONDARY,
   EmptyState,
   FormField,
-  INPUT_CLS,
+  Modal,
+  SectionCard,
+  SELECT_CLS,
   StatStrip,
   StatusBadge,
+  TEXTAREA_CLS,
+  ToolbarBar,
 } from '../../shared/components';
 import {
   buildTeacherPersonalScheduleView,
@@ -109,7 +111,7 @@ function addDaysToIso(iso: string, delta: number): string {
 function getIsoDateForWeekdayInWeek(anchorIso: string, targetDay: TimetableDay): string {
   const [y, m, d] = anchorIso.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
-  const jsDay = dt.getDay(); // 0=Sun..6=Sat
+  const jsDay = dt.getDay();
   const isoDay = jsDay === 0 ? 7 : jsDay;
   return addDaysToIso(anchorIso, targetDay - isoDay);
 }
@@ -118,7 +120,7 @@ function getWeekdayFromIso(iso: string): TimetableDay {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
   const jsDay = dt.getDay();
-  if (jsDay === 0) return 1; // Sunday defaults to Monday view
+  if (jsDay === 0) return 1;
   return jsDay as TimetableDay;
 }
 
@@ -146,10 +148,12 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
 }) => {
   const todayIso = getTodayLocalIsoDate();
   const [selectedDateIso, setSelectedDateIso] = useState<string>(todayIso);
-  const [viewMode, setViewMode] = useState<'weekly' | 'daily' | 'requests'>('weekly');
+  // Default to Daily Agenda on mobile viewports, Weekly Grid on desktop/tablet
+  const [viewMode, setViewMode] = useState<'weekly' | 'daily' | 'requests'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'daily' : 'weekly',
+  );
   const [selectedDetail, setSelectedDetail] = useState<SelectedSlotDetail | null>(null);
 
-  // Change request form state inside detail modal
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [reqType, setReqType] = useState<ScheduleRequestType>('reschedule');
   const [reqProposedDay, setReqProposedDay] = useState<TimetableDay>(1);
@@ -163,7 +167,6 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
   const rooms = useMemo(() => getEffectiveRooms(config, rombels), [config, rombels]);
   const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
 
-  // If unpublished, pass empty cells to view builder so unpublished drafts never leak as official
   const teacherVisibleConfig = useMemo<SchoolTimetableConfig>(
     () => (isPublished ? config : { ...config, cells: {} }),
     [config, isPublished],
@@ -192,7 +195,6 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
     fallbackSchedules,
   ]);
 
-  // Extended teacher summary KPIs
   const summaryStats = useMemo(() => {
     const activeDaysSet = new Set<TimetableDay>();
     const rombelSet = new Set<RombelId>();
@@ -247,7 +249,6 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [changeRequests, currentUserUid],
   );
-
   const mySubstitutions = useMemo(
     () =>
       (config.substitutions || []).filter(
@@ -257,7 +258,6 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
     [config.substitutions, currentUserUid],
   );
 
-  // Resolve matching assignment + TP/KKTP learning plan for clicked slot detail
   const detailAssignment = useMemo(() => {
     if (!selectedDetail) return null;
     return (
@@ -333,7 +333,7 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
           : {}),
         reason: reqReason.trim(),
       });
-      notifySuccess('Permintaan perubahan jadwal berhasil dikirim ke Operator/Admin Sekolah.');
+      notifySuccess('Permintaan perubahan jadwal berhasil dikirim ke Operator/Admin.');
       setShowRequestForm(false);
       setSelectedDetail(null);
     } catch (err) {
@@ -368,6 +368,7 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
         const cellKey = buildTimetableCellKey(selectedDay, r.periodNo, r.rombel!);
         const cell = teacherVisibleConfig.cells[cellKey];
         const room = cell ? resolveCellRoom(cell, r.rombel!, rooms) : null;
+        const time = resolveCellTimeRange(teacherVisibleConfig, selectedDay, r.periodNo, cell);
         const adjustments = findDateSlotAdjustments({
           config,
           isoDate: selectedDateIso,
@@ -378,97 +379,39 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
         return {
           ...r,
           cellKey,
+          durationMinutes: time.durationMinutes,
           roomName: cell?.roomName || room?.name || `Ruang Kelas ${r.rombel}`,
           substitution: adjustments.substitution,
           cancellation: adjustments.cancellation,
         };
       });
-  }, [personal.byDay, selectedDay, teacherVisibleConfig.cells, rooms, config, selectedDateIso]);
+  }, [personal.byDay, selectedDay, teacherVisibleConfig, rooms, config, selectedDateIso]);
+
+  const badgeAlertCount =
+    unreadNotifCount + myRequests.filter((r) => r.status === 'pending').length;
 
   return (
-    <AnimatedSection className="space-y-4">
-      {/* Publication Status & Quick Toolbar */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 print:hidden">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setViewMode('weekly')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-              viewMode === 'weekly'
-                ? 'bg-sky-800 border-sky-800 text-white'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Jadwal Mingguan
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('daily')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-              viewMode === 'daily'
-                ? 'bg-sky-800 border-sky-800 text-white'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Agenda Harian
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('requests')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-              viewMode === 'requests'
-                ? 'bg-sky-800 border-sky-800 text-white'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Bell className="w-3.5 h-3.5" />
-            <span>Notifikasi &amp; Usulan</span>
-            {(unreadNotifCount > 0 || myRequests.some((r) => r.status === 'pending')) && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px]">
-                {unreadNotifCount + myRequests.filter((r) => r.status === 'pending').length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone={isPublished ? 'emerald' : 'amber'}>
-            {TIMETABLE_STATUS_LABELS[pubStatus]}
-            {config.version ? ` · v${config.version}` : ''}
-          </StatusBadge>
-          <button type="button" onClick={handleDownloadMyCsv} className={BTN_SECONDARY}>
-            <Download className="w-3.5 h-3.5" />
-            <span>CSV</span>
-          </button>
-          <button type="button" onClick={onExportExcel} className={BTN_SECONDARY}>
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Excel</span>
-          </button>
-          <button type="button" onClick={onPrint} className={BTN_PRIMARY}>
-            <Printer className="w-3.5 h-3.5" />
-            <span>Cetak Jadwal</span>
-          </button>
-        </div>
-      </div>
-
+    <AnimatedSection className="space-y-5">
+      {/* Clean Notice when Draft / Unpublished */}
       {!isPublished && (
-        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 print:hidden">
-          <strong>Status Jadwal: {TIMETABLE_STATUS_LABELS[pubStatus]}.</strong> Matriks jadwal resmi untuk TA{' '}
-          {config.academicYear} Semester {config.semester} belum dipublikasikan oleh Operator/Admin Sekolah.
+        <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 px-4 py-3 text-xs text-amber-900 print:hidden">
+          Jadwal resmi TA {config.academicYear} Semester {config.semester} masih berstatus{' '}
+          <strong>{TIMETABLE_STATUS_LABELS[pubStatus]}</strong>.
           {personal.totalScheduledJp > 0
-            ? ' Menampilkan jadwal mengajar tersinkron yang sudah aktif.'
-            : ''}
+            ? ' Menampilkan jadwal tersinkron yang sudah aktif.'
+            : ' Anda akan menerima notifikasi begitu Operator mempublikasikan jadwal.'}
         </div>
       )}
 
-      {/* Teacher Summary KPIs */}
+      {/* Simple Summary Strip */}
       <StatStrip
         columns={4}
         items={[
           {
             label: 'Total Jam Mengajar',
-            value: `${summaryStats.totalJp} JP / pekan`,
-            hint: `${summaryStats.totalSessions} sesi pembelajaran terjadwal`,
+            value: `${summaryStats.totalJp} JP`,
+            hint: `${summaryStats.totalSessions} sesi per pekan`,
+            tone: 'sky',
           },
           {
             label: 'Mapel & Rombel',
@@ -476,41 +419,95 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
             hint: `TA ${config.academicYear} · Sem ${config.semester}`,
           },
           {
-            label: 'Hari Aktif Mengajar',
+            label: 'Hari Mengajar',
             value: summaryStats.activeDayLabels,
-            hint: 'Klik blok jadwal untuk detail & TP/KKTP',
+            hint: 'Hari aktif pekan ini',
           },
           {
-            label: 'Rentang Jam Mengajar',
+            label: 'Rentang Waktu',
             value: summaryStats.timeWindow,
             hint: config.publishedAt
-              ? `Diperbarui ${new Date(config.publishedAt).toLocaleDateString('id-ID')}`
-              : 'Menunggu publikasi terbaru',
+              ? `Terbit ${new Date(config.publishedAt).toLocaleDateString('id-ID')}`
+              : TIMETABLE_STATUS_LABELS[pubStatus],
           },
         ]}
       />
 
+      {/* Unified Toolbar */}
+      <ToolbarBar className="print:hidden">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-lg">
+          <button
+            type="button"
+            onClick={() => setViewMode('weekly')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              viewMode === 'weekly'
+                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Mingguan
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('daily')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              viewMode === 'daily'
+                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Agenda Harian
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('requests')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              viewMode === 'requests'
+                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Notifikasi &amp; Usulan</span>
+            {badgeAlertCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold tabular-nums">
+                {badgeAlertCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={handleDownloadMyCsv} className={BTN_SECONDARY}>
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
+          <button type="button" onClick={onExportExcel} className={BTN_SECONDARY}>
+            <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Excel</span>
+          </button>
+          <button type="button" onClick={onPrint} className={BTN_PRIMARY}>
+            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Cetak</span>
+          </button>
+        </div>
+      </ToolbarBar>
+
       {/* VIEW 1: WEEKLY TIMETABLE GRID */}
       {viewMode === 'weekly' && (
-        <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Jadwal Mingguan · {currentUserName}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Klik blok mata pelajaran untuk melihat detail sesi, TP/KKTP, absensi mapel, atau mengajukan perubahan jadwal.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs">
+        <SectionCard
+          title="Jadwal Mingguan"
+          description="Klik blok pembelajaran untuk membuka detail sesi, TP/KKTP, absensi, atau mengajukan perubahan."
+          actions={
+            <div className="flex items-center gap-1.5 print:hidden">
               <button
                 type="button"
                 onClick={() => setSelectedDateIso((prev) => addDaysToIso(prev, -7))}
                 className={BTN_SECONDARY}
                 title="Minggu Sebelumnya"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Minggu Lalu</span>
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Lalu</span>
               </button>
               <button
                 type="button"
@@ -525,37 +522,40 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                 className={BTN_SECONDARY}
                 title="Minggu Berikutnya"
               >
-                <span>Minggu Depan</span>
-                <ChevronRight className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Depan</span>
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
-          </div>
-
+          }
+          noPadding
+        >
           {personal.totalScheduledJp === 0 ? (
-            <EmptyState
-              title="Belum Ada Jadwal Mengajar Diterbitkan"
-              description={
-                isPublished
-                  ? 'Belum ada sesi pembelajaran yang ditetapkan untuk akun Anda pada periode ini. Hubungi Operator/Admin Sekolah.'
-                  : 'Jadwal sekolah untuk periode ini masih berstatus draft dan belum dipublikasikan oleh Operator/Admin Sekolah.'
-              }
-              action={
-                <button
-                  type="button"
-                  onClick={() => onOpenMySubjects()}
-                  className={BTN_SECONDARY}
-                >
-                  Buka Mata Pelajaran Saya
-                </button>
-              }
-            />
+            <div className="p-6">
+              <EmptyState
+                title="Belum Ada Jadwal Mengajar"
+                description={
+                  isPublished
+                    ? 'Belum ada sesi pembelajaran yang diterbitkan untuk akun Anda pada periode ini.'
+                    : 'Jadwal sekolah untuk periode ini belum dipublikasikan oleh Operator/Admin.'
+                }
+                action={
+                  <button
+                    type="button"
+                    onClick={() => onOpenMySubjects()}
+                    className={BTN_SECONDARY}
+                  >
+                    Buka Mata Pelajaran Saya
+                  </button>
+                }
+              />
+            </div>
           ) : (
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-700">
+                <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-600">
                   <tr>
-                    <th className="px-3 py-2.5 text-left font-semibold w-28 border-r border-slate-200">
-                      Jam / Waktu
+                    <th className="px-3.5 py-2.5 text-left font-medium w-28 border-r border-slate-200/80">
+                      Waktu
                     </th>
                     {config.activeDays.map((day) => {
                       const colDate = getIsoDateForWeekdayInWeek(selectedDateIso, day);
@@ -563,12 +563,19 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                       return (
                         <th
                           key={day}
-                          className={`px-2.5 py-2.5 text-left font-semibold border-r last:border-r-0 border-slate-200 min-w-[140px] ${
-                            isToday ? 'bg-sky-50/80 text-sky-900' : ''
+                          className={`px-3 py-2.5 text-left font-medium border-r last:border-r-0 border-slate-200/80 min-w-[144px] ${
+                            isToday ? 'bg-sky-50/90 text-sky-900' : ''
                           }`}
                         >
-                          <div>{getTimetableDayLabel(day)}</div>
-                          <div className="text-[10px] font-mono font-normal text-slate-500">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span>{getTimetableDayLabel(day)}</span>
+                            {isToday && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
+                                Hari Ini
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono font-normal text-slate-400 mt-0.5 tabular-nums">
                             {colDate}
                           </div>
                         </th>
@@ -580,23 +587,23 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                   {config.periods.map((period) => {
                     if (period.isBreak) {
                       return (
-                        <tr key={`break_${period.periodNo}`} className="bg-amber-50/50">
-                          <td className="px-3 py-1.5 font-mono text-[11px] text-amber-900 border-r border-slate-200 whitespace-nowrap">
+                        <tr key={`break_${period.periodNo}`} className="bg-slate-50/80">
+                          <td className="px-3.5 py-1.5 font-mono text-[11px] text-slate-500 border-r border-slate-200/80 whitespace-nowrap tabular-nums">
                             {period.startTime}–{period.endTime}
                           </td>
                           <td
                             colSpan={config.activeDays.length}
-                            className="px-3 py-1.5 text-center text-[11px] font-semibold text-amber-800 tracking-wide"
+                            className="px-3 py-1.5 text-center text-[10px] font-semibold uppercase tracking-wider text-slate-500"
                           >
-                            {period.label || 'ISTIRAHAT'}
+                            {period.label || 'Istirahat'}
                           </td>
                         </tr>
                       );
                     }
                     return (
-                      <tr key={period.periodNo} className="hover:bg-slate-50/40">
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-600 border-r border-slate-200 whitespace-nowrap align-top">
-                          <div className="font-semibold text-slate-800">Jam {period.periodNo}</div>
+                      <tr key={period.periodNo}>
+                        <td className="px-3.5 py-2.5 font-mono text-[11px] text-slate-500 border-r border-slate-200/80 whitespace-nowrap align-top tabular-nums">
+                          <div className="font-semibold text-slate-700">Jam {period.periodNo}</div>
                           <div>
                             {period.startTime}–{period.endTime}
                           </div>
@@ -610,7 +617,7 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                             return (
                               <td
                                 key={`${day}_${period.periodNo}`}
-                                className="px-2 py-2 text-center text-slate-300 border-r last:border-r-0 border-slate-100"
+                                className="px-2 py-2 text-center text-slate-200 border-r last:border-r-0 border-slate-100"
                               >
                                 —
                               </td>
@@ -643,33 +650,33 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                                     isoDate: colDate,
                                   })
                                 }
-                                className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                                className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
                                   adj.cancellation
-                                    ? 'bg-rose-50 border-rose-200 text-rose-900 line-through'
+                                    ? 'bg-rose-50/80 border-rose-200 text-rose-900 line-through'
                                     : adj.substitution
-                                      ? 'bg-amber-50 border-amber-300 text-amber-950'
-                                      : 'bg-sky-50/70 border-sky-200/90 hover:bg-sky-100/70 text-slate-900'
+                                      ? 'bg-amber-50/80 border-amber-200 text-amber-950'
+                                      : 'bg-sky-50/60 border-sky-200/80 hover:bg-sky-100/70 hover:border-sky-300 text-slate-900'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="font-semibold text-sky-900 text-[11px]">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="text-[11px] font-semibold text-sky-900">
                                     Kelas {slot.rombel}
                                   </span>
                                   {adj.cancellation ? (
-                                    <span className="text-[9px] font-bold px-1 rounded bg-rose-600 text-white">
-                                      BATAL
+                                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
+                                      Batal
                                     </span>
                                   ) : adj.substitution ? (
-                                    <span className="text-[9px] font-bold px-1 rounded bg-amber-600 text-white">
-                                      PENGGANTI
+                                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                      Pengganti
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className="text-xs font-medium text-slate-900 truncate mt-0.5">
+                                <div className="text-xs font-medium text-slate-900 truncate mt-1">
                                   {slot.subjectName}
                                 </div>
                                 <div className="text-[10px] text-slate-500 truncate mt-0.5">
-                                  {cell?.roomName || room?.code || `R-${slot.rombel}`}
+                                  {cell?.roomName || room?.code || `Ruang ${slot.rombel}`}
                                 </div>
                               </button>
                             </td>
@@ -684,7 +691,7 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
           )}
 
           {/* Print Signature Block */}
-          <div className="hidden print:flex justify-end pt-6 text-xs text-slate-800">
+          <div className="hidden print:flex justify-end p-6 text-xs text-slate-800">
             <div className="w-64 space-y-12">
               <div>
                 <p>
@@ -694,42 +701,35 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                 <p className="font-medium">Kepala {school.schoolName}</p>
               </div>
               <div>
-                <p className="font-semibold underline">{school.headmasterName || '................'}</p>
+                <p className="font-semibold underline">
+                  {school.headmasterName || '................'}
+                </p>
                 <p className="font-mono text-[11px]">NIP. {school.headmasterNip || '-'}</p>
               </div>
             </div>
           </div>
-        </div>
+        </SectionCard>
       )}
 
-      {/* VIEW 2: DAILY AGENDA VIEW (Ideal for Mobile & Daily Teaching Flow) */}
+      {/* VIEW 2: DAILY AGENDA (Timeline Layout — Ideal for Mobile) */}
       {viewMode === 'daily' && (
-        <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-sky-800" />
-                <span>
-                  Agenda Harian · {getTimetableDayLabel(selectedDay)} ({selectedDateIso})
-                </span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Urutan pembelajaran harian beserta ruangan, status pengganti/pembatalan, dan akses cepat absensi.
-              </p>
-            </div>
+        <SectionCard
+          title={`Agenda ${getTimetableDayLabel(selectedDay)}`}
+          description={`Tanggal ${selectedDateIso} — tersusun sesuai urutan jam pelajaran.`}
+          actions={
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setSelectedDateIso((p) => addDaysToIso(p, -1))}
                 className={BTN_SECONDARY}
+                aria-label="Hari sebelumnya"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Kemarin</span>
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedDateIso(todayIso)}
-                className={BTN_PRIMARY}
+                className={BTN_SECONDARY}
               >
                 Hari Ini
               </button>
@@ -737,9 +737,9 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                 type="button"
                 onClick={() => setSelectedDateIso((p) => addDaysToIso(p, 1))}
                 className={BTN_SECONDARY}
+                aria-label="Hari berikutnya"
               >
-                <span>Besok</span>
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
               <input
                 type="date"
@@ -749,54 +749,65 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                 className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
               />
             </div>
-          </div>
-
+          }
+        >
           {dailyAgendaRows.length === 0 ? (
             <EmptyState
-              title={`Tidak Ada Jadwal Mengajar pada ${getTimetableDayLabel(selectedDay)}`}
-              description="Pilih hari atau tanggal lain untuk melihat agenda mengajar Anda."
+              title={`Tidak Ada Jadwal ${getTimetableDayLabel(selectedDay)}`}
+              description="Pilih tanggal atau hari lain untuk melihat agenda mengajar Anda."
             />
           ) : (
-            <div className="space-y-2.5">
+            <div className="divide-y divide-slate-100 -my-1">
               {dailyAgendaRows.map((row) => (
                 <div
                   key={row.cellKey}
-                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    row.cancellation
-                      ? 'bg-rose-50/60 border-rose-200'
-                      : row.substitution
-                        ? 'bg-amber-50/60 border-amber-200'
-                        : 'bg-slate-50/50 border-slate-200/80'
-                  }`}
+                  className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5"
                 >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono font-semibold text-sky-900 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
-                        Jam {row.periodNo} · {row.timeRange}
+                  {/* Time Column */}
+                  <div className="sm:w-28 shrink-0 flex sm:flex-col items-baseline sm:items-start gap-2 sm:gap-0.5">
+                    <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                      {row.timeRange}
+                    </span>
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      Jam {row.periodNo} · {row.durationMinutes} mnt
+                    </span>
+                  </div>
+
+                  {/* Detail Block */}
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`text-sm font-semibold ${
+                          row.cancellation
+                            ? 'text-rose-800 line-through'
+                            : 'text-slate-900'
+                        }`}
+                      >
+                        {row.subjectName}
                       </span>
                       <StatusBadge tone="sky">Kelas {row.rombel}</StatusBadge>
-                      <span className="inline-flex items-center gap-1 text-slate-600">
-                        <MapPin className="w-3 h-3" />
-                        {row.roomName}
-                      </span>
                       {row.cancellation && <StatusBadge tone="rose">Dibatalkan</StatusBadge>}
                       {row.substitution && (
                         <StatusBadge tone="amber">
-                          Digantikan: {row.substitution.substituteTeacherName}
+                          Pengganti: {row.substitution.substituteTeacherName}
                         </StatusBadge>
                       )}
                     </div>
-                    <div className="text-sm font-semibold text-slate-900">{row.subjectName}</div>
-                    {row.cancellation && (
-                      <p className="text-xs text-rose-800">Alasan: {row.cancellation.reason}</p>
-                    )}
-                    {row.substitution && (
-                      <p className="text-xs text-amber-900">
-                        Catatan Pengganti: {row.substitution.reason}
-                      </p>
-                    )}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3" aria-hidden="true" />
+                        {row.roomName}
+                      </span>
+                      {row.cancellation && (
+                        <span className="text-rose-700">Alasan: {row.cancellation.reason}</span>
+                      )}
+                      {row.substitution && (
+                        <span className="text-amber-800">Alasan: {row.substitution.reason}</span>
+                      )}
+                    </div>
                   </div>
 
+                  {/* Actions */}
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
@@ -812,53 +823,51 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                       }
                       className={BTN_SECONDARY}
                     >
-                      Detail &amp; TP/KKTP
+                      Detail
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenClassAttendance(row.rombel!)}
                       className={BTN_PRIMARY}
                     >
-                      Absensi Mapel
+                      Absensi
                     </button>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </SectionCard>
       )}
 
-      {/* VIEW 3: NOTIFICATIONS, MY REQUESTS & SUBSTITUTION HISTORY */}
+      {/* VIEW 3: NOTIFICATIONS & REQUESTS */}
       {viewMode === 'requests' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Personal Notifications */}
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                <Bell className="w-4 h-4 text-sky-800" />
-                <span>Notifikasi Jadwal Saya</span>
-              </h3>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <SectionCard
+            title="Notifikasi Jadwal"
+            description="Pemberitahuan publikasi, perubahan jam/ruangan, dan keputusan usulan."
+            actions={
               <StatusBadge tone={unreadNotifCount > 0 ? 'amber' : 'neutral'}>
                 {unreadNotifCount} Belum Dibaca
               </StatusBadge>
-            </div>
+            }
+          >
             {myNotifications.length === 0 ? (
               <EmptyState
-                title="Belum Ada Notifikasi Jadwal"
-                description="Pemberitahuan publikasi jadwal, perubahan jam/ruangan, guru pengganti, dan keputusan permintaan Anda akan tampil di sini."
+                title="Belum Ada Notifikasi"
+                description="Semua pemberitahuan jadwal Anda akan muncul di sini."
               />
             ) : (
-              <div className="space-y-2 max-h-96 overflow-y-auto">
+              <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
                 {myNotifications.map((n) => {
                   const isRead = n.readByUids.includes(currentUserUid);
                   return (
                     <div
                       key={n.id}
-                      className={`p-3 rounded-lg border text-xs space-y-1 ${
+                      className={`p-3.5 rounded-xl border text-xs space-y-1 ${
                         isRead
                           ? 'bg-white border-slate-200/70'
-                          : 'bg-sky-50/70 border-sky-200'
+                          : 'bg-sky-50/60 border-sky-200'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -867,15 +876,15 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                           <button
                             type="button"
                             onClick={() => void onMarkNotificationRead(n)}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 hover:underline shrink-0"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline shrink-0 cursor-pointer"
                           >
-                            <Check className="w-3 h-3" />
-                            Tandai dibaca
+                            <Check className="w-3 h-3" aria-hidden="true" />
+                            Dibaca
                           </button>
                         )}
                       </div>
-                      <p className="text-slate-700 leading-relaxed">{n.message}</p>
-                      <div className="text-[10px] font-mono text-slate-400">
+                      <p className="text-slate-600 leading-relaxed">{n.message}</p>
+                      <div className="text-[10px] font-mono text-slate-400 tabular-nums">
                         {new Date(n.createdAt).toLocaleString('id-ID')}
                       </div>
                     </div>
@@ -883,33 +892,28 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                 })}
               </div>
             )}
-          </div>
+          </SectionCard>
 
-          {/* My Change Requests & Substitution History */}
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Permintaan Perubahan Jadwal Saya
-                </h3>
-                <span className="text-[11px] text-slate-500">
-                  Klik sesi di Jadwal Mingguan untuk mengajukan
-                </span>
-              </div>
+          <SectionCard
+            title="Permintaan Perubahan Saya"
+            description="Klik blok pembelajaran pada tab Mingguan untuk mengajukan perubahan."
+          >
+            <div className="space-y-3">
               {myRequests.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-lg">
-                  Anda belum mengajukan permintaan perubahan jadwal.
-                </p>
+                <EmptyState
+                  title="Belum Ada Permintaan"
+                  description="Anda belum mengajukan perubahan, tukar jadwal, atau ganti ruangan."
+                />
               ) : (
-                <div className="space-y-2 max-h-64 overflow-y-auto">
+                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                   {myRequests.map((req) => (
                     <div
                       key={req.id}
-                      className="p-3 rounded-lg border border-slate-200 text-xs space-y-1.5"
+                      className="p-3.5 rounded-xl border border-slate-200/80 text-xs space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-900">
-                          {subjectMap.get(req.subjectId)?.name || req.subjectId} · Kelas{' '}
+                          {subjectMap.get(req.subjectId)?.name || req.subjectId} ·{' '}
                           {req.sourceRombel}
                         </span>
                         <StatusBadge
@@ -935,21 +939,21 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                       <p className="text-slate-600">
                         {getTimetableDayLabel(req.sourceDay)} Jam {req.sourcePeriodNo}
                         {req.proposedDay
-                          ? ` → Usulan ${getTimetableDayLabel(req.proposedDay)} Jam ${req.proposedPeriodNo || req.sourcePeriodNo}`
+                          ? ` → ${getTimetableDayLabel(req.proposedDay)} Jam ${req.proposedPeriodNo || req.sourcePeriodNo}`
                           : ''}
                         {req.proposedRoomName ? ` · Ruang ${req.proposedRoomName}` : ''}
                       </p>
-                      <p className="text-slate-700">Alasan: {req.reason}</p>
+                      <p className="text-slate-700">{req.reason}</p>
                       {req.reviewNote && (
-                        <p className="text-[11px] text-sky-900 bg-sky-50 rounded px-2 py-1">
-                          Keputusan ({req.reviewedByName || 'Admin'}): {req.reviewNote}
+                        <p className="text-[11px] text-sky-900 bg-sky-50 rounded-lg px-2.5 py-1.5">
+                          Catatan ({req.reviewedByName || 'Admin'}): {req.reviewNote}
                         </p>
                       )}
                       {req.status === 'pending' && (
                         <button
                           type="button"
                           onClick={() => void onCancelChangeRequest(req)}
-                          className="text-[11px] font-semibold text-rose-700 hover:underline"
+                          className="text-[11px] font-medium text-rose-700 hover:underline cursor-pointer"
                         >
                           Batalkan Permintaan
                         </button>
@@ -958,264 +962,248 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                   ))}
                 </div>
               )}
-            </div>
 
-            {mySubstitutions.length > 0 && (
-              <div className="space-y-2 pt-3 border-t border-slate-100">
-                <h4 className="text-xs font-semibold text-slate-800">
-                  Riwayat Guru Pengganti Terkait Saya
-                </h4>
-                {mySubstitutions.map((s) => (
-                  <div
-                    key={s.id}
-                    className="p-2.5 rounded-lg bg-amber-50/60 border border-amber-200/80 text-xs"
-                  >
-                    <div className="font-semibold text-slate-900">
-                      {s.date} · Jam {s.periodNo} · Kelas {s.rombel} (
-                      {subjectMap.get(s.subjectId)?.name || s.subjectId})
+              {mySubstitutions.length > 0 && (
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <h4 className="text-xs font-semibold text-slate-800">
+                    Riwayat Guru Pengganti
+                  </h4>
+                  {mySubstitutions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="p-3 rounded-xl bg-amber-50/50 border border-amber-200/80 text-xs"
+                    >
+                      <div className="font-semibold text-slate-900">
+                        {s.date} · Jam {s.periodNo} · Kelas {s.rombel} (
+                        {subjectMap.get(s.subjectId)?.name || s.subjectId})
+                      </div>
+                      <p className="text-slate-700 mt-0.5">
+                        {s.substituteTeacherUid === currentUserUid
+                          ? `Menggantikan ${s.originalTeacherName}`
+                          : `Digantikan oleh ${s.substituteTeacherName}`}{' '}
+                        — {s.reason}
+                      </p>
                     </div>
-                    <p className="text-slate-700 mt-0.5">
-                      {s.substituteTeacherUid === currentUserUid
-                        ? `Anda bertugas menggantikan ${s.originalTeacherName}`
-                        : `Digantikan oleh ${s.substituteTeacherName}`}{' '}
-                      — {s.reason}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </SectionCard>
         </div>
       )}
 
-      {/* SESSION DETAIL MODAL (TP/KKTP + Quick Actions + Request Change) */}
-      {selectedDetail && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4 print:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Detail Sesi Pembelajaran"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">
-                  {selectedDetail.subjectName} · Kelas {selectedDetail.rombel}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {getTimetableDayLabel(selectedDetail.day)} · Jam ke-{selectedDetail.periodNo} (
-                  {selectedDetail.startTime}–{selectedDetail.endTime})
-                </p>
+      {/* SESSION DETAIL MODAL (Uses Global Shared Modal Component) */}
+      <Modal
+        open={Boolean(selectedDetail)}
+        onClose={() => setSelectedDetail(null)}
+        size="md"
+        title={
+          selectedDetail
+            ? `${selectedDetail.subjectName} · Kelas ${selectedDetail.rombel}`
+            : 'Detail Sesi'
+        }
+        subtitle={
+          selectedDetail
+            ? `${getTimetableDayLabel(selectedDetail.day)} · Jam ke-${selectedDetail.periodNo} (${selectedDetail.startTime}–${selectedDetail.endTime})`
+            : undefined
+        }
+      >
+        {selectedDetail && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                <div className="text-[11px] text-slate-500">Waktu &amp; Durasi</div>
+                <div className="font-medium text-slate-900 mt-1 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+                  {selectedDetail.startTime}–{selectedDetail.endTime} ({selectedDetail.durationMinutes} mnt)
+                </div>
               </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                <div className="text-[11px] text-slate-500">Ruangan</div>
+                <div className="font-medium text-slate-900 mt-1 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+                  {selectedDetail.roomName}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                <div className="text-[11px] text-slate-500">Periode &amp; Kurikulum</div>
+                <div className="font-medium text-slate-900 mt-1">
+                  TA {config.academicYear} Sem {config.semester} ·{' '}
+                  {detailAssignment?.curriculum || 'Kurikulum Merdeka'}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                <div className="text-[11px] text-slate-500">Status Penugasan</div>
+                <div className="mt-1">
+                  <StatusBadge tone={detailAssignment ? 'emerald' : 'sky'}>
+                    {detailAssignment ? 'Penugasan Aktif' : 'Terjadwal'}
+                  </StatusBadge>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-sky-50/50 border border-sky-200/70 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sky-900 flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  TP &amp; KKTP Terhubung
+                </span>
+                <StatusBadge tone="sky">
+                  {detailLearningPlan?.learningTargets.length || 0} TP
+                </StatusBadge>
+              </div>
+              {detailLearningPlan && detailLearningPlan.learningTargets.length > 0 ? (
+                <ul className="space-y-1 text-[11px] text-slate-700 list-disc list-inside">
+                  {detailLearningPlan.learningTargets.slice(0, 3).map((tp) => (
+                    <li key={tp.id} className="truncate">
+                      <strong>{tp.code}:</strong> {tp.description} ({tp.kktpItems.length} kriteria KKTP)
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[11px] text-slate-600">
+                  Buka Perangkat Pembelajaran untuk mengelola TP, KKTP, dan materi sesi ini.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setSelectedDetail(null)}
-                aria-label="Tutup detail jadwal"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                onClick={() => {
+                  setSelectedDetail(null);
+                  onOpenMySubjects(detailAssignment?.id);
+                }}
+                className={BTN_PRIMARY}
               >
-                <X className="w-4 h-4" />
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Perangkat Pembelajaran</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetRombel = selectedDetail.rombel;
+                  setSelectedDetail(null);
+                  onOpenClassAttendance(targetRombel);
+                }}
+                className={BTN_SECONDARY}
+              >
+                <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Absensi Mapel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRequestForm((v) => !v)}
+                className={BTN_SECONDARY}
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Ajukan Perubahan</span>
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <div className="text-[11px] text-slate-500">Waktu &amp; Durasi</div>
-                  <div className="font-semibold text-slate-900 mt-0.5 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-sky-800" />
-                    {selectedDetail.startTime}–{selectedDetail.endTime} ({selectedDetail.durationMinutes} mnt)
-                  </div>
+            {showRequestForm && (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+                <div className="font-semibold text-slate-900">
+                  Ajukan Perubahan Jadwal
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <div className="text-[11px] text-slate-500">Ruangan</div>
-                  <div className="font-semibold text-slate-900 mt-0.5 flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-sky-800" />
-                    {selectedDetail.roomName}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <div className="text-[11px] text-slate-500">Periode &amp; Kurikulum</div>
-                  <div className="font-semibold text-slate-900 mt-0.5">
-                    TA {config.academicYear} Sem {config.semester} ·{' '}
-                    {detailAssignment?.curriculum || 'Kurikulum Merdeka'}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <div className="text-[11px] text-slate-500">Status Penugasan</div>
-                  <div className="mt-0.5">
-                    <StatusBadge tone={detailAssignment ? 'emerald' : 'sky'}>
-                      {detailAssignment ? 'Penugasan Resmi Aktif' : 'Terjadwal di Matriks'}
-                    </StatusBadge>
-                  </div>
-                </div>
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="Jenis Permintaan">
+                    <select
+                      value={reqType}
+                      onChange={(e) => setReqType(e.target.value as ScheduleRequestType)}
+                      className={SELECT_CLS}
+                    >
+                      <option value="reschedule">Pindah Hari / Jam</option>
+                      <option value="swap">Tukar Jadwal</option>
+                      <option value="session_change">Pergantian Sesi</option>
+                      <option value="room_change">Ganti Ruangan</option>
+                    </select>
+                  </FormField>
 
-              {/* Connected TP & KKTP Summary */}
-              <div className="p-3.5 rounded-lg bg-sky-50/60 border border-sky-200/80 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-sky-900 flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5" />
-                    Perangkat Pembelajaran (TP &amp; KKTP)
-                  </span>
-                  <StatusBadge tone="sky">
-                    {detailLearningPlan?.learningTargets.length || 0} TP
-                  </StatusBadge>
-                </div>
-                {detailLearningPlan && detailLearningPlan.learningTargets.length > 0 ? (
-                  <ul className="space-y-1 text-[11px] text-slate-700 list-disc list-inside">
-                    {detailLearningPlan.learningTargets.slice(0, 3).map((tp) => (
-                      <li key={tp.id} className="truncate">
-                        <strong>{tp.code}:</strong> {tp.description} ({tp.kktpItems.length} kriteria KKTP)
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[11px] text-slate-600">
-                    Kelola TP, KKTP, dan materi pembelajaran untuk sesi ini melalui halaman Mata Pelajaran Saya.
-                  </p>
-                )}
-              </div>
-
-              {/* Quick Actions */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedDetail(null);
-                    onOpenMySubjects(detailAssignment?.id);
-                  }}
-                  className={BTN_PRIMARY}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Buka Perangkat Pembelajaran</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetRombel = selectedDetail.rombel;
-                    setSelectedDetail(null);
-                    onOpenClassAttendance(targetRombel);
-                  }}
-                  className={BTN_SECONDARY}
-                >
-                  <CalendarDays className="w-3.5 h-3.5" />
-                  <span>Absensi Mapel</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowRequestForm((v) => !v)}
-                  className={BTN_SECONDARY}
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Ajukan Perubahan Jadwal</span>
-                </button>
-              </div>
-
-              {/* Inline Change Request Form */}
-              {showRequestForm && (
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="font-semibold text-slate-900">
-                    Formulir Permintaan Perubahan Jadwal (Menunggu Persetujuan Operator)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <FormField label="Jenis Permintaan">
+                  {reqType === 'room_change' ? (
+                    <FormField label="Usulan Ruangan">
                       <select
-                        value={reqType}
-                        onChange={(e) => setReqType(e.target.value as ScheduleRequestType)}
-                        className={INPUT_CLS}
+                        value={reqProposedRoomId}
+                        onChange={(e) => setReqProposedRoomId(e.target.value)}
+                        className={SELECT_CLS}
                       >
-                        <option value="reschedule">Pindah Hari / Jam</option>
-                        <option value="swap">Tukar Jadwal</option>
-                        <option value="session_change">Pergantian Sesi</option>
-                        <option value="room_change">Ganti Ruangan</option>
+                        <option value="">Pilih ruangan...</option>
+                        {rooms
+                          .filter((r) => r.isActive)
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              [{r.code}] {r.name}
+                            </option>
+                          ))}
                       </select>
                     </FormField>
-
-                    {reqType === 'room_change' ? (
-                      <FormField label="Usulan Ruangan">
+                  ) : (
+                    <>
+                      <FormField label="Usulan Hari">
                         <select
-                          value={reqProposedRoomId}
-                          onChange={(e) => setReqProposedRoomId(e.target.value)}
-                          className={INPUT_CLS}
+                          value={reqProposedDay}
+                          onChange={(e) =>
+                            setReqProposedDay(Number(e.target.value) as TimetableDay)
+                          }
+                          className={SELECT_CLS}
                         >
-                          <option value="">Pilih ruangan...</option>
-                          {rooms
-                            .filter((r) => r.isActive)
-                            .map((r) => (
-                              <option key={r.id} value={r.id}>
-                                [{r.code}] {r.name}
+                          {config.activeDays.map((d) => (
+                            <option key={d} value={d}>
+                              {getTimetableDayLabel(d)}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+                      <FormField label="Usulan Jam Ke-">
+                        <select
+                          value={reqProposedPeriod}
+                          onChange={(e) => setReqProposedPeriod(Number(e.target.value))}
+                          className={SELECT_CLS}
+                        >
+                          {config.periods
+                            .filter((p) => !p.isBreak)
+                            .map((p) => (
+                              <option key={p.periodNo} value={p.periodNo}>
+                                Jam {p.periodNo} ({p.startTime}–{p.endTime})
                               </option>
                             ))}
                         </select>
                       </FormField>
-                    ) : (
-                      <>
-                        <FormField label="Usulan Hari">
-                          <select
-                            value={reqProposedDay}
-                            onChange={(e) =>
-                              setReqProposedDay(Number(e.target.value) as TimetableDay)
-                            }
-                            className={INPUT_CLS}
-                          >
-                            {config.activeDays.map((d) => (
-                              <option key={d} value={d}>
-                                {getTimetableDayLabel(d)}
-                              </option>
-                            ))}
-                          </select>
-                        </FormField>
-                        <FormField label="Usulan Jam Ke-">
-                          <select
-                            value={reqProposedPeriod}
-                            onChange={(e) => setReqProposedPeriod(Number(e.target.value))}
-                            className={INPUT_CLS}
-                          >
-                            {config.periods
-                              .filter((p) => !p.isBreak)
-                              .map((p) => (
-                                <option key={p.periodNo} value={p.periodNo}>
-                                  Jam {p.periodNo} ({p.startTime}–{p.endTime})
-                                </option>
-                              ))}
-                          </select>
-                        </FormField>
-                      </>
-                    )}
-                  </div>
-                  <FormField label="Alasan Pengajuan">
-                    <textarea
-                      rows={2}
-                      value={reqReason}
-                      onChange={(e) => setReqReason(e.target.value)}
-                      placeholder="Jelaskan alasan perubahan jadwal agar Operator dapat meninjau..."
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-                    />
-                  </FormField>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowRequestForm(false)}
-                      className={BTN_SECONDARY}
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSubmittingReq}
-                      onClick={() => void handleSubmitRequest()}
-                      className={BTN_PRIMARY}
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{isSubmittingReq ? 'Mengirim...' : 'Kirim Permintaan'}</span>
-                    </button>
-                  </div>
+                    </>
+                  )}
                 </div>
-              )}
-            </div>
+                <FormField label="Alasan Pengajuan" required>
+                  <textarea
+                    rows={2}
+                    value={reqReason}
+                    onChange={(e) => setReqReason(e.target.value)}
+                    placeholder="Jelaskan alasan perubahan agar Operator dapat meninjau..."
+                    className={TEXTAREA_CLS}
+                  />
+                </FormField>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowRequestForm(false)}
+                    className={BTN_SECONDARY}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmittingReq}
+                    onClick={() => void handleSubmitRequest()}
+                    className={BTN_PRIMARY}
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isSubmittingReq ? 'Mengirim...' : 'Kirim'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </AnimatedSection>
   );
 };

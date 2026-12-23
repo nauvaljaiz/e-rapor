@@ -2,8 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
-  CalendarDays,
-  Clock,
   FileSpreadsheet,
   Highlighter,
   Printer,
@@ -663,9 +661,9 @@ export const MasterPrintSchedulePanel: React.FC<MasterPrintSchedulePanelProps> =
 
   const renderDayMatrix = (day: TimetableDay) => (
     <div key={day} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
-      <div className="px-3 py-2 bg-sky-900 text-white text-xs font-bold uppercase tracking-wide flex items-center justify-between">
+      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200/80 text-slate-900 text-xs font-semibold uppercase tracking-wide flex items-center justify-between">
         <span>{getTimetableDayLabel(day)}</span>
-        <span className="font-mono text-[10px] text-sky-200">{rombels.length} Kelas</span>
+        <span className="font-mono text-[10px] font-normal text-slate-500">{rombels.length} Kelas</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[11px] border-collapse">

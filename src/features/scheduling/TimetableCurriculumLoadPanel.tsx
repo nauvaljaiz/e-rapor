@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  CheckCircle2,
   Clock,
   Plus,
   RefreshCw,
@@ -289,7 +287,7 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
                   </th>
                 </tr>
 
-                <tr className="bg-sky-900 text-white text-[11px] font-semibold">
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px] font-semibold">
                   <th className="py-2.5 px-2.5 text-center w-12">Kode</th>
                   <th className="py-2.5 px-3 text-left min-w-[170px]">Nama Guru</th>
                   <th className="py-2.5 px-3 text-left min-w-[160px]">Mata Pelajaran</th>
@@ -299,7 +297,7 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
                     </th>
                   ))}
                   <th className="py-2.5 px-2.5 text-center w-16">Jumlah</th>
-                  <th className="py-2.5 px-2.5 text-center w-16">Total Guru</th>
+                  <th className="py-2.5 px-2.5 text-center w-16">Total</th>
                   <th className="py-2.5 px-2 text-center w-10">Aksi</th>
                 </tr>
               </thead>
@@ -387,7 +385,7 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="bg-sky-900 text-white text-[11px] font-semibold">
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px] font-semibold">
                   <th className="py-2.5 px-2.5 text-center w-12">Kode</th>
                   <th className="py-2.5 px-3 text-left min-w-[200px]">Mata Pelajaran</th>
                   {rombels.map((r) => (
@@ -395,7 +393,7 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
                       {r}
                     </th>
                   ))}
-                  <th className="py-2.5 px-3 text-center w-20">Total Mapel</th>
+                  <th className="py-2.5 px-3 text-center w-20">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80">

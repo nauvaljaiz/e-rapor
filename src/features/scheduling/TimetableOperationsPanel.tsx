@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -16,7 +17,6 @@ import {
   UserCheck,
   UserMinus,
   UserPlus,
-  X,
 } from 'lucide-react';
 import type {
   RombelId,
@@ -38,13 +38,20 @@ import type {
 import {
   AnimatedSection,
   BTN_DANGER,
+  BTN_ICON,
   BTN_PRIMARY,
   BTN_SECONDARY,
+  BTN_SUBTLE,
+  ConfirmModal,
   EmptyState,
   FormField,
   INPUT_CLS,
+  Modal,
+  SectionCard,
+  SELECT_CLS,
   StatStrip,
   StatusBadge,
+  ToolbarBar,
 } from '../../shared/components';
 import {
   buildTimetableCellKey,
@@ -66,13 +73,25 @@ import {
   resolveCellTimeRange,
   TIMETABLE_STATUS_LABELS,
   validateCandidatePlacement,
+  type ScheduleValidationIssue,
   type ScheduleValidationResult,
 } from '../../utils/timetableValidation';
 import { getTodayLocalIsoDate } from '../../utils/attendance';
 import { notifyError, notifySuccess } from '../../utils/notifications';
 
+const ISSUE_CODE_LABELS: Record<ScheduleValidationIssue['code'], string> = {
+  teacher_conflict: 'Bentrok Guru',
+  rombel_conflict: 'Bentrok Rombel',
+  room_conflict: 'Bentrok Ruangan',
+  assignment_mismatch: 'Penugasan Tidak Sesuai',
+  teacher_unavailable: 'Guru Tidak Tersedia',
+  teacher_preference: 'Preferensi Guru',
+  allocation_mismatch: 'Alokasi JP',
+  invalid_time_range: 'Rentang Waktu Invalid',
+};
+
 // ============================================================
-// 1. MANUAL / BLOCK SCHEDULING MODAL (with live Validation Engine)
+// 1. MANUAL / BLOCK SCHEDULING MODAL (Grouped Sections + Live Validation)
 // ============================================================
 
 interface ManualScheduleModalProps {
@@ -159,8 +178,6 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
     });
   }, [isOpen, config, rombels, subjects, assignments, day, selectedPeriodNos, rombel, candidateEntry, teacherUid, subjectId]);
 
-  if (!isOpen) return null;
-
   const handleConfirm = () => {
     if (!teacherUid || !subjectId || !rombel || selectedPeriodNos.length === 0) {
       notifyError('Lengkapi guru, mata pelajaran, rombel, dan rentang jam pelajaran.');
@@ -180,39 +197,25 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Tambah Jadwal Manual"
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      size="lg"
+      title="Tambah Jadwal Pelajaran"
+      subtitle="Penempatan manual atau blok jam berurutan dengan pemeriksaan bentrok otomatis."
     >
-      <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Tambah Jadwal Pelajaran (Manual / Blok Jam)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Sistem memvalidasi bentrok guru, rombel, ruangan, ketersediaan, dan penugasan secara langsung.
-            </p>
+      <div className="space-y-5">
+        {/* Section 1: Informasi Pembelajaran */}
+        <div className="space-y-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5">
+            Informasi Pembelajaran
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup dialog"
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 overflow-y-auto space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <FormField label="Guru Pengampu">
+            <FormField label="Guru Pengampu" required>
               <select
                 value={teacherUid}
                 onChange={(e) => setTeacherUid(e.target.value)}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 {teachers.map((t) => (
                   <option key={t.uid} value={t.uid}>
@@ -222,11 +225,11 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
               </select>
             </FormField>
 
-            <FormField label="Mata Pelajaran (Master)">
+            <FormField label="Mata Pelajaran" required>
               <select
                 value={subjectId}
                 onChange={(e) => setSubjectId(e.target.value)}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 {subjects.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -236,11 +239,11 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
               </select>
             </FormField>
 
-            <FormField label="Rombongan Belajar">
+            <FormField label="Rombongan Belajar" required>
               <select
                 value={rombel}
                 onChange={(e) => setRombel(e.target.value as RombelId)}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 {rombels.map((r) => (
                   <option key={r} value={r}>
@@ -250,59 +253,11 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
               </select>
             </FormField>
 
-            <FormField label="Hari Sekolah">
-              <select
-                value={day}
-                onChange={(e) => setDay(Number(e.target.value) as TimetableDay)}
-                className={INPUT_CLS}
-              >
-                {config.activeDays.map((d) => (
-                  <option key={d} value={d}>
-                    {getTimetableDayLabel(d)}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField label="Mulai Jam Ke-">
-              <select
-                value={startPeriod}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setStartPeriod(val);
-                  if (endPeriod < val) setEndPeriod(val);
-                }}
-                className={INPUT_CLS}
-              >
-                {dayPeriods.map((p) => (
-                  <option key={p.periodNo} value={p.periodNo}>
-                    Jam {p.periodNo} ({p.startTime}–{p.endTime})
-                  </option>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField label="Sampai Jam Ke- (Blok)">
-              <select
-                value={endPeriod}
-                onChange={(e) => setEndPeriod(Number(e.target.value))}
-                className={INPUT_CLS}
-              >
-                {dayPeriods
-                  .filter((p) => p.periodNo >= startPeriod)
-                  .map((p) => (
-                    <option key={p.periodNo} value={p.periodNo}>
-                      Jam {p.periodNo} ({p.startTime}–{p.endTime})
-                    </option>
-                  ))}
-              </select>
-            </FormField>
-
-            <FormField label="Ruangan">
+            <FormField label="Ruangan" hint="Kosongkan untuk memakai ruang default rombel.">
               <select
                 value={roomId}
                 onChange={(e) => setRoomId(e.target.value)}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 <option value="">Default Ruangan Kelas ({rombel})</option>
                 {rooms
@@ -314,20 +269,72 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
                   ))}
               </select>
             </FormField>
+          </div>
+        </div>
 
-            <FormField label="Catatan Sesi (Opsional)">
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Mis. Praktikum, PJOK Lapangan..."
-                className={INPUT_CLS}
-              />
+        {/* Section 2: Waktu */}
+        <div className="space-y-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5">
+            Waktu &amp; Durasi
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <FormField label="Hari Sekolah" required>
+              <select
+                value={day}
+                onChange={(e) => setDay(Number(e.target.value) as TimetableDay)}
+                className={SELECT_CLS}
+              >
+                {config.activeDays.map((d) => (
+                  <option key={d} value={d}>
+                    {getTimetableDayLabel(d)}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+
+            <FormField label="Mulai Jam Ke-" required>
+              <select
+                value={startPeriod}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setStartPeriod(val);
+                  if (endPeriod < val) setEndPeriod(val);
+                }}
+                className={SELECT_CLS}
+              >
+                {dayPeriods.map((p) => (
+                  <option key={p.periodNo} value={p.periodNo}>
+                    Jam {p.periodNo} ({p.startTime}–{p.endTime})
+                  </option>
+                ))}
+              </select>
+            </FormField>
+
+            <FormField label="Sampai Jam Ke-" required>
+              <select
+                value={endPeriod}
+                onChange={(e) => setEndPeriod(Number(e.target.value))}
+                className={SELECT_CLS}
+              >
+                {dayPeriods
+                  .filter((p) => p.periodNo >= startPeriod)
+                  .map((p) => (
+                    <option key={p.periodNo} value={p.periodNo}>
+                      Jam {p.periodNo} ({p.startTime}–{p.endTime})
+                    </option>
+                  ))}
+              </select>
             </FormField>
           </div>
+        </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1 border-t border-slate-100">
-            <FormField label="Override Jam Mulai (Opsional, HH:mm)">
+        {/* Section 3: Informasi Tambahan */}
+        <div className="space-y-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5">
+            Informasi Tambahan (Opsional)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <FormField label="Override Jam Mulai">
               <input
                 type="time"
                 value={customStartTime}
@@ -335,7 +342,7 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
                 className={INPUT_CLS}
               />
             </FormField>
-            <FormField label="Override Jam Selesai (Opsional, HH:mm)">
+            <FormField label="Override Jam Selesai">
               <input
                 type="time"
                 value={customEndTime}
@@ -343,60 +350,74 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
                 className={INPUT_CLS}
               />
             </FormField>
+            <FormField label="Keterangan Sesi">
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Mis. Praktikum, Lapangan..."
+                className={INPUT_CLS}
+              />
+            </FormField>
           </div>
-
-          {/* Live Schedule Validation Feedback */}
-          {validation && (
-            <div
-              className={`rounded-lg border p-3.5 text-xs space-y-2 ${
-                validation.status === 'invalid'
-                  ? 'bg-rose-50 border-rose-200 text-rose-900'
-                  : validation.status === 'warning'
-                    ? 'bg-amber-50 border-amber-200 text-amber-900'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 font-semibold">
-                <span className="inline-flex items-center gap-1.5">
-                  {validation.status === 'invalid' ? (
-                    <ShieldAlert className="w-4 h-4 text-rose-700" />
-                  ) : validation.status === 'warning' ? (
-                    <AlertTriangle className="w-4 h-4 text-amber-700" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                  )}
-                  {validation.status === 'invalid'
-                    ? `Invalid — Ditemukan ${validation.invalidCount} konflik keras`
-                    : validation.status === 'warning'
-                      ? `Warning — ${validation.warningCount} catatan perlu diperhatikan`
-                      : `Valid — ${selectedPeriodNos.length} jam pelajaran siap ditempatkan`}
-                </span>
-                <StatusBadge
-                  tone={
-                    validation.status === 'invalid'
-                      ? 'rose'
-                      : validation.status === 'warning'
-                        ? 'amber'
-                        : 'emerald'
-                  }
-                >
-                  {validation.status.toUpperCase()}
-                </StatusBadge>
-              </div>
-              {validation.issues.length > 0 && (
-                <ul className="space-y-1.5 list-disc list-inside">
-                  {validation.issues.map((issue) => (
-                    <li key={issue.id} className="leading-relaxed">
-                      <strong>{issue.title}:</strong> {issue.detail}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+        {/* Live Validation Feedback */}
+        {validation && (
+          <div
+            className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+              validation.status === 'invalid'
+                ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+                : validation.status === 'warning'
+                  ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                {validation.status === 'invalid' ? (
+                  <ShieldAlert className="w-4 h-4 text-rose-600" />
+                ) : validation.status === 'warning' ? (
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                )}
+                {validation.status === 'invalid'
+                  ? `Ditemukan ${validation.invalidCount} konflik keras — tidak dapat disimpan`
+                  : validation.status === 'warning'
+                    ? `${validation.warningCount} catatan perlu diperhatikan`
+                    : `${selectedPeriodNos.length} jam pelajaran valid dan bebas bentrok`}
+              </span>
+              <StatusBadge
+                tone={
+                  validation.status === 'invalid'
+                    ? 'rose'
+                    : validation.status === 'warning'
+                      ? 'amber'
+                      : 'emerald'
+                }
+              >
+                {validation.status === 'invalid'
+                  ? 'Konflik'
+                  : validation.status === 'warning'
+                    ? 'Peringatan'
+                    : 'Valid'}
+              </StatusBadge>
+            </div>
+            {validation.issues.length > 0 && (
+              <ul className="space-y-1 list-disc list-inside text-[11px] leading-relaxed">
+                {validation.issues.map((issue) => (
+                  <li key={issue.id}>
+                    <strong>{issue.title}:</strong> {issue.detail}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Footer Actions */}
+        <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} className={BTN_SECONDARY}>
             Batal
           </button>
@@ -406,12 +427,12 @@ export const ManualScheduleModal: React.FC<ManualScheduleModalProps> = ({
             disabled={validation?.status === 'invalid'}
             className={BTN_PRIMARY}
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Simpan ke Matriks ({selectedPeriodNos.length} JP)</span>
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Simpan ({selectedPeriodNos.length} JP)</span>
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 
@@ -478,8 +499,6 @@ export const CopyScheduleModal: React.FC<CopyScheduleModalProps> = ({
     });
   }, [isOpen, mode, sourceRombel, targetRombel, sourcePeriodId, config, allTimetables, rombels, subjects, assignments]);
 
-  if (!isOpen) return null;
-
   const handleApply = (strategy: 'valid_only' | 'overwrite_all') => {
     if (!preview || preview.items.length === 0) return;
     const { nextConfig, appliedCount } = applyCopySchedulePreview(config, preview, strategy);
@@ -497,151 +516,137 @@ export const CopyScheduleModal: React.FC<CopyScheduleModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Salin Pola Jadwal"
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      size="lg"
+      title="Salin Pola Jadwal"
+      subtitle="Pratinjau konflik terlebih dahulu sebelum menyalin jadwal ke tujuan."
     >
-      <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Salin Pola Jadwal (Pratinjau &amp; Cek Bentrok)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Periksa konflik terlebih dahulu sebelum menerapkan salinan ke jadwal tujuan.
-            </p>
-          </div>
+      <div className="space-y-4">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-xl">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Tutup dialog salin jadwal"
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+            onClick={() => setMode('rombel_to_rombel')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+              mode === 'rombel_to_rombel'
+                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
-            <X className="w-4 h-4" />
+            Antar Rombel
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('period_to_period')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+              mode === 'period_to_period'
+                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Dari Periode Lain ({otherPeriods.length})
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMode('rombel_to_rombel')}
-              className={mode === 'rombel_to_rombel' ? BTN_PRIMARY : BTN_SECONDARY}
-            >
-              Salin Antar Rombel
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('period_to_period')}
-              className={mode === 'period_to_period' ? BTN_PRIMARY : BTN_SECONDARY}
-            >
-              Salin dari Periode Lain ({otherPeriods.length})
-            </button>
-          </div>
-
-          {mode === 'rombel_to_rombel' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <FormField label="Rombel Sumber">
-                <select
-                  value={sourceRombel}
-                  onChange={(e) => setSourceRombel(e.target.value as RombelId)}
-                  className={INPUT_CLS}
-                >
-                  {rombels.map((r) => (
-                    <option key={r} value={r}>
-                      Kelas {r}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              <FormField label="Rombel Tujuan">
-                <select
-                  value={targetRombel}
-                  onChange={(e) => setTargetRombel(e.target.value as RombelId)}
-                  className={INPUT_CLS}
-                >
-                  {rombels.map((r) => (
-                    <option key={r} value={r}>
-                      Kelas {r}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-            </div>
-          ) : otherPeriods.length === 0 ? (
-            <EmptyState
-              title="Belum Ada Periode Jadwal Lain"
-              description="Simpan jadwal pada semester atau tahun ajaran lain terlebih dahulu agar dapat disalin."
-            />
-          ) : (
-            <FormField label="Pilih Periode Sumber">
+        {mode === 'rombel_to_rombel' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <FormField label="Rombel Sumber">
               <select
-                value={sourcePeriodId}
-                onChange={(e) => setSourcePeriodId(e.target.value)}
-                className={INPUT_CLS}
+                value={sourceRombel}
+                onChange={(e) => setSourceRombel(e.target.value as RombelId)}
+                className={SELECT_CLS}
               >
-                {otherPeriods.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    TA {t.academicYear} · Semester {t.semester} ({Object.keys(t.cells || {}).length} sel)
+                {rombels.map((r) => (
+                  <option key={r} value={r}>
+                    Kelas {r}
                   </option>
                 ))}
               </select>
             </FormField>
-          )}
-
-          {preview && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <StatusBadge tone="emerald">{preview.validCount} Slot Aman</StatusBadge>
-                <StatusBadge tone={preview.conflictCount > 0 ? 'rose' : 'neutral'}>
-                  {preview.conflictCount} Slot Bentrok
-                </StatusBadge>
-                <StatusBadge tone={preview.overwriteCount > 0 ? 'amber' : 'neutral'}>
-                  {preview.overwriteCount} Menimpa Slot Lama
-                </StatusBadge>
-              </div>
-
-              <div className="border border-slate-200 rounded-lg max-h-60 overflow-y-auto divide-y divide-slate-100 text-xs">
-                {preview.items.slice(0, 60).map((item) => (
-                  <div
-                    key={item.cellKey}
-                    className={`px-3 py-2 flex items-center justify-between gap-2 ${
-                      item.conflicts.length > 0 ? 'bg-rose-50/70' : 'bg-white'
-                    }`}
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-800">
-                        {getTimetableDayLabel(item.day)} Jam {item.periodNo} · Kelas {item.rombel}
-                      </span>
-                      <span className="text-slate-600 ml-2">
-                        {item.entry.kind === 'activity'
-                          ? item.entry.activityLabel
-                          : `${subjectMap.get(item.entry.subjectId || '')?.name || item.entry.subjectId} (${item.entry.teacherName || '-'})`}
-                      </span>
-                      {item.conflicts.length > 0 && (
-                        <p className="text-[11px] text-rose-700 mt-0.5">
-                          {item.conflicts[0].detail}
-                        </p>
-                      )}
-                    </div>
-                    <StatusBadge tone={item.conflicts.length > 0 ? 'rose' : 'emerald'}>
-                      {item.conflicts.length > 0 ? 'Bentrok' : 'Aman'}
-                    </StatusBadge>
-                  </div>
+            <FormField label="Rombel Tujuan">
+              <select
+                value={targetRombel}
+                onChange={(e) => setTargetRombel(e.target.value as RombelId)}
+                className={SELECT_CLS}
+              >
+                {rombels.map((r) => (
+                  <option key={r} value={r}>
+                    Kelas {r}
+                  </option>
                 ))}
-                {preview.items.length === 0 && (
-                  <div className="p-4 text-center text-slate-500">
-                    Sumber yang dipilih belum memiliki slot jadwal.
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+              </select>
+            </FormField>
+          </div>
+        ) : otherPeriods.length === 0 ? (
+          <EmptyState
+            title="Belum Ada Periode Jadwal Lain"
+            description="Simpan jadwal pada semester atau tahun ajaran lain terlebih dahulu agar dapat disalin."
+          />
+        ) : (
+          <FormField label="Periode Sumber">
+            <select
+              value={sourcePeriodId}
+              onChange={(e) => setSourcePeriodId(e.target.value)}
+              className={SELECT_CLS}
+            >
+              {otherPeriods.map((t) => (
+                <option key={t.id} value={t.id}>
+                  TA {t.academicYear} · Semester {t.semester} ({Object.keys(t.cells || {}).length} sel)
+                </option>
+              ))}
+            </select>
+          </FormField>
+        )}
 
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+        {preview && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <StatusBadge tone="emerald">{preview.validCount} Slot Aman</StatusBadge>
+              <StatusBadge tone={preview.conflictCount > 0 ? 'rose' : 'neutral'}>
+                {preview.conflictCount} Slot Bentrok
+              </StatusBadge>
+              <StatusBadge tone={preview.overwriteCount > 0 ? 'amber' : 'neutral'}>
+                {preview.overwriteCount} Menimpa Slot Lama
+              </StatusBadge>
+            </div>
+
+            <div className="border border-slate-200/80 rounded-xl max-h-64 overflow-y-auto divide-y divide-slate-100 text-xs">
+              {preview.items.slice(0, 60).map((item) => (
+                <div
+                  key={item.cellKey}
+                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                    item.conflicts.length > 0 ? 'bg-rose-50/50' : 'bg-white'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900 truncate">
+                      {getTimetableDayLabel(item.day)} Jam {item.periodNo} · Kelas {item.rombel} —{' '}
+                      {item.entry.kind === 'activity'
+                        ? item.entry.activityLabel
+                        : `${subjectMap.get(item.entry.subjectId || '')?.name || item.entry.subjectId} (${item.entry.teacherName || '-'})`}
+                    </div>
+                    {item.conflicts.length > 0 && (
+                      <p className="text-[11px] text-rose-700 mt-0.5 leading-snug">
+                        {item.conflicts[0].detail}
+                      </p>
+                    )}
+                  </div>
+                  <StatusBadge tone={item.conflicts.length > 0 ? 'rose' : 'emerald'}>
+                    {item.conflicts.length > 0 ? 'Bentrok' : 'Aman'}
+                  </StatusBadge>
+                </div>
+              ))}
+              {preview.items.length === 0 && (
+                <div className="p-6 text-center text-slate-500">
+                  Sumber yang dipilih belum memiliki slot jadwal.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
           <button type="button" onClick={onClose} className={BTN_SECONDARY}>
             Batal
           </button>
@@ -651,17 +656,17 @@ export const CopyScheduleModal: React.FC<CopyScheduleModalProps> = ({
             onClick={() => handleApply('valid_only')}
             className={BTN_PRIMARY}
           >
-            <Copy className="w-3.5 h-3.5" />
-            <span>Salin Hanya Slot Aman ({preview?.validCount || 0})</span>
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Salin Slot Aman ({preview?.validCount || 0})</span>
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 
 // ============================================================
-// 3. OPERATOR DASHBOARD, CALENDAR MODES & PUBLICATION WORKFLOW
+// 3. OPERATOR DASHBOARD, FILTERED VIEWS & PUBLICATION CONFIRM
 // ============================================================
 
 interface TimetableDashboardPanelProps {
@@ -701,6 +706,7 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
   const [filterSubjectId, setFilterSubjectId] = useState<string>('ALL');
   const [filterRoomId, setFilterRoomId] = useState<string>('ALL');
   const [pubNotes, setPubNotes] = useState<string>('');
+  const [isPublishConfirmOpen, setIsPublishConfirmOpen] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
 
   const stats = useMemo(
@@ -782,180 +788,265 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
     notifySuccess('Laporan CSV jadwal sekolah berhasil diunduh.');
   };
 
-  const handleTriggerPublish = async () => {
-    if (validation.invalidCount > 0) {
-      notifyError(
-        `Tidak dapat mempublikasikan: masih ada ${validation.invalidCount} konflik keras (Invalid).`,
-      );
-      return;
-    }
+  const handleConfirmPublish = async () => {
     setIsPublishing(true);
     try {
       await onPublishSchedule(pubNotes);
       setPubNotes('');
+      setIsPublishConfirmOpen(false);
     } finally {
       setIsPublishing(false);
     }
   };
 
   const pubStatus = getEffectiveTimetableStatus(config);
+  const dailyRows = filteredCells.filter((c) => c.day === filterDay);
 
   return (
-    <AnimatedSection className="space-y-4">
+    <AnimatedSection className="space-y-5">
+      {/* Unified Hairline KPI Strip */}
       <StatStrip
         columns={4}
         items={[
           {
-            label: 'Sesi Terjadwal / Target',
+            label: 'Sesi Terjadwal',
             value: `${stats.totalScheduledSessions} / ${stats.totalTargetJp || stats.totalScheduledSessions}`,
             hint:
               stats.incompleteSlots > 0
                 ? `${stats.incompleteSlots} JP belum ditempatkan`
                 : 'Seluruh target JP telah terisi',
+            tone: stats.incompleteSlots > 0 ? 'amber' : 'default',
+            onClick: () => onJumpToTab('matrix'),
           },
           {
-            label: 'Validasi Bentrok',
-            value: `${stats.invalidConflictsCount} Invalid · ${stats.warningCount} Peringatan`,
+            label: 'Status Validasi',
+            value:
+              stats.invalidConflictsCount > 0
+                ? `${stats.invalidConflictsCount} Konflik`
+                : stats.warningCount > 0
+                  ? `${stats.warningCount} Peringatan`
+                  : 'Valid',
             hint:
-              stats.invalidConflictsCount === 0
-                ? 'Bebas bentrok guru, rombel & ruangan'
-                : 'Perbaiki konflik sebelum publikasi',
+              stats.invalidConflictsCount > 0
+                ? 'Klik untuk meninjau & memperbaiki'
+                : 'Bebas bentrok guru, rombel & ruangan',
+            tone:
+              stats.invalidConflictsCount > 0
+                ? 'rose'
+                : stats.warningCount > 0
+                  ? 'amber'
+                  : 'emerald',
+            onClick: () => onJumpToTab('validasi'),
           },
           {
-            label: 'Guru & Ruangan',
-            value: `${stats.totalTeachers} Guru · ${stats.totalRooms} Ruang`,
-            hint:
-              stats.unscheduledTeachers.length > 0
-                ? `${stats.unscheduledTeachers.length} guru belum terjadwal`
-                : `${stats.totalRombels} rombel · ${stats.totalSubjects} mapel`,
+            label: 'Cakupan Guru & Rombel',
+            value: `${stats.totalTeachers - stats.unscheduledTeachers.length} / ${stats.totalTeachers} Guru`,
+            hint: `${stats.totalRombels} rombel · ${stats.totalRooms} ruangan aktif`,
+            tone: 'sky',
           },
           {
             label: 'Status Publikasi',
             value: TIMETABLE_STATUS_LABELS[pubStatus],
             hint: `Versi v${stats.version}${pendingRequestsCount > 0 ? ` · ${pendingRequestsCount} usulan guru` : ''}`,
+            tone: pubStatus === 'published' || pubStatus === 'revised' ? 'emerald' : 'amber',
+            onClick: pendingRequestsCount > 0 ? () => onJumpToTab('operasional') : undefined,
           },
         ]}
       />
 
-      {/* Publication Lifecycle & Quick Actions */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Alur Publikasi &amp; Aksi Cepat Penjadwalan
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Guru hanya melihat jadwal resmi setelah status <strong>Dipublikasikan</strong> atau <strong>Direvisi</strong>.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+      {/* Contextual Alert (Only shown when actionable) */}
+      {(stats.invalidConflictsCount > 0 || stats.unscheduledTeachers.length > 0 || pendingRequestsCount > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {stats.invalidConflictsCount > 0 && (
+            <div className="rounded-xl bg-rose-50/70 border border-rose-200/80 px-4 py-3 text-xs text-rose-900 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  <strong>{stats.invalidConflictsCount} konflik keras</strong> menghambat publikasi jadwal.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onJumpToTab('validasi')}
+                className="font-semibold text-rose-800 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Tinjau Konflik
+              </button>
+            </div>
+          )}
+
+          {stats.unscheduledTeachers.length > 0 && (
+            <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  <strong>{stats.unscheduledTeachers.length} guru</strong> belum memiliki sesi terjadwal.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onJumpToTab('validasi')}
+                className="font-semibold text-amber-900 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Asisten Optimasi
+              </button>
+            </div>
+          )}
+
+          {pendingRequestsCount > 0 && (
+            <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 px-4 py-3 text-xs text-sky-900 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Inbox className="w-4 h-4 text-sky-700 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  <strong>{pendingRequestsCount} permintaan perubahan</strong> menunggu persetujuan.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onJumpToTab('operasional')}
+                className="font-semibold text-sky-900 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Proses Usulan
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Publication Lifecycle Card */}
+      <SectionCard
+        title="Publikasi & Aksi Cepat"
+        description="Guru hanya melihat jadwal resmi setelah status Dipublikasikan atau Direvisi."
+        actions={
+          <>
             <button type="button" onClick={onOpenManualModal} className={BTN_PRIMARY}>
-              <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Manual / Blok</span>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tambah Jadwal</span>
             </button>
             <button type="button" onClick={onOpenCopyModal} className={BTN_SECONDARY}>
-              <Copy className="w-3.5 h-3.5" />
-              <span>Salin Pola Jadwal</span>
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Salin Pola</span>
             </button>
             <button type="button" onClick={handleDownloadCsv} className={BTN_SECONDARY}>
-              <Download className="w-3.5 h-3.5" />
-              <span>Ekspor CSV</span>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>CSV</span>
             </button>
-          </div>
-        </div>
+          </>
+        }
+        footer={
+          <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-slate-500 mr-1">Tahap:</span>
+              {(['draft', 'review', 'valid', 'archived'] as TimetablePublicationStatus[]).map(
+                (st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => void onChangePublicationStatus(st)}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                      pubStatus === st
+                        ? 'bg-sky-50 border-sky-300 text-sky-900'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {TIMETABLE_STATUS_LABELS[st]}
+                  </button>
+                ),
+              )}
+            </div>
 
-        <div className="pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-slate-500 font-medium">Ubah Status:</span>
-            {(['draft', 'review', 'valid', 'archived'] as TimetablePublicationStatus[]).map(
-              (st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => void onChangePublicationStatus(st)}
-                  className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
-                    pubStatus === st
-                      ? 'bg-sky-50 border-sky-300 text-sky-900'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {TIMETABLE_STATUS_LABELS[st]}
-                </button>
-              ),
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={pubNotes}
-              onChange={(e) => setPubNotes(e.target.value)}
-              placeholder="Catatan versi publikasi (opsional)..."
-              className="h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 w-60 focus:outline-none focus:ring-2 focus:ring-sky-700"
-            />
-            <button
-              type="button"
-              disabled={isPublishing || validation.invalidCount > 0}
-              onClick={() => void handleTriggerPublish()}
-              className={BTN_PRIMARY}
-              title={
-                validation.invalidCount > 0
-                  ? 'Selesaikan konflik keras sebelum publikasi'
-                  : 'Publikasikan jadwal ke seluruh guru dan kirim notifikasi'
-              }
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>
-                {isPublishing
-                  ? 'Mempublikasikan...'
-                  : pubStatus === 'published' || pubStatus === 'revised'
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={pubNotes}
+                onChange={(e) => setPubNotes(e.target.value)}
+                placeholder="Catatan rilis publikasi (opsional)..."
+                className={`${INPUT_CLS} !h-9 !text-xs !w-full sm:!w-64`}
+              />
+              <button
+                type="button"
+                disabled={validation.invalidCount > 0}
+                onClick={() => setIsPublishConfirmOpen(true)}
+                className={BTN_SUBTLE}
+                title={
+                  validation.invalidCount > 0
+                    ? 'Selesaikan konflik keras sebelum publikasi'
+                    : 'Tinjau dan publikasikan jadwal ke seluruh guru'
+                }
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {pubStatus === 'published' || pubStatus === 'revised'
                     ? 'Publikasikan Revisi'
                     : 'Publikasikan Jadwal'}
-              </span>
-            </button>
+                </span>
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="rounded-lg bg-slate-50/80 border border-slate-200/70 p-3.5 space-y-1">
+            <div className="text-slate-500">Versi Aktif</div>
+            <div className="text-sm font-semibold text-slate-900">
+              v{stats.version} · {TIMETABLE_STATUS_LABELS[pubStatus]}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {config.publishedAt
+                ? `Terbit ${new Date(config.publishedAt).toLocaleDateString('id-ID')}`
+                : 'Belum pernah dipublikasikan'}
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-50/80 border border-slate-200/70 p-3.5 space-y-1">
+            <div className="text-slate-500">Kelengkapan Jadwal</div>
+            <div className="text-sm font-semibold text-slate-900 tabular-nums">
+              {stats.totalTargetJp > 0
+                ? `${Math.min(100, Math.round((stats.totalScheduledSessions / stats.totalTargetJp) * 100))}% Terpenuhi`
+                : `${stats.totalScheduledSessions} Sesi Tercatat`}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {stats.incompleteSlots > 0
+                ? `${stats.incompleteSlots} JP belum dialokasikan ke matriks`
+                : 'Alokasi jam sudah terpenuhi'}
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-50/80 border border-slate-200/70 p-3.5 space-y-1">
+            <div className="text-slate-500">Pemeriksaan Bentrok</div>
+            <div className="text-sm font-semibold text-slate-900 tabular-nums">
+              {stats.invalidConflictsCount} Invalid · {stats.warningCount} Peringatan
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {stats.invalidConflictsCount === 0
+                ? 'Siap dipublikasikan ke guru'
+                : 'Harus 0 Invalid sebelum publikasi'}
+            </div>
           </div>
         </div>
+      </SectionCard>
 
-        {stats.unscheduledTeachers.length > 0 && (
-          <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200/80 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong>{stats.unscheduledTeachers.length} guru</strong> belum memiliki sesi terjadwal:{' '}
-              {stats.unscheduledTeachers
-                .slice(0, 6)
-                .map((t) => t.name)
-                .join(', ')}
-              {stats.unscheduledTeachers.length > 6 ? '...' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => onJumpToTab('validasi')}
-              className="font-semibold underline underline-offset-2 text-amber-900"
-            >
-              Buka Asisten Optimasi
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Multi-Mode Filtered View (Daily / Room / Subject) */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
+      {/* Filtered School Schedule Explorer (Daily / Room / Subject) */}
+      <SectionCard
+        title="Ringkasan Jadwal Sekolah"
+        description="Tinjau distribusi sesi berdasarkan hari, penggunaan ruangan, atau mata pelajaran."
+        noPadding
+      >
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-slate-50/40">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-lg self-start">
             {(
               [
-                { id: 'daily', label: 'Tampilan Harian (Daily View)' },
-                { id: 'room', label: 'Jadwal per Ruangan (Room View)' },
-                { id: 'subject', label: 'Jadwal per Mata Pelajaran' },
+                { id: 'daily', label: 'Harian' },
+                { id: 'room', label: 'Per Ruangan' },
+                { id: 'subject', label: 'Per Mapel' },
               ] as const
             ).map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => setViewMode(m.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                   viewMode === m.id
-                    ? 'bg-sky-800 border-sky-800 text-white'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {m.label}
@@ -963,12 +1054,12 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <select
               aria-label="Filter Rombel"
               value={filterRombel}
               onChange={(e) => setFilterRombel(e.target.value)}
-              className="h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+              className={`${SELECT_CLS} !h-9 !text-xs`}
             >
               <option value="ALL">Semua Rombel</option>
               {rombels.map((r) => (
@@ -981,7 +1072,7 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
               aria-label="Filter Guru"
               value={filterTeacherUid}
               onChange={(e) => setFilterTeacherUid(e.target.value)}
-              className="h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+              className={`${SELECT_CLS} !h-9 !text-xs`}
             >
               <option value="ALL">Semua Guru</option>
               {teachers.map((t) => (
@@ -994,7 +1085,7 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
               aria-label="Filter Mata Pelajaran"
               value={filterSubjectId}
               onChange={(e) => setFilterSubjectId(e.target.value)}
-              className="h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+              className={`${SELECT_CLS} !h-9 !text-xs`}
             >
               <option value="ALL">Semua Mapel</option>
               {subjects.map((s) => (
@@ -1007,7 +1098,7 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
               aria-label="Filter Ruangan"
               value={filterRoomId}
               onChange={(e) => setFilterRoomId(e.target.value)}
-              className="h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+              className={`${SELECT_CLS} !h-9 !text-xs`}
             >
               <option value="ALL">Semua Ruangan</option>
               {rooms.map((r) => (
@@ -1019,51 +1110,57 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
           </div>
         </div>
 
-        {viewMode === 'daily' && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {config.activeDays.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setFilterDay(d)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
-                    filterDay === d
-                      ? 'bg-sky-50 border-sky-300 text-sky-900'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {getTimetableDayLabel(d)}
-                </button>
-              ))}
-            </div>
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="px-3 py-2 text-left font-semibold">Jam</th>
-                    <th className="px-3 py-2 text-left font-semibold">Waktu</th>
-                    <th className="px-3 py-2 text-left font-semibold">Rombel</th>
-                    <th className="px-3 py-2 text-left font-semibold">Mata Pelajaran</th>
-                    <th className="px-3 py-2 text-left font-semibold">Guru</th>
-                    <th className="px-3 py-2 text-left font-semibold">Ruangan</th>
-                    <th className="px-3 py-2 text-right font-semibold">Validasi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredCells
-                    .filter((c) => c.day === filterDay)
-                    .map((row) => (
-                      <tr key={row.cellKey} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2 font-mono text-slate-600">Jam {row.periodNo}</td>
-                        <td className="px-3 py-2 font-mono text-slate-600 tabular-nums">
+        <div className="p-4 sm:p-5">
+          {viewMode === 'daily' && (
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {config.activeDays.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setFilterDay(d)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      filterDay === d
+                        ? 'bg-sky-800 border-sky-800 text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {getTimetableDayLabel(d)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200/80 rounded-xl">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-600">
+                    <tr>
+                      <th className="px-3.5 py-2.5 text-left font-medium w-20">Jam</th>
+                      <th className="px-3.5 py-2.5 text-left font-medium w-28">Waktu</th>
+                      <th className="px-3.5 py-2.5 text-left font-medium w-24">Rombel</th>
+                      <th className="px-3.5 py-2.5 text-left font-medium">Mata Pelajaran</th>
+                      <th className="px-3.5 py-2.5 text-left font-medium">Guru</th>
+                      <th className="px-3.5 py-2.5 text-left font-medium">Ruangan</th>
+                      <th className="px-3.5 py-2.5 text-right font-medium w-28">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {dailyRows.map((row) => (
+                      <tr key={row.cellKey} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="px-3.5 py-2.5 font-mono text-slate-600 tabular-nums">
+                          Jam {row.periodNo}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-mono text-slate-600 tabular-nums whitespace-nowrap">
                           {row.timeRange}
                         </td>
-                        <td className="px-3 py-2 font-semibold text-sky-900">{row.rombel}</td>
-                        <td className="px-3 py-2 font-medium text-slate-900">{row.subjectName}</td>
-                        <td className="px-3 py-2 text-slate-700">{row.teacherName}</td>
-                        <td className="px-3 py-2 text-slate-600">{row.roomName}</td>
-                        <td className="px-3 py-2 text-right">
+                        <td className="px-3.5 py-2.5 font-semibold text-sky-900">
+                          {row.rombel}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-medium text-slate-900">
+                          {row.subjectName}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-700">{row.teacherName}</td>
+                        <td className="px-3.5 py-2.5 text-slate-500">{row.roomName}</td>
+                        <td className="px-3.5 py-2.5 text-right">
                           <StatusBadge
                             tone={row.hasError ? 'rose' : row.hasWarning ? 'amber' : 'emerald'}
                           >
@@ -1072,125 +1169,141 @@ export const TimetableDashboardPanel: React.FC<TimetableDashboardPanelProps> = (
                         </td>
                       </tr>
                     ))}
-                  {filteredCells.filter((c) => c.day === filterDay).length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                        Tidak ada sesi pelajaran yang cocok dengan filter pada hari{' '}
-                        {getTimetableDayLabel(filterDay)}.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                    {dailyRows.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                          Belum ada sesi pelajaran yang cocok pada hari {getTimetableDayLabel(filterDay)}.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {viewMode === 'room' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {stats.roomUsage.map((ru) => {
-              const roomSessions = filteredCells.filter((c) => c.roomId === ru.room.id);
-              return (
-                <div
-                  key={ru.room.id}
-                  className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/40 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900">
-                        [{ru.room.code}] {ru.room.name}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Kapasitas {ru.room.capacity || 32} ·{' '}
-                        {ru.room.allowConcurrentUse ? 'Dapat dipakai bersama' : 'Eksklusif 1 kelas'}
-                      </div>
-                    </div>
-                    <StatusBadge tone={ru.usedSlots > 0 ? 'sky' : 'neutral'}>
-                      {ru.usedSlots} JP/pekan
-                    </StatusBadge>
-                  </div>
-                  {roomSessions.length > 0 ? (
-                    <div className="space-y-1 max-h-40 overflow-y-auto pt-1 border-t border-slate-200/70">
-                      {roomSessions.slice(0, 8).map((s) => (
-                        <div
-                          key={s.cellKey}
-                          className="text-[11px] flex items-center justify-between gap-2 text-slate-700"
-                        >
-                          <span className="truncate">
-                            <strong>{getTimetableDayLabel(s.day).slice(0, 3)}</strong> J{s.periodNo}{' '}
-                            · {s.rombel} · {s.subjectName}
-                          </span>
-                          <span className="font-mono text-[10px] text-slate-500 shrink-0">
-                            {s.timeRange}
-                          </span>
+          {viewMode === 'room' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {stats.roomUsage.map((ru) => {
+                const roomSessions = filteredCells.filter((c) => c.roomId === ru.room.id);
+                return (
+                  <div
+                    key={ru.room.id}
+                    className="border border-slate-200/80 rounded-xl p-4 bg-white space-y-2.5 flex flex-col"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {ru.room.name}
                         </div>
-                      ))}
-                      {roomSessions.length > 8 && (
-                        <div className="text-[10px] text-slate-500">
-                          +{roomSessions.length - 8} sesi lainnya
+                        <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                          {ru.room.code} · Kap. {ru.room.capacity || 32} ·{' '}
+                          {ru.room.allowConcurrentUse ? 'Bersama' : 'Eksklusif'}
+                        </div>
+                      </div>
+                      <StatusBadge tone={ru.usedSlots > 0 ? 'sky' : 'neutral'}>
+                        {ru.usedSlots} JP
+                      </StatusBadge>
+                    </div>
+                    <div className="pt-2 border-t border-slate-100 space-y-1 flex-1">
+                      {roomSessions.length > 0 ? (
+                        roomSessions.slice(0, 6).map((s) => (
+                          <div
+                            key={s.cellKey}
+                            className="text-[11px] flex items-center justify-between gap-2 text-slate-600"
+                          >
+                            <span className="truncate">
+                              <strong className="text-slate-800">
+                                {getTimetableDayLabel(s.day).slice(0, 3)}
+                              </strong>{' '}
+                              J{s.periodNo} · {s.rombel} · {s.subjectName}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400 shrink-0 tabular-nums">
+                              {s.timeRange}
+                            </span>
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-[11px] text-slate-400">Belum ada sesi terjadwal.</p>
+                      )}
+                      {roomSessions.length > 6 && (
+                        <div className="text-[10px] text-slate-400 pt-0.5">
+                          +{roomSessions.length - 6} sesi lainnya
                         </div>
                       )}
                     </div>
-                  ) : (
-                    <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-200/70">
-                      Belum ada sesi terjadwal di ruangan ini.
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {viewMode === 'subject' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {subjects
-              .filter((s) => filterSubjectId === 'ALL' || s.id === filterSubjectId)
-              .map((sub) => {
-                const subSessions = filteredCells.filter((c) => c.subjectId === sub.id);
-                return (
-                  <div
-                    key={sub.id}
-                    className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-semibold text-slate-900">{sub.name}</div>
-                      <StatusBadge tone={subSessions.length > 0 ? 'sky' : 'neutral'}>
-                        {subSessions.length} JP terjadwal
-                      </StatusBadge>
-                    </div>
-                    {subSessions.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {subSessions.slice(0, 14).map((s) => (
-                          <span
-                            key={s.cellKey}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-[11px] text-slate-700"
-                          >
-                            <strong>{s.rombel}</strong> {getTimetableDayLabel(s.day).slice(0, 3)} J
-                            {s.periodNo} ({s.teacherName.split(' ')[0]})
-                          </span>
-                        ))}
-                        {subSessions.length > 14 && (
-                          <span className="text-[11px] text-slate-500">
-                            +{subSessions.length - 14} lagi
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-slate-400">Belum terjadwal pada matriks.</p>
-                    )}
                   </div>
                 );
               })}
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+
+          {viewMode === 'subject' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {subjects
+                .filter((s) => filterSubjectId === 'ALL' || s.id === filterSubjectId)
+                .map((sub) => {
+                  const subSessions = filteredCells.filter((c) => c.subjectId === sub.id);
+                  return (
+                    <div
+                      key={sub.id}
+                      className="border border-slate-200/80 rounded-xl p-4 bg-white space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-slate-900">{sub.name}</div>
+                        <StatusBadge tone={subSessions.length > 0 ? 'sky' : 'neutral'}>
+                          {subSessions.length} JP
+                        </StatusBadge>
+                      </div>
+                      {subSessions.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {subSessions.slice(0, 12).map((s) => (
+                            <span
+                              key={s.cellKey}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-slate-700"
+                            >
+                              <strong className="text-slate-900">{s.rombel}</strong>{' '}
+                              {getTimetableDayLabel(s.day).slice(0, 3)} J{s.periodNo}
+                            </span>
+                          ))}
+                          {subSessions.length > 12 && (
+                            <span className="text-[11px] text-slate-400 self-center">
+                              +{subSessions.length - 12} lagi
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-400">Belum terjadwal pada matriks.</p>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      </SectionCard>
+
+      {/* Publish Confirmation Dialog */}
+      <ConfirmModal
+        isOpen={isPublishConfirmOpen}
+        isProcessing={isPublishing}
+        onCancel={() => setIsPublishConfirmOpen(false)}
+        onConfirm={() => void handleConfirmPublish()}
+        confirmLabel={
+          pubStatus === 'published' || pubStatus === 'revised'
+            ? 'Publikasikan Revisi'
+            : 'Publikasikan Jadwal'
+        }
+        title="Publikasikan Jadwal Resmi Sekolah?"
+        description={`Jadwal v${(config.version || 0) + 1} (${stats.totalScheduledSessions} sesi, ${stats.incompleteSlots} JP belum terisi, 0 konflik keras) akan diterbitkan ke seluruh guru, disinkronkan ke Absensi Mapel, dan mengirim notifikasi.${pubNotes.trim() ? ` Catatan: "${pubNotes.trim()}"` : ''}`}
+        variant="primary"
+      />
     </AnimatedSection>
   );
 };
 
 // ============================================================
-// 4. VALIDATION ENGINE REPORT & SCHEDULE OPTIMIZATION ASSISTANT
+// 4. VALIDATION ENGINE (SIDE-BY-SIDE CONFLICT COMPARISON) & OPTIMIZER
 // ============================================================
 
 interface TimetableValidationAssistantPanelProps {
@@ -1205,8 +1318,14 @@ interface TimetableValidationAssistantPanelProps {
 export const TimetableValidationAssistantPanel: React.FC<
   TimetableValidationAssistantPanelProps
 > = ({ config, rombels, subjects, validation, onApplyRecommendations, onJumpToMatrix }) => {
+  const [severityFilter, setSeverityFilter] = useState<'all' | 'invalid' | 'warning'>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
+
+  const visibleIssues = useMemo(() => {
+    if (severityFilter === 'all') return validation.issues;
+    return validation.issues.filter((i) => i.severity === severityFilter);
+  }, [validation.issues, severityFilter]);
 
   const report = useMemo(() => {
     if (!hasAnalyzed) return null;
@@ -1252,142 +1371,202 @@ export const TimetableValidationAssistantPanel: React.FC<
   };
 
   return (
-    <AnimatedSection className="space-y-4">
-      {/* Validation Engine Panel */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Schedule Validation Engine (Pemeriksaan Bentrok &amp; Kepatuhan)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Memeriksa tumpukan interval waktu guru, rombel, ruangan, penugasan aktif, ketersediaan guru, dan alokasi JP.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <StatusBadge
-              tone={
-                validation.status === 'invalid'
-                  ? 'rose'
-                  : validation.status === 'warning'
-                    ? 'amber'
-                    : 'emerald'
-              }
-            >
-              {validation.invalidCount} Invalid · {validation.warningCount} Warning
-            </StatusBadge>
-            <button type="button" onClick={onJumpToMatrix} className={BTN_SECONDARY}>
-              Perbaiki di Matriks
-            </button>
-          </div>
-        </div>
+    <AnimatedSection className="space-y-5">
+      <StatStrip
+        columns={3}
+        items={[
+          {
+            label: 'Konflik Keras (Invalid)',
+            value: validation.invalidCount,
+            hint: 'Harus diselesaikan sebelum publikasi',
+            tone: validation.invalidCount > 0 ? 'rose' : 'emerald',
+            active: severityFilter === 'invalid',
+            onClick: () =>
+              setSeverityFilter((p) => (p === 'invalid' ? 'all' : 'invalid')),
+          },
+          {
+            label: 'Peringatan (Warning)',
+            value: validation.warningCount,
+            hint: 'Penugasan, preferensi, atau alokasi JP',
+            tone: validation.warningCount > 0 ? 'amber' : 'emerald',
+            active: severityFilter === 'warning',
+            onClick: () =>
+              setSeverityFilter((p) => (p === 'warning' ? 'all' : 'warning')),
+          },
+          {
+            label: 'Total Temuan',
+            value: validation.issues.length,
+            hint:
+              validation.issues.length === 0
+                ? 'Seluruh jadwal lulus validasi'
+                : 'Klik kartu di kiri untuk menyaring',
+            tone: 'sky',
+            active: severityFilter === 'all',
+            onClick: () => setSeverityFilter('all'),
+          },
+        ]}
+      />
 
-        {validation.issues.length === 0 ? (
-          <div className="p-4 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>
-              <strong>Seluruh jadwal valid!</strong> Tidak ditemukan bentrok guru, bentrok rombel, bentrok ruangan, maupun pelanggaran ketersediaan.
-            </span>
-          </div>
+      {/* Conflict Comparison Cards */}
+      <SectionCard
+        title="Daftar Validasi & Perbandingan Bentrok"
+        description="Memeriksa tumpukan interval waktu guru, rombel, ruangan, penugasan aktif, dan ketersediaan."
+        actions={
+          <button type="button" onClick={onJumpToMatrix} className={BTN_SECONDARY}>
+            Buka Matriks Jadwal
+          </button>
+        }
+      >
+        {visibleIssues.length === 0 ? (
+          <EmptyState
+            title={
+              validation.issues.length === 0
+                ? 'Tidak Ada Konflik Jadwal'
+                : 'Tidak Ada Temuan untuk Filter Ini'
+            }
+            description={
+              validation.issues.length === 0
+                ? 'Seluruh jadwal pada periode ini valid dan siap dipublikasikan.'
+                : 'Pilih filter lain untuk meninjau sisa catatan validasi.'
+            }
+          />
         ) : (
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-            {validation.issues.map((issue) => (
-              <div
-                key={issue.id}
-                className={`p-3.5 text-xs space-y-1.5 ${
-                  issue.severity === 'invalid' ? 'bg-rose-50/40' : 'bg-amber-50/30'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900">{issue.title}</span>
-                  <StatusBadge tone={issue.severity === 'invalid' ? 'rose' : 'amber'}>
-                    {issue.severity === 'invalid' ? 'Invalid (Blokir)' : 'Warning'}
-                  </StatusBadge>
-                </div>
-                <p className="text-slate-700 leading-relaxed">{issue.detail}</p>
-                {issue.records.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {issue.records.map((rec) => (
-                      <span
-                        key={rec.cellKey}
-                        className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
-                      >
-                        {getTimetableDayLabel(rec.day)} J{rec.periodNo} ({rec.timeRange}) ·{' '}
-                        <strong>{rec.rombel}</strong> · {rec.subjectName} · {rec.teacherName}
-                        {rec.roomName ? ` · ${rec.roomName}` : ''}
-                      </span>
-                    ))}
+          <div className="space-y-3">
+            {visibleIssues.map((issue) => {
+              const isPair = issue.records.length === 2;
+              return (
+                <div
+                  key={issue.id}
+                  className={`rounded-xl border p-4 space-y-3 text-xs ${
+                    issue.severity === 'invalid'
+                      ? 'bg-rose-50/40 border-rose-200/80'
+                      : 'bg-amber-50/30 border-amber-200/80'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge tone={issue.severity === 'invalid' ? 'rose' : 'amber'}>
+                          {ISSUE_CODE_LABELS[issue.code]}
+                        </StatusBadge>
+                        <span className="font-semibold text-slate-900">{issue.title}</span>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">{issue.detail}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onJumpToMatrix}
+                      className={BTN_SECONDARY}
+                    >
+                      Perbaiki
+                    </button>
                   </div>
-                )}
-              </div>
-            ))}
+
+                  {/* Side-by-Side Comparison when 2 records conflict */}
+                  {isPair ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                      {issue.records.map((rec, idx) => (
+                        <div
+                          key={rec.cellKey}
+                          className="rounded-lg bg-white border border-slate-200/80 p-3 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              Jadwal {idx === 0 ? 'A' : 'B'}
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded">
+                              {rec.timeRange}
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            {rec.subjectName} · Kelas {rec.rombel}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {rec.teacherName}
+                            {rec.roomName ? ` · ${rec.roomName}` : ''} ·{' '}
+                            {getTimetableDayLabel(rec.day)} Jam {rec.periodNo}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    issue.records.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {issue.records.map((rec) => (
+                          <span
+                            key={rec.cellKey}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] text-slate-700"
+                          >
+                            {getTimetableDayLabel(rec.day)} J{rec.periodNo} ({rec.timeRange}) ·{' '}
+                            <strong>{rec.rombel}</strong> · {rec.subjectName} · {rec.teacherName}
+                          </span>
+                        ))}
+                      </div>
+                    )
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
-      </div>
+      </SectionCard>
 
       {/* Schedule Optimization Assistant */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-sky-700" />
-              <span>Schedule Optimization Assistant</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Menghasilkan rekomendasi penempatan JP yang belum terjadwal dengan meminimalkan jam kosong guru, bentrok, dan penumpukan harian.
-            </p>
-          </div>
+      <SectionCard
+        title="Asisten Optimasi Distribusi Jadwal"
+        description="Rekomendasikan penempatan JP yang belum terjadwal secara bebas bentrok dan seimbang."
+        actions={
           <button type="button" onClick={handleRunOptimizer} className={BTN_PRIMARY}>
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Analisis &amp; Buat Rekomendasi</span>
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Buat Rekomendasi</span>
           </button>
-        </div>
-
-        {report && (
-          <div className="space-y-3.5">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-slate-500">Skor Saat Ini</div>
-                <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
-                  {report.currentScore}/100
-                </div>
-              </div>
-              <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
-                <div className="text-sky-800">Proyeksi Skor</div>
-                <div className="text-lg font-bold text-sky-900 tabular-nums mt-0.5">
-                  {report.projectedScore}/100
-                </div>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-slate-500">Belum Terjadwal</div>
-                <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
-                  {report.unscheduledBefore} JP → {report.unscheduledAfter} JP
-                </div>
-              </div>
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
-                <div className="text-emerald-800">Rekomendasi Siap</div>
-                <div className="text-lg font-bold text-emerald-900 tabular-nums mt-0.5">
-                  {report.recommendations.length} Slot
-                </div>
-              </div>
-            </div>
+        }
+      >
+        {!report ? (
+          <EmptyState
+            title="Siap Menganalisis Alokasi Jam"
+            description="Klik Buat Rekomendasi untuk menyusun usulan penempatan otomatis berdasarkan pembagian jam dan ketersediaan guru."
+          />
+        ) : (
+          <div className="space-y-4">
+            <StatStrip
+              columns={4}
+              delay={0}
+              items={[
+                { label: 'Skor Saat Ini', value: `${report.currentScore}/100` },
+                {
+                  label: 'Proyeksi Skor',
+                  value: `${report.projectedScore}/100`,
+                  tone: 'sky',
+                },
+                {
+                  label: 'JP Belum Terjadwal',
+                  value: `${report.unscheduledBefore} → ${report.unscheduledAfter}`,
+                },
+                {
+                  label: 'Slot Rekomendasi',
+                  value: report.recommendations.length,
+                  tone: 'emerald',
+                },
+              ]}
+            />
 
             {report.recommendations.length === 0 ? (
               <EmptyState
                 title="Tidak Ada Slot Baru untuk Dioptimalkan"
-                description="Seluruh alokasi pembagian jam guru sudah terjadwal, atau belum ada data Pembagian Jam di tab Pembagian Jam & Kurikulum."
+                description="Seluruh alokasi pembagian jam guru sudah terjadwal, atau belum ada data pada tab Pembagian Jam."
               />
             ) : (
               <>
-                <div className="border border-slate-200 rounded-lg max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
+                <div className="border border-slate-200/80 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
                   {report.recommendations.map((rec) => {
                     const checked = selectedIds.has(rec.id);
                     return (
                       <label
                         key={rec.id}
-                        className="px-3.5 py-2.5 flex items-start justify-between gap-3 hover:bg-slate-50 cursor-pointer"
+                        className="px-4 py-3 flex items-start justify-between gap-3 hover:bg-slate-50 cursor-pointer"
                       >
-                        <div className="flex items-start gap-2.5">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -1401,14 +1580,14 @@ export const TimetableValidationAssistantPanel: React.FC<
                             }}
                             className="mt-0.5 rounded border-slate-300 text-sky-800"
                           />
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              {getTimetableDayLabel(rec.day)} Jam {rec.periodNo} ({rec.timeRange}) ·
-                              Kelas {rec.rombel} · {rec.subjectName}
+                          <div className="min-w-0">
+                            <div className="font-medium text-slate-900">
+                              {getTimetableDayLabel(rec.day)} Jam {rec.periodNo} ({rec.timeRange}) ·{' '}
+                              <strong>Kelas {rec.rombel}</strong> · {rec.subjectName}
                             </div>
-                            <div className="text-[11px] text-slate-600 mt-0.5">
-                              Guru: <strong>{rec.teacherName}</strong>
-                              {rec.roomName ? ` · Ruang: ${rec.roomName}` : ''} — {rec.reason}
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {rec.teacherName}
+                              {rec.roomName ? ` · ${rec.roomName}` : ''} — {rec.reason}
                             </div>
                           </div>
                         </div>
@@ -1417,7 +1596,7 @@ export const TimetableValidationAssistantPanel: React.FC<
                     );
                   })}
                 </div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="text-xs text-slate-500">
                     {selectedIds.size} dari {report.recommendations.length} rekomendasi dipilih.
                   </span>
@@ -1427,21 +1606,21 @@ export const TimetableValidationAssistantPanel: React.FC<
                     disabled={selectedIds.size === 0}
                     className={BTN_PRIMARY}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Terapkan Rekomendasi Terpilih ke Draf</span>
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Terapkan ke Draf</span>
                   </button>
                 </div>
               </>
             )}
           </div>
         )}
-      </div>
+      </SectionCard>
     </AnimatedSection>
   );
 };
 
 // ============================================================
-// 5. RESOURCES, AVAILABILITY, SUBSTITUTIONS & CHANGE REQUESTS
+// 5. OPERATIONS SUITE (REQUESTS, SUBSTITUTIONS, ROOMS, AVAILABILITY)
 // ============================================================
 
 interface TimetableOperationsSuiteProps {
@@ -1475,7 +1654,7 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
   onReviewRequest,
   onSendNotification,
 }) => {
-  const [subTab, setSubTab] = useState<'rooms' | 'availability' | 'substitutions' | 'requests'>(
+  const [subTab, setSubTab] = useState<'requests' | 'substitutions' | 'rooms' | 'availability'>(
     'requests',
   );
 
@@ -1504,7 +1683,9 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
   const [subDay, setSubDay] = useState<TimetableDay>(1);
   const [subPeriod, setSubPeriod] = useState(1);
   const [subRombel, setSubRombel] = useState<RombelId>(rombels[0] || '1A');
-  const [substituteTeacherUid, setSubstituteTeacherUid] = useState(teachers[1]?.uid || teachers[0]?.uid || '');
+  const [substituteTeacherUid, setSubstituteTeacherUid] = useState(
+    teachers[1]?.uid || teachers[0]?.uid || '',
+  );
   const [subReason, setSubReason] = useState('');
   const [opMode, setOpMode] = useState<'substitution' | 'cancellation'>('substitution');
 
@@ -1625,7 +1806,7 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
         message: `Anda ditetapkan sebagai guru pengganti ${subjectName} di Kelas ${subRombel} pada ${subDate} Jam ke-${subPeriod} menggantikan ${record.originalTeacherName}. Alasan: ${record.reason}`,
         relatedCellKey: cellKey,
       });
-      notifySuccess('Guru pengganti tercatat (penugasan utama tetap terjaga) & notifikasi dikirim.');
+      notifySuccess('Guru pengganti tercatat & notifikasi dikirim.');
     } else {
       const cancel: ScheduleCancellation = {
         id: `canc_${Date.now()}`,
@@ -1665,27 +1846,27 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
         recipientUid: cell.teacherUid,
         type: 'cancellation',
         title: `Pembatalan Sesi · ${subjectName} (${subRombel})`,
-        message: `Sesi ${subjectName} Kelas ${subRombel} pada ${subDate} Jam ke-${subPeriod} ditandai dibatalkan/ditunda. Alasan: ${cancel.reason}`,
+        message: `Sesi ${subjectName} Kelas ${subRombel} pada ${subDate} Jam ke-${subPeriod} dibatalkan/ditunda. Alasan: ${cancel.reason}`,
         relatedCellKey: cellKey,
       });
-      notifySuccess('Pembatalan sesi tercatat dalam riwayat & notifikasi dikirim.');
+      notifySuccess('Pembatalan sesi tercatat & notifikasi dikirim.');
     }
     setSubReason('');
   };
 
   return (
     <AnimatedSection className="space-y-4">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-xl">
         {(
           [
             {
               id: 'requests',
-              label: 'Permintaan Guru & Riwayat',
+              label: 'Usulan & Riwayat',
               icon: Inbox,
               badge: pendingCount > 0 ? pendingCount : undefined,
             },
-            { id: 'substitutions', label: 'Guru Pengganti & Pembatalan', icon: UserPlus },
-            { id: 'rooms', label: 'Manajemen Ruangan', icon: Building2 },
+            { id: 'substitutions', label: 'Guru Pengganti', icon: UserPlus },
+            { id: 'rooms', label: 'Ruangan', icon: Building2 },
             { id: 'availability', label: 'Ketersediaan Guru', icon: CalendarClock },
           ] as const
         ).map((item) => {
@@ -1696,16 +1877,16 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
               key={item.id}
               type="button"
               onClick={() => setSubTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
                 active
-                  ? 'bg-sky-800 border-sky-800 text-white'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{item.label}</span>
               {'badge' in item && item.badge !== undefined && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px]">
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-semibold">
                   {item.badge}
                 </span>
               )}
@@ -1714,45 +1895,35 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
         })}
       </div>
 
-      {/* SUBTAB 1: CHANGE REQUESTS & CHANGELOG */}
+      {/* SUBTAB 1: CHANGE REQUESTS (Before -> After) & CHANGELOG */}
       {subTab === 'requests' && (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Permintaan Perubahan Jadwal dari Guru
-              </h3>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <SectionCard
+            title="Permintaan Perubahan Jadwal"
+            description="Usulan pindah hari, tukar sesi, atau ganti ruangan dari guru."
+            actions={
               <StatusBadge tone={pendingCount > 0 ? 'amber' : 'neutral'}>
                 {pendingCount} Menunggu
               </StatusBadge>
-            </div>
-
+            }
+          >
             {changeRequests.length === 0 ? (
               <EmptyState
-                title="Belum Ada Permintaan Perubahan"
-                description="Usulan pindah jam, tukar jadwal, atau ganti ruangan yang diajukan guru akan muncul di sini."
+                title="Belum Ada Permintaan"
+                description="Permintaan penyesuaian jadwal yang diajukan guru akan tampil di sini."
               />
             ) : (
-              <div className="space-y-2.5 max-h-[460px] overflow-y-auto">
+              <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
                 {changeRequests.map((req) => {
                   const subName = subjectMap.get(req.subjectId)?.name || req.subjectId;
                   return (
                     <div
                       key={req.id}
-                      className="border border-slate-200 rounded-lg p-3.5 text-xs space-y-2"
+                      className="border border-slate-200/80 rounded-xl p-3.5 text-xs space-y-2.5 bg-white"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-semibold text-slate-900">
-                            {req.requesterName} · {subName} (Kelas {req.sourceRombel})
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Asal: {getTimetableDayLabel(req.sourceDay)} Jam {req.sourcePeriodNo}
-                            {req.proposedDay
-                              ? ` → Usulan: ${getTimetableDayLabel(req.proposedDay)} Jam ${req.proposedPeriodNo || req.sourcePeriodNo}`
-                              : ''}
-                            {req.proposedRoomName ? ` · Ruang: ${req.proposedRoomName}` : ''}
-                          </div>
+                        <div className="font-semibold text-slate-900">
+                          {req.requesterName} · {subName} (Kelas {req.sourceRombel})
                         </div>
                         <StatusBadge
                           tone={
@@ -1774,7 +1945,34 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
                                 : 'Dibatalkan'}
                         </StatusBadge>
                       </div>
-                      <p className="text-slate-700 bg-slate-50 rounded p-2">{req.reason}</p>
+
+                      {/* Before -> After comparison strip */}
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] bg-slate-50 border border-slate-200/70 rounded-lg px-3 py-2">
+                        <span className="text-slate-600">
+                          Semula:{' '}
+                          <strong className="text-slate-900">
+                            {getTimetableDayLabel(req.sourceDay)} J{req.sourcePeriodNo}
+                          </strong>
+                        </span>
+                        {(req.proposedDay || req.proposedRoomName) && (
+                          <>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                            <span className="text-sky-900">
+                              Usulan:{' '}
+                              <strong>
+                                {req.proposedDay
+                                  ? `${getTimetableDayLabel(req.proposedDay)} J${req.proposedPeriodNo || req.sourcePeriodNo}`
+                                  : `Ruang ${req.proposedRoomName}`}
+                              </strong>
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <p className="text-slate-700 leading-relaxed">
+                        <span className="text-slate-500">Alasan:</span> {req.reason}
+                      </p>
+
                       {req.status === 'pending' ? (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <input
@@ -1783,8 +1981,8 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
                             onChange={(e) =>
                               setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
                             }
-                            placeholder="Catatan keputusan operator..."
-                            className="flex-1 min-w-[160px] h-8 px-2.5 text-xs border border-slate-200 rounded-lg"
+                            placeholder="Catatan keputusan..."
+                            className={`${INPUT_CLS} !h-9 !text-xs flex-1 min-w-[160px]`}
                           />
                           <button
                             type="button"
@@ -1807,8 +2005,8 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
                         </div>
                       ) : (
                         req.reviewNote && (
-                          <p className="text-[11px] text-slate-500">
-                            Catatan ({req.reviewedByName || 'Admin'}): {req.reviewNote}
+                          <p className="text-[11px] text-slate-500 bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                            Keputusan ({req.reviewedByName || 'Admin'}): {req.reviewNote}
                           </p>
                         )
                       )}
@@ -1817,29 +2015,29 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
                 })}
               </div>
             )}
-          </div>
+          </SectionCard>
 
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <History className="w-4 h-4 text-slate-600" />
-              <span>Riwayat Publikasi &amp; Perubahan Jadwal</span>
-            </h3>
-            <div className="space-y-2 max-h-[460px] overflow-y-auto">
+          <SectionCard
+            title="Riwayat Publikasi & Perubahan"
+            description="Jejak audit versi publikasi dan modifikasi jadwal periode aktif."
+            actions={<History className="w-4 h-4 text-slate-400" aria-hidden="true" />}
+          >
+            <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
               {(config.publications || []).map((pub) => (
                 <div
                   key={`pub_${pub.version}_${pub.publishedAt}`}
-                  className="p-3 rounded-lg bg-sky-50/60 border border-sky-200/80 text-xs"
+                  className="p-3 rounded-xl bg-sky-50/50 border border-sky-200/70 text-xs space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-sky-900">
                       Versi v{pub.version} · {TIMETABLE_STATUS_LABELS[pub.status]}
                     </span>
-                    <span className="font-mono text-[10px] text-slate-500">
+                    <span className="font-mono text-[10px] text-slate-500 tabular-nums">
                       {new Date(pub.publishedAt).toLocaleString('id-ID')}
                     </span>
                   </div>
-                  <p className="text-slate-700 mt-0.5">
-                    Oleh {pub.publishedByName}
+                  <p className="text-slate-700">
+                    {pub.publishedByName}
                     {pub.notes ? ` — ${pub.notes}` : ''}
                   </p>
                 </div>
@@ -1847,161 +2045,180 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
               {(config.changeLogs || []).map((log) => (
                 <div
                   key={log.id}
-                  className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                  className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-800">{log.actorName}</span>
-                    <span className="font-mono text-[10px] text-slate-500">
+                    <span className="font-medium text-slate-800">{log.actorName}</span>
+                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
                       {new Date(log.timestamp).toLocaleString('id-ID')}
                     </span>
                   </div>
-                  <p className="text-slate-600 mt-0.5">{log.summary}</p>
+                  <p className="text-slate-600">{log.summary}</p>
                 </div>
               ))}
               {(config.publications || []).length === 0 && (config.changeLogs || []).length === 0 && (
-                <p className="text-xs text-slate-500 py-6 text-center">
-                  Belum ada riwayat perubahan atau publikasi tercatat pada periode ini.
-                </p>
+                <EmptyState
+                  title="Belum Ada Riwayat"
+                  description="Perubahan dan publikasi jadwal akan tercatat otomatis di sini."
+                />
               )}
             </div>
-          </div>
+          </SectionCard>
         </div>
       )}
 
       {/* SUBTAB 2: SUBSTITUTIONS & CANCELLATIONS */}
       {subTab === 'substitutions' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setOpMode('substitution')}
-                className={opMode === 'substitution' ? BTN_PRIMARY : BTN_SECONDARY}
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Tetapkan Guru Pengganti</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setOpMode('cancellation')}
-                className={opMode === 'cancellation' ? BTN_DANGER : BTN_SECONDARY}
-              >
-                <UserMinus className="w-3.5 h-3.5" />
-                <span>Catat Pembatalan Sesi</span>
-              </button>
-            </div>
-            <p className="text-xs text-slate-500">
-              {opMode === 'substitution'
-                ? 'Menetapkan guru pengganti sementara pada tanggal tertentu tanpa mengubah penugasan utama.'
-                : 'Mencatat pembatalan atau penundaan sesi pada tanggal tertentu tanpa menghapus jadwal asli.'}
-            </p>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <SectionCard
+            title={
+              opMode === 'substitution'
+                ? 'Tetapkan Guru Pengganti'
+                : 'Catat Pembatalan Sesi'
+            }
+            description={
+              opMode === 'substitution'
+                ? 'Penggantian sementara pada tanggal tertentu tanpa mengubah penugasan utama.'
+                : 'Menandai sesi batal/tunda tanpa menghapus jadwal asli dari riwayat.'
+            }
+          >
+            <div className="space-y-4">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setOpMode('substitution')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                    opMode === 'substitution'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Guru Pengganti</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpMode('cancellation')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                    opMode === 'cancellation'
+                      ? 'bg-white text-rose-700 shadow-xs border border-rose-200/80'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Pembatalan Sesi</span>
+                </button>
+              </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label="Tanggal Pelaksanaan">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <FormField label="Tanggal Pelaksanaan" required>
+                  <input
+                    type="date"
+                    value={subDate}
+                    onChange={(e) => setSubDate(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </FormField>
+                <FormField label="Hari Jadwal" required>
+                  <select
+                    value={subDay}
+                    onChange={(e) => setSubDay(Number(e.target.value) as TimetableDay)}
+                    className={SELECT_CLS}
+                  >
+                    {config.activeDays.map((d) => (
+                      <option key={d} value={d}>
+                        {getTimetableDayLabel(d)}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <FormField label="Jam Pelajaran" required>
+                  <select
+                    value={subPeriod}
+                    onChange={(e) => setSubPeriod(Number(e.target.value))}
+                    className={SELECT_CLS}
+                  >
+                    {config.periods
+                      .filter((p) => !p.isBreak)
+                      .map((p) => (
+                        <option key={p.periodNo} value={p.periodNo}>
+                          Jam {p.periodNo} ({p.startTime}–{p.endTime})
+                        </option>
+                      ))}
+                  </select>
+                </FormField>
+                <FormField label="Rombongan Belajar" required>
+                  <select
+                    value={subRombel}
+                    onChange={(e) => setSubRombel(e.target.value as RombelId)}
+                    className={SELECT_CLS}
+                  >
+                    {rombels.map((r) => (
+                      <option key={r} value={r}>
+                        Kelas {r}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              </div>
+
+              {opMode === 'substitution' && (
+                <FormField label="Guru Pengganti Sementara" required>
+                  <select
+                    value={substituteTeacherUid}
+                    onChange={(e) => setSubstituteTeacherUid(e.target.value)}
+                    className={SELECT_CLS}
+                  >
+                    {teachers.map((t) => (
+                      <option key={t.uid} value={t.uid}>
+                        [{t.code}] {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
+
+              <FormField label="Alasan" required>
                 <input
-                  type="date"
-                  value={subDate}
-                  onChange={(e) => setSubDate(e.target.value)}
+                  type="text"
+                  value={subReason}
+                  onChange={(e) => setSubReason(e.target.value)}
+                  placeholder="Mis. Dinas luar, izin sakit, atau kegiatan sekolah..."
                   className={INPUT_CLS}
                 />
               </FormField>
-              <FormField label="Hari Jadwal">
-                <select
-                  value={subDay}
-                  onChange={(e) => setSubDay(Number(e.target.value) as TimetableDay)}
-                  className={INPUT_CLS}
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleRecordSubstitutionOrCancel()}
+                  className={opMode === 'substitution' ? BTN_PRIMARY : BTN_DANGER}
                 >
-                  {config.activeDays.map((d) => (
-                    <option key={d} value={d}>
-                      {getTimetableDayLabel(d)}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              <FormField label="Jam Pelajaran Ke-">
-                <select
-                  value={subPeriod}
-                  onChange={(e) => setSubPeriod(Number(e.target.value))}
-                  className={INPUT_CLS}
-                >
-                  {config.periods
-                    .filter((p) => !p.isBreak)
-                    .map((p) => (
-                      <option key={p.periodNo} value={p.periodNo}>
-                        Jam {p.periodNo} ({p.startTime}–{p.endTime})
-                      </option>
-                    ))}
-                </select>
-              </FormField>
-              <FormField label="Rombel">
-                <select
-                  value={subRombel}
-                  onChange={(e) => setSubRombel(e.target.value as RombelId)}
-                  className={INPUT_CLS}
-                >
-                  {rombels.map((r) => (
-                    <option key={r} value={r}>
-                      Kelas {r}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
+                  <span>
+                    {opMode === 'substitution'
+                      ? 'Simpan & Kirim Notifikasi'
+                      : 'Catat Pembatalan'}
+                  </span>
+                </button>
+              </div>
             </div>
+          </SectionCard>
 
-            {opMode === 'substitution' && (
-              <FormField label="Guru Pengganti Sementara">
-                <select
-                  value={substituteTeacherUid}
-                  onChange={(e) => setSubstituteTeacherUid(e.target.value)}
-                  className={INPUT_CLS}
-                >
-                  {teachers.map((t) => (
-                    <option key={t.uid} value={t.uid}>
-                      [{t.code}] {t.name}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-            )}
-
-            <FormField label="Alasan">
-              <input
-                type="text"
-                value={subReason}
-                onChange={(e) => setSubReason(e.target.value)}
-                placeholder="Mis. Guru utama dinas luar / izin sakit / kegiatan sekolah..."
-                className={INPUT_CLS}
-              />
-            </FormField>
-
-            <button
-              type="button"
-              onClick={() => void handleRecordSubstitutionOrCancel()}
-              className={opMode === 'substitution' ? BTN_PRIMARY : BTN_DANGER}
-            >
-              <span>
-                {opMode === 'substitution'
-                  ? 'Simpan Guru Pengganti & Kirim Notifikasi'
-                  : 'Simpan Pembatalan Sesi & Kirim Notifikasi'}
-              </span>
-            </button>
-          </div>
-
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Daftar Guru Pengganti &amp; Pembatalan Aktif
-            </h3>
-            <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
+          <SectionCard
+            title="Catatan Penggantian & Pembatalan"
+            description="Daftar aktif guru pengganti sementara dan sesi yang dibatalkan."
+          >
+            <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1 text-xs">
               {(config.substitutions || []).map((s) => (
                 <div
                   key={s.id}
-                  className="p-3 rounded-lg bg-sky-50/50 border border-sky-200/80 space-y-1"
+                  className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-900">
-                      {s.date} · {getTimetableDayLabel(s.day)} J{s.periodNo} · Kelas {s.rombel}
+                      {s.date} · {getTimetableDayLabel(s.day)} J{s.periodNo} · {s.rombel}
                     </span>
-                    <StatusBadge tone="sky">Guru Pengganti</StatusBadge>
+                    <StatusBadge tone="amber">Pengganti</StatusBadge>
                   </div>
                   <p className="text-slate-700">
                     <strong>{s.substituteTeacherName}</strong> menggantikan {s.originalTeacherName} (
@@ -2013,11 +2230,11 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
               {(config.cancellations || []).map((c) => (
                 <div
                   key={c.id}
-                  className="p-3 rounded-lg bg-rose-50/50 border border-rose-200/80 space-y-1"
+                  className="p-3.5 rounded-xl bg-rose-50/40 border border-rose-200/80 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-900">
-                      {c.date} · {getTimetableDayLabel(c.day)} J{c.periodNo} · Kelas {c.rombel}
+                      {c.date} · {getTimetableDayLabel(c.day)} J{c.periodNo} · {c.rombel}
                     </span>
                     <StatusBadge tone="rose">Dibatalkan</StatusBadge>
                   </div>
@@ -2029,145 +2246,148 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
               ))}
               {(config.substitutions || []).length === 0 &&
                 (config.cancellations || []).length === 0 && (
-                  <p className="text-slate-500 text-center py-6">
-                    Belum ada catatan guru pengganti atau pembatalan sesi.
-                  </p>
+                  <EmptyState
+                    title="Belum Ada Catatan"
+                    description="Belum ada guru pengganti maupun pembatalan sesi pada periode ini."
+                  />
                 )}
             </div>
-          </div>
+          </SectionCard>
         </div>
       )}
 
       {/* SUBTAB 3: ROOM MANAGEMENT */}
       {subTab === 'rooms' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">Tambah Ruangan Sekolah</h3>
-            <FormField label="Kode Ruangan">
-              <input
-                type="text"
-                value={newRoomCode}
-                onChange={(e) => setNewRoomCode(e.target.value)}
-                placeholder="Contoh: LAB-IPA"
-                className={INPUT_CLS}
-              />
-            </FormField>
-            <FormField label="Nama Ruangan">
-              <input
-                type="text"
-                value={newRoomName}
-                onChange={(e) => setNewRoomName(e.target.value)}
-                placeholder="Contoh: Laboratorium IPA"
-                className={INPUT_CLS}
-              />
-            </FormField>
-            <div className="grid grid-cols-2 gap-2.5">
-              <FormField label="Jenis">
-                <select
-                  value={newRoomType}
-                  onChange={(e) => setNewRoomType(e.target.value as TimetableRoomType)}
-                  className={INPUT_CLS}
-                >
-                  <option value="classroom">Ruang Kelas</option>
-                  <option value="lab">Laboratorium</option>
-                  <option value="library">Perpustakaan</option>
-                  <option value="hall">Aula / Mushola</option>
-                  <option value="field">Lapangan</option>
-                  <option value="other">Lainnya</option>
-                </select>
-              </FormField>
-              <FormField label="Kapasitas">
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={newRoomCapacity}
-                  onChange={(e) => setNewRoomCapacity(Number(e.target.value))}
-                  className={INPUT_CLS}
-                />
-              </FormField>
-            </div>
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newRoomConcurrent}
-                onChange={(e) => setNewRoomConcurrent(e.target.checked)}
-                className="rounded border-slate-300 text-sky-800"
-              />
-              <span>Izinkan dipakai bersamaan oleh &gt;1 rombel (mis. Lapangan)</span>
-            </label>
-            <button type="button" onClick={handleAddRoom} className={BTN_PRIMARY}>
-              <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Ruangan</span>
-            </button>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-4">
+            <SectionCard title="Tambah Ruangan" description="Daftarkan ruang kelas, lab, atau lapangan.">
+              <div className="space-y-3.5">
+                <FormField label="Kode Ruangan" required>
+                  <input
+                    type="text"
+                    value={newRoomCode}
+                    onChange={(e) => setNewRoomCode(e.target.value)}
+                    placeholder="Contoh: LAB-IPA"
+                    className={INPUT_CLS}
+                  />
+                </FormField>
+                <FormField label="Nama Ruangan" required>
+                  <input
+                    type="text"
+                    value={newRoomName}
+                    onChange={(e) => setNewRoomName(e.target.value)}
+                    placeholder="Contoh: Laboratorium IPA"
+                    className={INPUT_CLS}
+                  />
+                </FormField>
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField label="Jenis">
+                    <select
+                      value={newRoomType}
+                      onChange={(e) => setNewRoomType(e.target.value as TimetableRoomType)}
+                      className={SELECT_CLS}
+                    >
+                      <option value="classroom">Ruang Kelas</option>
+                      <option value="lab">Laboratorium</option>
+                      <option value="library">Perpustakaan</option>
+                      <option value="hall">Aula / Mushola</option>
+                      <option value="field">Lapangan</option>
+                      <option value="other">Lainnya</option>
+                    </select>
+                  </FormField>
+                  <FormField label="Kapasitas">
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={newRoomCapacity}
+                      onChange={(e) => setNewRoomCapacity(Number(e.target.value))}
+                      className={INPUT_CLS}
+                    />
+                  </FormField>
+                </div>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={newRoomConcurrent}
+                    onChange={(e) => setNewRoomConcurrent(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-sky-800"
+                  />
+                  <span>Izinkan dipakai bersamaan oleh beberapa rombel</span>
+                </label>
+                <button type="button" onClick={handleAddRoom} className={`${BTN_PRIMARY} w-full`}>
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tambah Ruangan</span>
+                </button>
+              </div>
+            </SectionCard>
           </div>
 
-          <div className="lg:col-span-2 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Daftar Ruangan Terdaftar ({rooms.length})
-            </h3>
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="px-3 py-2 text-left font-semibold">Kode</th>
-                    <th className="px-3 py-2 text-left font-semibold">Nama Ruangan</th>
-                    <th className="px-3 py-2 text-left font-semibold">Rombel Default</th>
-                    <th className="px-3 py-2 text-right font-semibold">Kapasitas</th>
-                    <th className="px-3 py-2 text-left font-semibold">Mode Pakai</th>
-                    <th className="px-3 py-2 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {rooms.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-3 py-2 font-mono font-semibold text-sky-900">{r.code}</td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{r.name}</td>
-                      <td className="px-3 py-2 text-slate-600">{r.defaultRombel || '-'}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{r.capacity || 32}</td>
-                      <td className="px-3 py-2">
-                        <StatusBadge tone={r.allowConcurrentUse ? 'emerald' : 'neutral'}>
-                          {r.allowConcurrentUse ? 'Bersama' : 'Eksklusif'}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteRoom(r.id)}
-                          aria-label={`Hapus ${r.name}`}
-                          className="p-1 text-slate-400 hover:text-rose-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
+          <div className="lg:col-span-8">
+            <SectionCard
+              title={`Daftar Ruangan (${rooms.length})`}
+              description="Ruangan eksklusif otomatis dicek bentroknya oleh Schedule Validation Engine."
+              noPadding
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-2.5 text-left font-medium">Kode</th>
+                      <th className="px-4 py-2.5 text-left font-medium">Nama Ruangan</th>
+                      <th className="px-4 py-2.5 text-left font-medium">Rombel Default</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Kapasitas</th>
+                      <th className="px-4 py-2.5 text-left font-medium">Mode Pakai</th>
+                      <th className="px-4 py-2.5 text-right font-medium w-16">Aksi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rooms.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-2.5 font-mono font-semibold text-sky-900">
+                          {r.code}
+                        </td>
+                        <td className="px-4 py-2.5 font-medium text-slate-900">{r.name}</td>
+                        <td className="px-4 py-2.5 text-slate-600">{r.defaultRombel || '—'}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">
+                          {r.capacity || 32}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <StatusBadge tone={r.allowConcurrentUse ? 'emerald' : 'neutral'}>
+                            {r.allowConcurrentUse ? 'Bersama' : 'Eksklusif'}
+                          </StatusBadge>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRoom(r.id)}
+                            aria-label={`Hapus ${r.name}`}
+                            className={`${BTN_ICON} hover:text-rose-600 hover:bg-rose-50`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </SectionCard>
           </div>
         </div>
       )}
 
       {/* SUBTAB 4: TEACHER AVAILABILITY */}
       {subTab === 'availability' && (
-        <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                <UserCheck className="w-4 h-4 text-sky-800" />
-                <span>Pengaturan Ketersediaan &amp; Preferensi Guru</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                <strong>Hard constraint</strong> (hari/slot tidak tersedia) memblokir penempatan;{' '}
-                <strong>Soft constraint</strong> (preferensi waktu &amp; batas JP harian) memberi peringatan &amp; memandu Asisten Optimasi.
-              </p>
-            </div>
+        <SectionCard
+          title="Ketersediaan & Preferensi Guru"
+          description="Hard constraint (hari/slot terblokir) memblokir penempatan; soft constraint memandu Asisten Optimasi."
+          actions={
             <select
               aria-label="Pilih Guru untuk Pengaturan Ketersediaan"
               value={availTeacherUid}
               onChange={(e) => setAvailTeacherUid(e.target.value)}
-              className="h-9 px-3 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-800"
+              className={`${SELECT_CLS} !w-auto min-w-[230px]`}
             >
               {teachers.map((t) => (
                 <option key={t.uid} value={t.uid}>
@@ -2175,129 +2395,134 @@ export const TimetableOperationsSuite: React.FC<TimetableOperationsSuiteProps> =
                 </option>
               ))}
             </select>
-          </div>
+          }
+        >
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-2">
+                <span className="block text-xs font-medium text-slate-700">
+                  Hari Tersedia (Hard Constraint)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {TIMETABLE_DAYS.map((d) => {
+                    const allowed = currentAvail.availableDays.includes(d.day);
+                    return (
+                      <button
+                        key={d.day}
+                        type="button"
+                        onClick={() => {
+                          const nextDays = allowed
+                            ? currentAvail.availableDays.filter((x) => x !== d.day)
+                            : [...currentAvail.availableDays, d.day].sort((a, b) => a - b);
+                          updateTeacherAvailability({ availableDays: nextDays });
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                          allowed
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-700 line-through'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+              <FormField label="Preferensi Waktu (Soft Constraint)">
+                <select
+                  value={currentAvail.preferredTimeOfDay || 'any'}
+                  onChange={(e) =>
+                    updateTeacherAvailability({
+                      preferredTimeOfDay: e.target.value as TeacherTimePreference,
+                    })
+                  }
+                  className={SELECT_CLS}
+                >
+                  <option value="any">Fleksibel (Semua Waktu)</option>
+                  <option value="morning">Pagi (&lt; 10:00)</option>
+                  <option value="midday">Siang (10:00–13:00)</option>
+                  <option value="afternoon">Sore (&gt;= 13:00)</option>
+                </select>
+              </FormField>
+
+              <FormField label="Batas Maks. JP Harian (Soft)">
+                <input
+                  type="number"
+                  min={1}
+                  max={14}
+                  value={currentAvail.maxDailyJp ?? 8}
+                  onChange={(e) =>
+                    updateTeacherAvailability({
+                      maxDailyJp: Math.max(1, Number(e.target.value) || 8),
+                    })
+                  }
+                  className={INPUT_CLS}
+                />
+              </FormField>
+            </div>
+
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-800">
-                Hari Tersedia Mengajar (Hard Constraint)
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                <UserCheck className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+                <span>Klik sel untuk menandai slot Tidak Tersedia (Blokir)</span>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {TIMETABLE_DAYS.map((d) => {
-                  const allowed = currentAvail.availableDays.includes(d.day);
-                  return (
-                    <button
-                      key={d.day}
-                      type="button"
-                      onClick={() => {
-                        const nextDays = allowed
-                          ? currentAvail.availableDays.filter((x) => x !== d.day)
-                          : [...currentAvail.availableDays, d.day].sort((a, b) => a - b);
-                        updateTeacherAvailability({ availableDays: nextDays });
-                      }}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
-                        allowed
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                          : 'bg-rose-50 border-rose-200 text-rose-800 line-through'
-                      }`}
-                    >
-                      {d.label}
-                    </button>
-                  );
-                })}
+              <div className="overflow-x-auto border border-slate-200/80 rounded-xl">
+                <table className="w-full text-[11px]">
+                  <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-medium w-28">Jam</th>
+                      {config.activeDays.map((d) => (
+                        <th key={d} className="px-2 py-2 text-center font-medium">
+                          {getTimetableDayLabel(d)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {config.periods
+                      .filter((p) => !p.isBreak)
+                      .map((p) => (
+                        <tr key={p.periodNo}>
+                          <td className="px-3 py-1.5 font-mono text-slate-600 whitespace-nowrap tabular-nums">
+                            J{p.periodNo} ({p.startTime})
+                          </td>
+                          {config.activeDays.map((d) => {
+                            const slotKey = `${d}_${p.periodNo}`;
+                            const blocked = (currentAvail.unavailableSlots || []).includes(slotKey);
+                            const dayOff = !currentAvail.availableDays.includes(d);
+                            return (
+                              <td key={slotKey} className="p-1 text-center">
+                                <button
+                                  type="button"
+                                  disabled={dayOff}
+                                  onClick={() => {
+                                    const next = blocked
+                                      ? currentAvail.unavailableSlots.filter((x) => x !== slotKey)
+                                      : [...(currentAvail.unavailableSlots || []), slotKey];
+                                    updateTeacherAvailability({ unavailableSlots: next });
+                                  }}
+                                  className={`w-full py-1.5 rounded-md text-[10px] font-medium transition-colors cursor-pointer ${
+                                    dayOff
+                                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                      : blocked
+                                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                        : 'bg-emerald-50/60 text-emerald-800 hover:bg-rose-50/80'
+                                  }`}
+                                >
+                                  {dayOff ? 'Libur' : blocked ? 'Blokir' : 'Tersedia'}
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
               </div>
-            </div>
-
-            <FormField label="Preferensi Waktu (Soft Constraint)">
-              <select
-                value={currentAvail.preferredTimeOfDay || 'any'}
-                onChange={(e) =>
-                  updateTeacherAvailability({
-                    preferredTimeOfDay: e.target.value as TeacherTimePreference,
-                  })
-                }
-                className={INPUT_CLS}
-              >
-                <option value="any">Fleksibel (Semua Waktu)</option>
-                <option value="morning">Pagi (&lt; 10:00)</option>
-                <option value="midday">Siang (10:00–13:00)</option>
-                <option value="afternoon">Sore (&gt;= 13:00)</option>
-              </select>
-            </FormField>
-
-            <FormField label="Batas Maks. JP per Hari (Soft)">
-              <input
-                type="number"
-                min={1}
-                max={14}
-                value={currentAvail.maxDailyJp ?? 8}
-                onChange={(e) =>
-                  updateTeacherAvailability({ maxDailyJp: Math.max(1, Number(e.target.value) || 8) })
-                }
-                className={INPUT_CLS}
-              />
-            </FormField>
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-800">
-              Blokir Slot Jam Tertentu (Klik untuk menandai Tidak Tersedia — Hard Constraint)
-            </div>
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-[11px]">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="px-2.5 py-2 text-left">Jam</th>
-                    {config.activeDays.map((d) => (
-                      <th key={d} className="px-2 py-2 text-center">
-                        {getTimetableDayLabel(d)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {config.periods
-                    .filter((p) => !p.isBreak)
-                    .map((p) => (
-                      <tr key={p.periodNo}>
-                        <td className="px-2.5 py-1.5 font-mono text-slate-600 whitespace-nowrap">
-                          J{p.periodNo} ({p.startTime})
-                        </td>
-                        {config.activeDays.map((d) => {
-                          const slotKey = `${d}_${p.periodNo}`;
-                          const blocked = (currentAvail.unavailableSlots || []).includes(slotKey);
-                          const dayOff = !currentAvail.availableDays.includes(d);
-                          return (
-                            <td key={slotKey} className="p-1 text-center">
-                              <button
-                                type="button"
-                                disabled={dayOff}
-                                onClick={() => {
-                                  const next = blocked
-                                    ? currentAvail.unavailableSlots.filter((x) => x !== slotKey)
-                                    : [...(currentAvail.unavailableSlots || []), slotKey];
-                                  updateTeacherAvailability({ unavailableSlots: next });
-                                }}
-                                className={`w-full py-1 rounded text-[10px] font-medium transition-colors ${
-                                  dayOff
-                                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                                    : blocked
-                                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                                      : 'bg-emerald-50/70 text-emerald-800 hover:bg-rose-50'
-                                }`}
-                              >
-                                {dayOff ? 'Libur' : blocked ? 'Blokir' : 'Tersedia'}
-                              </button>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
             </div>
           </div>
-        </div>
+        </SectionCard>
       )}
     </AnimatedSection>
   );
