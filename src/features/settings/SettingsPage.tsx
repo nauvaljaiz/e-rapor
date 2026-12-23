@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Building2, RotateCcw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
-import { AnimatedBanner, AnimatedCard } from '../../shared/components/MotionPrimitives';
+import {
+  AnimatedBanner,
+  AnimatedCard,
+  BTN_SECONDARY,
+  PageHeader,
+  StatusBadge,
+} from '../../shared/components';
 import { formatCloudErrorMessage, type ResetSchoolDataResult } from '../../services/raporStorage';
 import type {
   GradingConfig,
@@ -219,11 +225,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start" data-testid="settings-view">
+    <div className="space-y-6" data-testid="settings-view">
+      <PageHeader
+        title="Pengaturan Sekolah & Penilaian"
+        description="Konfigurasi identitas satuan pendidikan, tahun ajaran, rumus kehadiran, bobot nilai akhir rapor, KKM, dan sinkronisasi data."
+        meta={
+          <>
+            <StatusBadge tone="sky">Admin Sekolah</StatusBadge>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>{school.schoolName}</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">TA {school.academicYear} · Sem {school.semester}</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <StatusBadge tone={isSettingsDirty ? 'amber' : 'emerald'}>
+              {isSettingsDirty ? 'Ada perubahan belum disimpan' : 'Pengaturan tersimpan'}
+            </StatusBadge>
+          </>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={onOpenSubjectModal}
+              className={BTN_SECONDARY}
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Katalog Mapel</span>
+            </button>
+            {onSyncCloud && (
+              <button
+                type="button"
+                disabled={isSyncingCloud}
+                onClick={onSyncCloud}
+                className={BTN_SECONDARY}
+              >
+                <span>{isSyncingCloud ? 'Menyinkronkan...' : 'Sinkronkan Cloud'}</span>
+              </button>
+            )}
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
       {/* Kolom Kiri: Rumus Absensi & Bobot Nilai Akhir Rapor */}
       <section className="lg:col-span-6 space-y-5">
         {currentUserUid && (
-          <AnimatedCard delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 text-xs">
+          <AnimatedCard delay={0.02} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3 text-xs">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
@@ -288,7 +335,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Tabel 1: Rumus Absensi & Kehadiran */}
         <fieldset disabled={!isAdmin} className="space-y-5 border-0 p-0 m-0 min-w-0">
-          <AnimatedCard delay={0.04} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+          <AnimatedCard delay={0.04} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
             <div>
               <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
                 Rumus Absensi &amp; Kehadiran
@@ -418,7 +465,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </AnimatedCard>
 
           {/* Tabel 2: Bobot Nilai Akhir Rapor */}
-          <AnimatedCard delay={0.1} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+          <AnimatedCard delay={0.1} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
@@ -649,7 +696,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Kolom Kanan: Ringkasan Mata Pelajaran & Identitas Sekolah */}
       <section className="lg:col-span-6 space-y-5">
-        <AnimatedCard delay={0.06} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+        <AnimatedCard delay={0.06} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 flex items-center justify-center shrink-0 mt-0.5">
@@ -715,7 +762,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <AnimatedCard
             delay={0.12}
             data-testid="school-identity-card"
-            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 text-xs"
+            className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4 text-xs"
           >
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 flex items-center justify-center shrink-0 mt-0.5">
@@ -811,7 +858,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="lg:col-span-12">
         <AnimatedCard
           delay={0.22}
-          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 text-xs"
+          className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3 text-xs"
         >
           <AnimatedBanner show={Boolean(settingsError)} bannerKey="settings-error">
             <div
@@ -962,6 +1009,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </AnimatedCard>
       </section>
+      </div>
     </div>
   );
 };

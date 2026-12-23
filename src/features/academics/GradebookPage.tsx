@@ -2,7 +2,15 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { motion } from 'motion/react';
 import { Check, ChevronDown, Copy, Download, FileSpreadsheet, FileText, Save, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
-import { AnimatedBanner, AnimatedSection, EASE_SMOOTH } from '../../shared/components/MotionPrimitives';
+import {
+  AnimatedBanner,
+  AnimatedSection,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  EASE_SMOOTH,
+  PageHeader,
+  StatusBadge,
+} from '../../shared/components';
 import { TableTooltipProvider, TooltipTh } from '../../shared/components/TableTooltip';
 import {
   getKktpCellHeaderTooltip,
@@ -1142,9 +1150,69 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      <PageHeader
+        title="Input Nilai & Penilaian"
+        description="Kelola kehadiran, keaktifan, sikap, capaian formatif (TP/KKTP), dan sumatif (SLM/SAS) siswa per rombel."
+        meta={
+          <>
+            <StatusBadge tone="sky">
+              {isAdmin ? 'Akses Admin' : 'Guru Pengampu'}
+            </StatusBadge>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">TA {school.academicYear}</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>Semester {selectedSemester}</span>
+            {selectedRombel && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="font-medium text-slate-700">Kelas {selectedRombel}</span>
+              </>
+            )}
+            {resolvedActiveSubject && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="font-medium text-sky-900">{resolvedActiveSubject.name}</span>
+              </>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={onOpenSubjectModal}
+              className={BTN_SECONDARY}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Atur Mapel</span>
+            </button>
+            {resolvedActiveSubject && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportXlsx}
+                  className={BTN_SECONDARY}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ekspor Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportRekapPdf}
+                  className={BTN_PRIMARY}
+                >
+                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Rekap PDF</span>
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
+
       {/* Workspace Filter Bar: Rombel (1A-6D), Mata Pelajaran, Semester */}
-      <AnimatedSection delay={0.02} className="bg-white border border-slate-200/80 rounded-lg p-4 sm:p-5 space-y-4">
+      <AnimatedSection delay={0.04} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="space-y-3 min-w-0 flex-1">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 sm:gap-0 sm:divide-x sm:divide-slate-200/80">
@@ -1552,7 +1620,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
       {/* Spreadsheet Gradebook Table */}
       <AnimatedSection
         delay={0.14}
-        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+        className="bg-white border border-slate-200/80 rounded-xl overflow-hidden"
       >
         {students.length === 0 ? (
           <div className="px-5 py-8 sm:p-10 text-center space-y-3">

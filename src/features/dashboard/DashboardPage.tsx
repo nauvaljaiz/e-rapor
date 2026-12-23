@@ -17,11 +17,12 @@ import { useWorkspace } from '../../app/providers/WorkspaceContext';
 import { useAppRouter } from '../../app/routing/RouterContext';
 import { buildClassRoutePath } from '../../app/routing/routeRegistry';
 import {
-  AnimatedCard,
   AnimatedSection,
   BTN_PRIMARY,
   BTN_SECONDARY,
+  PageContainer,
   PageHeader,
+  StatStrip,
   StatusBadge,
 } from '../../shared/components';
 import {
@@ -359,7 +360,7 @@ export const DashboardPage: React.FC = () => {
   ]);
 
   return (
-    <div className="space-y-6">
+    <PageContainer testId="dashboard-page">
       <PageHeader
         title={`Selamat datang, ${displayName}`}
         description={`Ringkasan aktivitas ${workspace.school.schoolName} untuk Tahun Ajaran ${workspace.school.academicYear} Semester ${selectedSemester}.`}
@@ -481,21 +482,8 @@ export const DashboardPage: React.FC = () => {
         </AnimatedSection>
       )}
 
-      {/* Role-Scoped Metric Cards */}
-      <AnimatedSection delay={0.06} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {summaryCards.map((card) => (
-          <AnimatedCard
-            key={card.label}
-            className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-2"
-          >
-            <span className="text-xs font-medium text-slate-500">{card.label}</span>
-            <div className="text-2xl font-bold text-slate-900 tracking-tight tabular-nums">
-              {card.value}
-            </div>
-            <span className="text-[11px] text-slate-500 leading-snug">{card.hint}</span>
-          </AnimatedCard>
-        ))}
-      </AnimatedSection>
+      {/* Role-Scoped Metric Strip (Unified Single-Elevation Hairline Grid) */}
+      <StatStrip items={summaryCards} columns={4} delay={0.06} />
 
       {/* Task-Oriented Quick Access Grid */}
       <AnimatedSection delay={0.08} className="space-y-3">
@@ -584,6 +572,6 @@ export const DashboardPage: React.FC = () => {
           </div>
         </AnimatedSection>
       )}
-    </div>
+    </PageContainer>
   );
 };

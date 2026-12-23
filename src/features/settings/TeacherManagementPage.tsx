@@ -19,8 +19,12 @@ import {
   AnimatedBanner,
   AnimatedSection,
   AnimatedTabPanel,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  PageHeader,
   SlidingTabIndicator,
-} from '../../shared/components/MotionPrimitives';
+  StatusBadge,
+} from '../../shared/components';
 import type {
   GradeLevel,
   RombelId,
@@ -361,45 +365,49 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header Utama */}
-      <AnimatedSection delay={0.02} className="space-y-5">
-        <div className="pb-5 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="min-w-0 max-w-3xl">
-            <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
-              Kelola Guru &amp; Tanggung Jawab Mapel
-            </h2>
-            <p className="text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
-              {schoolName} · Admin ({currentUserEmail}) · Terhubung otomatis ke {students.length} siswa aktif.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenAdminPanel}
-              className="min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              Leger Nilai Admin
-              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onRefreshMembers}
-              disabled={isRefreshingMembers}
-              className="min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isRefreshingMembers ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {isRefreshingMembers ? 'Memuat...' : 'Muat Ulang Guru'}
-            </button>
-          </div>
-        </div>
+      <AnimatedSection delay={0.02} className="space-y-6">
+        <PageHeader
+          title="Manajemen Guru & Penugasan"
+          description="Tetapkan tanggung jawab mata pelajaran, batas rombel mengajar, dan penunjukan wali kelas secara terpusat."
+          meta={
+            <>
+              <StatusBadge tone="sky">Admin Sekolah</StatusBadge>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span>{schoolName}</span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="tabular-nums">{students.length} siswa aktif</span>
+            </>
+          }
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className={BTN_SECONDARY}
+              >
+                <span>Leger Nilai Admin</span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onRefreshMembers}
+                disabled={isRefreshingMembers}
+                className={BTN_PRIMARY}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshingMembers ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isRefreshingMembers ? 'Memuat...' : 'Muat Ulang Guru'}</span>
+              </button>
+            </>
+          }
+        />
 
         {/* Unified Hairline KPI Matrix */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-lg overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-xl overflow-hidden">
           <button
             type="button"
             onClick={() => setStatusFilter('all')}
@@ -475,7 +483,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
 
       {/* Master-Detail Workspace */}
       {teacherMembers.length === 0 ? (
-        <AnimatedSection delay={0.06} className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2">
+        <AnimatedSection delay={0.06} className="bg-white border border-slate-200/80 rounded-xl p-8 text-center space-y-2">
           <div className="w-11 h-11 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
             <GraduationCap className="w-5 h-5" aria-hidden="true" />
           </div>
@@ -489,7 +497,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Kolom Kiri: Direktori Guru */}
-          <AnimatedSection delay={0.05} className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <AnimatedSection delay={0.05} className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Daftar Akun Guru ({filteredTeachers.length})
@@ -647,7 +655,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
           </AnimatedSection>
 
           {/* Kolom Kanan: Panel Detail Penugasan Guru */}
-          <AnimatedSection delay={0.08} className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+          <AnimatedSection delay={0.08} className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
             {!selectedMember ? (
               <div className="py-10 text-center text-xs text-slate-500">
                 Pilih salah satu akun guru di sebelah kiri untuk mengatur mata pelajaran tanggung jawabnya.

@@ -26,8 +26,10 @@ import {
   AnimatedCard,
   AnimatedSection,
   AnimatedTabPanel,
+  PageHeader,
   SlidingTabIndicator,
-} from '../../shared/components/MotionPrimitives';
+  StatusBadge,
+} from '../../shared/components';
 import { SubjectAttendancePanel } from './SubjectAttendancePanel';
 import { TeachingScheduleManager } from './TeachingScheduleManager';
 import { formatCloudErrorMessage } from '../../services/raporStorage';
@@ -825,11 +827,64 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     formattedAssistantPreview !== activeProfile?.assistantTeacher?.trim();
 
   return (
-    <div className="space-y-5 sm:space-y-6" data-testid="classes-view">
+    <div className="space-y-6" data-testid="classes-view">
+      <PageHeader
+        title="Kelas & Kehadiran"
+        description={
+          canManageStructure
+            ? 'Kelola struktur rombongan belajar, wali kelas, jadwal mengajar, absensi kelas harian, dan absensi mata pelajaran.'
+            : 'Pantau kelas yang Anda ampu, isi absensi sesuai penugasan, dan kelola administrasi kelas binaan.'
+        }
+        meta={
+          <>
+            <StatusBadge tone="sky">{teacherRoleSummaryLabel}</StatusBadge>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">TA {school.academicYear}</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>Semester {selectedSemester}</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">{allClassRombels.length} Kelas</span>
+            {!isOnline && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <StatusBadge tone="amber">Mode Offline</StatusBadge>
+              </>
+            )}
+          </>
+        }
+        actions={
+          onChangeSemester ? (
+            <div
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
+              role="group"
+              aria-label="Pilih Semester Kelas"
+            >
+              {(['1', '2'] as const).map((sem) => {
+                const active = selectedSemester === sem;
+                return (
+                  <button
+                    key={sem}
+                    type="button"
+                    onClick={() => onChangeSemester(sem)}
+                    className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-sky-800 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semester {sem}
+                  </button>
+                );
+              })}
+            </div>
+          ) : undefined
+        }
+      />
+
       {/* KPI Ringkas — Single-elevation metric strip */}
       <AnimatedSection
-        delay={0.02}
-        className="bg-white border border-slate-200/80 rounded-lg overflow-hidden"
+        delay={0.04}
+        className="bg-white border border-slate-200/80 rounded-xl overflow-hidden"
       >
         {canManageStructure ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80">
@@ -1040,7 +1095,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
         <section className="lg:col-span-5 space-y-4">
           <AnimatedCard
             delay={0.04}
-            className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            className="bg-white border border-slate-200/80 rounded-xl overflow-hidden"
           >
             <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1244,7 +1299,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
         >
           <AnimatedCard
             delay={0.08}
-            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-5"
+            className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-5"
           >
             {!activeRombel || !activeProfile || !activeSummary ? (
               <div className="py-14 text-center space-y-2.5">

@@ -185,7 +185,7 @@ export function DapodikDataTable<T extends { id: string }>({
   const activeSelectedCount = filtered.filter((r) => selectedIds.has(r.id)).length;
 
   return (
-    <div className="bg-white border border-slate-200/80 rounded-lg overflow-hidden">
+    <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
       {/* Toolbar */}
       <div className="px-4 py-3 border-b border-slate-200/80 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">

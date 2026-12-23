@@ -1809,7 +1809,13 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden flex min-h-[680px]">
+    <div
+      className={
+        embeddedInAppShell
+          ? 'space-y-5'
+          : 'rounded-xl border border-slate-200/80 bg-white overflow-hidden flex min-h-[680px]'
+      }
+    >
       {!embeddedInAppShell && (
         <aside className="hidden lg:block w-[236px] shrink-0 border-r border-slate-200/80 bg-white">
           <div className="h-full">{renderSidebar()}</div>
@@ -1837,8 +1843,21 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         </div>
       )}
 
-      <div className="flex-1 flex flex-col min-w-0 bg-white">
-        <div className="px-5 sm:px-6 lg:px-7 min-h-[48px] py-2 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+      <div
+        className={
+          embeddedInAppShell
+            ? 'flex-1 flex flex-col min-w-0 space-y-5'
+            : 'flex-1 flex flex-col min-w-0 bg-white'
+        }
+      >
+        <div
+          className={
+            embeddedInAppShell
+              ? 'bg-white border border-slate-200/80 rounded-xl overflow-hidden'
+              : ''
+          }
+        >
+        <div className="px-4 sm:px-5 min-h-[48px] py-2 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1919,7 +1938,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         </div>
 
         {contextualSubTabs.length > 0 && (
-          <div className="px-5 sm:px-6 lg:px-7 py-2 bg-slate-50/70 border-b border-slate-200/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="px-4 sm:px-5 py-2 bg-slate-50/70 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {contextualSubTabs.map((tab) => {
               const isCurrent =
                 activeRoute === tab.id ||
@@ -1931,7 +1950,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
                   onClick={() => navigate(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     isCurrent
-                      ? 'bg-white text-sky-900 border border-slate-200/90 shadow-xs font-semibold'
+                      ? 'bg-white text-sky-900 border border-slate-200/90 font-semibold'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/70 border border-transparent'
                   }`}
                 >
@@ -1941,9 +1960,12 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             })}
           </div>
         )}
+        </div>
 
         {cloudStatus === 'error' && cloudErrorMsg && (
-          <div className="mx-5 sm:mx-6 lg:mx-7 mt-5 p-3.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2.5">
+          <div
+            className={`${embeddedInAppShell ? '' : 'mx-5 sm:mx-6 lg:mx-7 mt-5'} p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2.5`}
+          >
             <div className="flex items-start gap-2 min-w-0">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
               <span className="break-words leading-relaxed">
@@ -1976,7 +1998,9 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           </div>
         )}
 
-        <div className="flex-1 p-5 sm:p-6 lg:p-7 overflow-x-hidden">{renderContent()}</div>
+        <div className={embeddedInAppShell ? 'flex-1 overflow-x-hidden' : 'flex-1 p-5 sm:p-6 lg:p-7 overflow-x-hidden'}>
+          {renderContent()}
+        </div>
       </div>
 
       <ConfirmModal

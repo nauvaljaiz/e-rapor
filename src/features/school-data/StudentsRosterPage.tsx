@@ -6,7 +6,11 @@ import {
   AnimatedCard,
   AnimatedCollapse,
   AnimatedSection,
-} from '../../shared/components/MotionPrimitives';
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  PageHeader,
+  StatusBadge,
+} from '../../shared/components';
 import type {
   Gender,
   GradingConfig,
@@ -376,7 +380,48 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   }
 
   return (
-    <div className="space-y-5" data-testid="students-view">
+    <div className="space-y-6" data-testid="students-view">
+      <PageHeader
+        title="Daftar & Impor Peserta Didik"
+        description="Kelola daftar siswa aktif per rombel, tambah atau perbarui biodata cepat, serta impor massal melalui Excel (.xlsx) atau CSV."
+        meta={
+          <>
+            <StatusBadge tone="sky">Admin Sekolah</StatusBadge>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums font-medium text-slate-700">{students.length} Siswa Aktif</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">{schoolRombels.length} Rombel</span>
+            {selectedRombel && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>Menampilkan Kelas {selectedRombel}</span>
+              </>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleDownloadXlsxTemplate}
+              className={BTN_SECONDARY}
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Template Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportAllRecapExcel}
+              disabled={students.length === 0}
+              className={BTN_PRIMARY}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Ekspor Rekap Excel</span>
+            </button>
+          </>
+        }
+      />
+
       <AnimatedBanner show={Boolean(statusMessage)} bannerKey="students-status">
         <div
           role="status"
@@ -397,7 +442,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Kolom Kiri: Daftar Murid per Rombel & Form Tambah Manual */}
-        <AnimatedSection delay={0.02} className="lg:col-span-7 bg-white border border-slate-200/80 rounded-lg p-4 sm:p-5 space-y-5">
+        <AnimatedSection delay={0.04} className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
@@ -834,7 +879,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         {/* Kolom Kanan: Ekspor Rekap Excel, Impor Excel (.XLSX) & Impor CSV */}
         <section className="lg:col-span-5 space-y-5">
           {/* Ekspor Rekapitulasi Nilai Seluruh Siswa ke Excel (.xlsx) */}
-          <AnimatedCard delay={0.07} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+          <AnimatedCard delay={0.07} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0 mt-0.5">
                 <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
@@ -865,7 +910,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
           {/* Impor Seluruh Data Siswa Excel (.xlsx) — Khusus Admin */}
           {isAdmin && (
-            <AnimatedCard delay={0.13} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+            <AnimatedCard delay={0.13} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
               <div className="flex items-start gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-sky-800 text-white flex items-center justify-center shrink-0 mt-0.5">
                   <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
@@ -1018,7 +1063,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
           {/* Impor CSV Sesuai Format Spreadsheet — Khusus Admin */}
           {isAdmin && (
-            <AnimatedCard delay={0.19} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+            <AnimatedCard delay={0.19} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">

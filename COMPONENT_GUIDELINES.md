@@ -18,9 +18,10 @@ Seluruh komponen reusable ditempatkan di `src/shared/components/` (barrel export
 
 | Komponen / Export | Kegunaan Standar | Catatan Pemakaian |
 |---|---|---|
-| `PageHeader` (`DapodikPageHeader`) | Judul halaman, deskripsi, meta badge, tombol aksi primer/sekunder, dan footer opsional | Gunakan pada setiap halaman modul baru agar hierarki judul & aksi konsisten. |
+| `PageContainer`, `SectionCard`, `StatStrip`, `ToolbarBar` | Pembungkus halaman standar (`space-y-6`), kartu seksi dengan judul/aksi/footer, strip KPI hairline 2–4 kolom, dan toolbar pencarian/filter | Gunakan untuk menjaga proporsi, simetri, dan ritme vertikal seragam di seluruh halaman. |
+| `PageHeader` (`DapodikPageHeader`) | Judul halaman (`h1`), deskripsi, meta badge, tombol aksi primer/sekunder, dan footer opsional | Gunakan pada setiap halaman modul baru agar hierarki judul & aksi konsisten. |
 | `StatusBadge` (`DapodikStatusBadge`) | Lencana status ringkas (`neutral`, `sky`, `emerald`, `amber`, `rose`) | Gunakan untuk role, status validasi, mode offline, dan progres. |
-| `BTN_PRIMARY`, `BTN_SECONDARY`, `BTN_SUBTLE`, `BTN_DANGER`, `CARD_CLS` | Kelas tombol & kartu standar | Hindari menulis ulang kombinasi kelas tombol baru yang menyimpang. |
+| `BTN_PRIMARY`, `BTN_SECONDARY`, `BTN_SUBTLE`, `BTN_TERTIARY`, `BTN_DANGER`, `BTN_ICON`, `CARD_CLS` | Kelas tombol & kartu standar (`rounded-lg` kontrol, `rounded-xl` permukaan) | Hindari menulis ulang kombinasi kelas tombol baru yang menyimpang. |
 | `Modal` (`DapodikModal`) | Dialog form/detail dengan backdrop, `Escape` close, dan ukuran `md`/`lg`/`xl` | Gunakan untuk dialog form dan pratinjau. |
 | `ConfirmModal` | Konfirmasi aksi kritis/destruktif (`primary`, `success`, `danger`) | Wajib untuk hapus data, reset data, dan simpan massal berisiko. |
 | `DataTable` (`DapodikDataTable`) | Tabel data lengkap: pencarian, sorting, paginasi, toggle kolom, seleksi massal, ekspor CSV | Gunakan untuk tabel entitas administratif (jangan dipaksakan untuk spreadsheet nilai kompleks seperti `GradebookPage`). |

@@ -2,7 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Download, FileSpreadsheet, PenLine, Printer, Save, Search } from 'lucide-react';
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
-import { AnimatedBanner, AnimatedCard, AnimatedSection, EASE_SMOOTH } from '../../shared/components/MotionPrimitives';
+import {
+  AnimatedBanner,
+  AnimatedCard,
+  AnimatedSection,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  EASE_SMOOTH,
+  PageHeader,
+  StatusBadge,
+} from '../../shared/components';
 import { formatCloudErrorMessage } from '../../services/raporStorage';
 import type {
   GradingConfig,
@@ -326,14 +335,67 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-      {/* Sidebar Daftar Murid Rombel */}
-      <motion.aside
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28, delay: 0.02, ease: EASE_SMOOTH }}
-        className="app-card no-print lg:col-span-4 bg-white border border-slate-200/80 rounded-lg p-4 sm:p-5 space-y-4"
-      >
+    <div className="space-y-6">
+      <PageHeader
+        className="no-print"
+        title="Preview & Cetak Rapor"
+        description="Tinjau hasil belajar siswa, lengkapi catatan wali kelas dan ekstrakurikuler, lalu cetak atau ekspor rapor PDF."
+        meta={
+          <>
+            <StatusBadge tone="sky">TA {school.academicYear}</StatusBadge>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>Semester {selectedSemester}</span>
+            {selectedRombel && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="font-medium text-slate-700">
+                  Kelas {selectedRombel} ({classStudents.length} siswa)
+                </span>
+              </>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleExportAllRecapExcel}
+              disabled={students.length === 0}
+              className={BTN_SECONDARY}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Rekap Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadClassPdf}
+              disabled={classStudents.length === 0}
+              className={BTN_SECONDARY}
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>PDF 1 Kelas</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              disabled={!activeStudent}
+              className={BTN_PRIMARY}
+            >
+              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cetak Rapor</span>
+            </button>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+        {/* Sidebar Daftar Murid Rombel */}
+        <motion.aside
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, delay: 0.02, ease: EASE_SMOOTH }}
+          className="app-card no-print lg:col-span-4 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4"
+        >
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label
@@ -443,7 +505,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
 
       {/* Main Rapor Preview & PDF Actions */}
       <div className="lg:col-span-8 space-y-5">
-        <AnimatedCard delay={0.07} className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col gap-3.5">
+        <AnimatedCard delay={0.07} className="no-print bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col gap-3.5">
           <div>
             <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
               Pratinjau &amp; Cetak Rapor PDF
@@ -504,7 +566,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
 
         {/* Inline Editor untuk Catatan Wali Kelas & Ekstrakurikuler */}
         {activeStudent && activeNote && (
-          <AnimatedSection delay={0.12} className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+          <AnimatedSection delay={0.12} className="no-print bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3.5">
             <h3 className="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug">
               Catatan Wali Kelas &amp; Ekstrakurikuler ({activeStudent.name})
             </h3>
@@ -619,7 +681,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
         <AnimatedSection
           delay={0.16}
           data-testid="report-signature-card"
-          className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 text-xs"
+          className="no-print bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4 text-xs"
         >
           <div className="flex items-start gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
@@ -806,7 +868,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2, ease: EASE_SMOOTH }}
-            className="app-card print-only-sheet bg-white border border-slate-200 rounded-xl p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 text-slate-900"
+            className="app-card print-only-sheet bg-white border border-slate-200/80 rounded-xl p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 text-slate-900"
           >
             <header className="text-center border-b-2 border-sky-900 pb-4 space-y-1">
               <h2 className="text-base sm:text-lg font-bold tracking-tight uppercase text-balance">
@@ -1021,13 +1083,14 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18, ease: EASE_SMOOTH }}
-            className="app-card bg-white border border-slate-200 rounded-xl px-5 py-8 sm:p-10 text-center text-sm text-slate-600 leading-relaxed"
+            className="app-card bg-white border border-slate-200/80 rounded-xl px-5 py-8 sm:p-10 text-center text-sm text-slate-600 leading-relaxed"
           >
             Pilih kelas yang memiliki daftar murid untuk melihat pratinjau rapor.
           </motion.div>
         )}
         </AnimatePresence>
       </div>
+    </div>
     </div>
   );
 };

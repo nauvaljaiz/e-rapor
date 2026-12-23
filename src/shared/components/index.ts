@@ -1,8 +1,10 @@
 export {
   BTN_DANGER,
+  BTN_ICON,
   BTN_PRIMARY,
   BTN_SECONDARY,
   BTN_SUBTLE,
+  BTN_TERTIARY,
   CARD_CLS,
   DAPODIK_BTN_DANGER,
   DAPODIK_BTN_PRIMARY,
@@ -17,6 +19,14 @@ export {
   type DapodikBadgeTone,
   type PageHeaderProps,
 } from './PageHeader';
+export {
+  PageContainer,
+  SectionCard,
+  StatStrip,
+  ToolbarBar,
+  type SectionCardProps,
+  type StatStripItem,
+} from './LayoutPrimitives';
 export { ConfirmModal, type ConfirmModalVariant } from './ConfirmModal';
 export { DapodikModal, Modal } from './Modal';
 export {

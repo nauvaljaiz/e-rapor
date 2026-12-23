@@ -16,7 +16,13 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
-import { AnimatedBanner, AnimatedSection } from '../../shared/components/MotionPrimitives';
+import {
+  AnimatedBanner,
+  AnimatedSection,
+  BTN_SECONDARY,
+  PageHeader,
+  StatusBadge,
+} from '../../shared/components';
 import type {
   AdminUserRecord,
   GradingConfig,
@@ -249,58 +255,61 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Bagian 1: Leger & Editor Semua Nilai (Lintas Mapel) */}
-      <AnimatedSection delay={0.04} className="space-y-5">
-        {/* Header Bar */}
-        <div className="pb-5 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="min-w-0 max-w-3xl">
-            <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
-              Leger Semua Nilai Lintas Mata Pelajaran
-            </h2>
-            <p className="text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
-              {schoolName} · Admin ({currentUserEmail}) · Klik sel mapel aktif untuk melihat &amp; mengedit nilai.
-            </p>
-          </div>
+      <AnimatedSection delay={0.02} className="space-y-6">
+        <PageHeader
+          title="Leger Semua Nilai Lintas Mata Pelajaran"
+          description="Pantau kelengkapan penilaian seluruh rombel, edit cepat nilai lintas mapel, dan kelola akun administrator."
+          meta={
+            <>
+              <StatusBadge tone="sky">Admin Sekolah</StatusBadge>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span>{schoolName}</span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span>{currentUserEmail}</span>
+            </>
+          }
+          actions={
+            <>
+              <div
+                className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
+                role="group"
+                aria-label="Pilih Semester Leger"
+              >
+                {(['1', '2'] as const).map((sem) => {
+                  const active = selectedSemester === sem;
+                  return (
+                    <button
+                      key={sem}
+                      type="button"
+                      onClick={() => onChangeSemester(sem)}
+                      className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-sky-800 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Semester {sem}
+                    </button>
+                  );
+                })}
+              </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div
-              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
-              role="group"
-              aria-label="Pilih Semester Leger"
-            >
-              {(['1', '2'] as const).map((sem) => {
-                const active = selectedSemester === sem;
-                return (
-                  <button
-                    key={sem}
-                    type="button"
-                    onClick={() => onChangeSemester(sem)}
-                    className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-sky-800 text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Semester {sem}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenTeacherManagement}
-              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              <Users className="w-3.5 h-3.5" aria-hidden="true" />
-              Kelola Guru &amp; Mapel
-            </button>
-          </div>
-        </div>
+              <button
+                type="button"
+                onClick={onOpenTeacherManagement}
+                className={BTN_SECONDARY}
+              >
+                <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Kelola Guru &amp; Mapel</span>
+              </button>
+            </>
+          }
+        />
 
         {/* Unified Hairline KPI Matrix */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-lg overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-xl overflow-hidden">
           <div className="bg-white p-4 sm:p-5">
             <div className="text-xs font-medium text-slate-500">Siswa Ditampilkan</div>
             <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-2 leading-none">
@@ -347,7 +356,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
         </div>
 
         {/* Filter Bar: Chip Rombel + Pencarian */}
-        <div className="bg-white border border-slate-200/80 rounded-lg p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="bg-white border border-slate-200/80 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 shrink-0">
               <Filter className="w-3.5 h-3.5" aria-hidden="true" />
@@ -680,7 +689,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
       </AnimatedSection>
 
       {/* Bagian 3: Daftar & Pengaturan Akses Admin Tambahan */}
-      <AnimatedSection delay={0.14} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <AnimatedSection delay={0.14} className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex items-start gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
             <Users className="w-4 h-4" aria-hidden="true" />
@@ -1012,7 +1021,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
         {/* Absensi & Sikap */}
-        <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+        <div className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-2.5">
           <div className="font-semibold text-slate-800">Kehadiran, Keaktifan &amp; Sikap</div>
           <div className="grid grid-cols-3 gap-2">
             {(['sakit', 'ijin', 'alfa'] as const).map((field) => (
@@ -1058,7 +1067,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
         </div>
 
         {/* Asesmen Formatif (TP & KKTP) */}
-        <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+        <div className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-slate-800">Asesmen Formatif ({resolved.tpCount} TP)</span>
             <span className="font-mono text-sky-800 font-semibold">Rata: {summary.rataFormatif ?? '—'}</span>
@@ -1117,7 +1126,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
         </div>
 
         {/* Asesmen Sumatif & SAS */}
-        <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+        <div className="bg-white border border-slate-200/80 rounded-xl p-3 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-slate-800">Sumatif ({resolved.slmCount} SLM) &amp; SAS</span>
             <span className="font-mono text-teal-800 font-semibold">Rata: {summary.rataSumatif ?? '—'}</span>

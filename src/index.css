@@ -6,6 +6,30 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  /* Semantic Color Tokens (preserving existing institutional slate/sky identity) */
+  --color-bg-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f8fafc;
+  --color-border: rgba(226, 232, 240, 0.8);
+  --color-border-strong: #cbd5e1;
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-brand-primary: #075985;
+  --color-brand-primary-hover: #0c4a6e;
+  --color-brand-tint: #f0f9ff;
+  --color-success: #047857;
+  --color-warning: #b45309;
+  --color-danger: #be123c;
+
+  /* Spacing & Layout Tokens */
+  --radius-control: 0.5rem;
+  --radius-surface: 0.75rem;
+  --control-height: 2.25rem;
+  --page-max-width: 1440px;
+}
+
 @layer base {
   :root,
   html {
@@ -14,14 +38,16 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--color-bg-canvas);
+    color: var(--color-text-primary);
     color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   input,
   textarea {
-    caret-color: #075985;
+    caret-color: var(--color-brand-primary);
   }
 
   table input:not(:disabled):not(:focus),
@@ -81,23 +107,28 @@
   display: none;
 }
 
+/* Unified Surface Cards */
 .app-card {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
   transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .app-card:hover {
-  border-color: #cbd5e1;
+  border-color: var(--color-border-strong);
 }
 
 .app-card-interactive {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
   transition:
     border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
     background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .app-card-interactive:hover {
-  border-color: #cbd5e1;
-  background-color: #f8fafc;
+  border-color: var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
 }
 
 @keyframes fadeSlideUp {

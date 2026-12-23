@@ -89,7 +89,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             exit={{ opacity: 0, scale: 0.96, y: 6 }}
             transition={{ duration: 0.18, ease: EASE_SMOOTH }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
+            className="w-full max-w-md bg-white border border-slate-200/80 rounded-xl shadow-lg overflow-hidden"
           >
             <div className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">

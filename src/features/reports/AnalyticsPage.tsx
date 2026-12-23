@@ -7,7 +7,15 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
-import { AnimatedSection, AnimatedTabPanel, SlidingTabIndicator } from '../../shared/components/MotionPrimitives';
+import {
+  AnimatedSection,
+  AnimatedTabPanel,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  PageHeader,
+  SlidingTabIndicator,
+  StatusBadge,
+} from '../../shared/components';
 import type {
   GradeLevel,
   GradingConfig,
@@ -229,61 +237,54 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       : null;
 
   return (
-    <div className="space-y-5 sm:space-y-6" data-testid="analytics-view">
-      {/* Header & Filter Bar */}
-      <AnimatedSection
-        delay={0.02}
-        className="bg-white border border-slate-200/80 rounded-lg p-5 space-y-4"
-      >
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3.5">
-          <div className="min-w-0">
-            <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
-              Analisis Nilai &amp; Capaian Belajar
-            </h2>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
-              <span className="font-semibold text-sky-900">{scopeLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {report.accessibleSubjects.length} Mapel
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {report.activeRombels.length} Rombel
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {report.totalStudentsInScope} Siswa
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">KKM {report.kkm}</span>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+    <div className="space-y-6" data-testid="analytics-view">
+      <PageHeader
+        title="Analisis Nilai & Capaian Belajar"
+        description="Evaluasi distribusi predikat, daftar siswa remedial, penguasaan kompetensi (TP/SLM/SAS), dan korelasi kehadiran."
+        meta={
+          <>
+            <StatusBadge tone="sky">{scopeLabel}</StatusBadge>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">{report.accessibleSubjects.length} Mapel</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">{report.activeRombels.length} Rombel</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">{report.totalStudentsInScope} Siswa</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums">KKM {report.kkm}</span>
+          </>
+        }
+        actions={
+          <>
             {hasActiveFilter && (
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className={BTN_SECONDARY}
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                Reset Filter
+                <span>Reset Filter</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleExportCsv}
               disabled={report.totalGradedEntries === 0}
-              className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className={BTN_PRIMARY}
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Ekspor Laporan CSV
+              <span>Ekspor Laporan CSV</span>
             </button>
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        {/* Interactive Filter Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-200">
+      {/* Interactive Filter Toolbar */}
+      <AnimatedSection
+        delay={0.04}
+        className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* Filter Mata Pelajaran */}
           <div className="min-w-0">
             <label
@@ -419,7 +420,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       {report.accessibleSubjects.length === 0 ? (
         <AnimatedSection
           delay={0.06}
-          className="bg-white border border-slate-200 rounded-xl px-5 sm:px-6 py-10 sm:py-12 text-center space-y-3"
+          className="bg-white border border-slate-200/80 rounded-xl px-5 sm:px-6 py-10 sm:py-12 text-center space-y-3"
         >
           <h3 className="text-base font-semibold text-slate-900">
             {report.scopeMode === 'teacher'
@@ -445,7 +446,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       ) : report.totalStudentsInScope === 0 ? (
         <AnimatedSection
           delay={0.06}
-          className="bg-white border border-slate-200 rounded-xl px-5 sm:px-6 py-10 sm:py-12 text-center space-y-3"
+          className="bg-white border border-slate-200/80 rounded-xl px-5 sm:px-6 py-10 sm:py-12 text-center space-y-3"
         >
           <h3 className="text-base font-semibold text-slate-900">
             Belum Ada Siswa pada Filter Ini
@@ -502,7 +503,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           {/* 8-Metric Statistical KPI Matrix */}
           <AnimatedSection
             delay={0.06}
-            className="bg-white border border-slate-200/80 rounded-lg overflow-hidden"
+            className="bg-white border border-slate-200/80 rounded-xl overflow-hidden"
           >
             <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
@@ -639,7 +640,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Histogram Sebaran Nilai (SVG) */}
             <AnimatedSection
               delay={0.09}
-              className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
+              className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
@@ -769,7 +770,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Distribusi Predikat Kurikulum Merdeka */}
             <AnimatedSection
               delay={0.12}
-              className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
+              className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
             >
               <div>
                 <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
@@ -837,7 +838,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Analisis 6 Komponen Penilaian */}
             <AnimatedSection
               delay={0.14}
-              className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+              className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4"
             >
               <div>
                 <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
@@ -928,7 +929,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Analisis Capaian per TP, SLM & SAS */}
             <AnimatedSection
               delay={0.16}
-              className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+              className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1061,7 +1062,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Perbandingan Mata Pelajaran */}
             <AnimatedSection
               delay={0.18}
-              className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+              className="xl:col-span-7 bg-white border border-slate-200/80 rounded-xl p-4 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -1188,7 +1189,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Perbandingan Antar Rombel */}
             <AnimatedSection
               delay={0.2}
-              className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+              className="xl:col-span-5 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4"
             >
               <div>
                 <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
@@ -1270,7 +1271,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Gender Comparison */}
             <AnimatedSection
               delay={0.22}
-              className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
+              className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
             >
               <div>
                 <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
@@ -1315,7 +1316,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Attendance vs Score Correlation */}
             <AnimatedSection
               delay={0.24}
-              className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
+              className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4"
             >
               <div>
                 <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
@@ -1372,7 +1373,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           {/* Student Drilldown: Remedial Priority, Top Ranking, All Students */}
           <AnimatedSection
             delay={0.26}
-            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+            className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4"
           >
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>

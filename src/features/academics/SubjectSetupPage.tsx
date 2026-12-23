@@ -17,8 +17,11 @@ import {
   AnimatedBanner,
   AnimatedSection,
   AnimatedTabPanel,
+  BTN_SECONDARY,
+  PageHeader,
   SlidingTabIndicator,
-} from '../../shared/components/MotionPrimitives';
+  StatusBadge,
+} from '../../shared/components';
 import { SubjectScheduleEditorSection } from './SubjectScheduleEditorSection';
 import type {
   AdminUserRecord,
@@ -827,53 +830,50 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   }, [schedules, defaultSemester, academicYear, isAdmin, currentUserUid]);
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5" data-testid="subject-setup-page">
-      {/* Header Halaman Atur Mapel */}
-      <AnimatedSection delay={0.02} className="pb-5 border-b border-slate-200/80 flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="min-w-0 max-w-3xl">
-          <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
-            Mata Pelajaran, Guru, KKM &amp; Capaian
-          </h2>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
+    <form onSubmit={handleSubmit} className="space-y-6" data-testid="subject-setup-page">
+      <PageHeader
+        title="Katalog Mata Pelajaran, KKM & Capaian"
+        description="Atur mata pelajaran, guru pengampu, jumlah TP/KKTP/SLM, KKM per tingkat, serta jadwal mengajar."
+        meta={
+          <>
             {isTeacherSignedIn && teacherName && (
-              <span className="inline-flex items-center gap-2">
+              <>
                 <span>Akun: {teacherName}</span>
                 <span className="text-slate-300" aria-hidden="true">·</span>
-              </span>
+              </>
             )}
             <span className="tabular-nums font-medium text-slate-700 whitespace-nowrap">
               {drafts.length} Mata Pelajaran
             </span>
-            <span className="inline-flex items-center gap-2 whitespace-nowrap">
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span>
-                {isDirty ? 'Ada perubahan belum disimpan' : 'Tersinkron dengan Input Nilai'}
-              </span>
-            </span>
-          </div>
-        </div>
-
-        <div className={`${isDirty ? 'grid grid-cols-2 md:flex' : 'flex'} items-center gap-2 w-full md:w-auto shrink-0`}>
-          <button
-            type="button"
-            onClick={onBackToGradebook}
-            className={`${isDirty ? '' : 'w-full md:w-auto'} min-h-[38px] md:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Kembali ke Input Nilai
-          </button>
-          {isDirty && (
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <StatusBadge tone={isDirty ? 'amber' : 'emerald'}>
+              {isDirty ? 'Ada perubahan belum disimpan' : 'Tersinkron dengan Input Nilai'}
+            </StatusBadge>
+          </>
+        }
+        actions={
+          <>
             <button
               type="button"
-              onClick={handleResetDrafts}
-              className="min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onBackToGradebook}
+              className={BTN_SECONDARY}
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Reset Perubahan
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Kembali ke Input Nilai</span>
             </button>
-          )}
-        </div>
-      </AnimatedSection>
+            {isDirty && (
+              <button
+                type="button"
+                onClick={handleResetDrafts}
+                className={BTN_SECONDARY}
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset Perubahan</span>
+              </button>
+            )}
+          </>
+        }
+      />
 
       <AnimatedBanner show={Boolean(saveSuccessNotice)} bannerKey="subject-save-success">
         <div
@@ -941,7 +941,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       {/* Workspace 2 Kolom: Daftar Mapel & Editor Detail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Kolom Kiri: Daftar Mata Pelajaran */}
-        <AnimatedSection delay={0.07} className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 space-y-3 lg:sticky lg:top-5">
+        <AnimatedSection delay={0.07} className="lg:col-span-4 bg-white border border-slate-200/80 rounded-xl p-4 space-y-3 lg:sticky lg:top-5">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900 tabular-nums">
@@ -1186,7 +1186,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         </AnimatedSection>
 
         {/* Kolom Kanan: Editor Detail Mata Pelajaran */}
-        <AnimatedSection delay={0.12} className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-6 sm:space-y-7">
+        <AnimatedSection delay={0.12} className="lg:col-span-8 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-6 space-y-6 sm:space-y-7">
           <AnimatedBanner show={Boolean(formError)} bannerKey="subject-form-error">
             <div
               role="alert"
@@ -2032,7 +2032,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       </div>
 
       {/* Footer Aksi Halaman */}
-      <AnimatedSection delay={0.16} className="bg-white border border-slate-200 rounded-xl px-4 sm:px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <AnimatedSection delay={0.16} className="bg-white border border-slate-200/80 rounded-xl px-4 sm:px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <span className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
           {isAdmin
             ? 'Kolom TP, KKTP, SLM, dan nama guru mapel pada halaman Input Nilai otomatis menyesuaikan setiap tingkat kelas.'
