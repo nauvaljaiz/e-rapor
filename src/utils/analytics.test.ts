@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAnalyticsCsv, buildAnalyticsReport } from './analytics';
+import {
+  buildAnalyticsCsv,
+  buildAnalyticsReport,
+  buildAnalyticsXlsxBytes,
+} from './analytics';
+import { XLSX } from './xlsxLibrary';
 import { DEFAULT_GRADING_CONFIG } from './grading';
 import type { Student, StudentSubjectGrade, SubjectInfo } from '../types/rapor';
 
@@ -264,6 +269,62 @@ test('non-admin account with stale member role=admin does not gain global analyt
   assert.equal(report.scopeMode, 'teacher');
   assert.equal(report.accessibleSubjects.length, 0);
   assert.equal(report.totalGradedEntries, 0);
+});
+
+test('computes cross-semester comparison, heatmap matrix, risk tiers, insights, and 5-sheet Excel export', () => {
+  const gradesWithSem2: Record<string, StudentSubjectGrade> = {
+    ...GRADES,
+    // Semester 2 scores: s1 stays high (96), s2 improves strongly (60 -> 82), s4 drops sharply (76 -> 58)
+    '2_4A_mtk_s1': makeGrade('s1', '4A', 'mtk', 96, 0),
+    '2_4A_mtk_s2': makeGrade('s2', '4A', 'mtk', 82, 1),
+    '2_4B_mtk_s3': makeGrade('s3', '4B', 'mtk', 85, 0),
+    '2_4B_mtk_s4': {
+      ...makeGrade('s4', '4B', 'mtk', 78, 5),
+      summative: { slm1: 72, slm2: 70, sas: 45 }, // Formatif=76, SAS=45 -> drop >= 12!
+    },
+  };
+
+  const report = buildAnalyticsReport({
+    students: STUDENTS,
+    subjects: SUBJECTS,
+    grades: gradesWithSem2,
+    config: DEFAULT_GRADING_CONFIG,
+    semester: '2',
+    isAdmin: true,
+    isSignedIn: true,
+  });
+
+  // Semester comparison (Sem 2 vs Sem 1)
+  assert.equal(report.semesterComparison.hasOtherSemesterData, true);
+  assert.equal(report.semesterComparison.otherSemester, '1');
+  assert.ok(report.semesterComparison.improvedStudentsCount >= 1);
+  assert.ok(report.semesterComparison.topImprovers.some((m) => m.studentId === 's2'));
+
+  // Heatmap matrix & Grade level breakdown
+  assert.equal(report.gradeLevelBreakdown.length, 1);
+  assert.equal(report.gradeLevelBreakdown[0].gradeLevel, 4);
+  assert.ok(report.subjectRombelMatrix['4A']?.['mtk']?.average !== null);
+  assert.equal(report.subjectRombelMatrix['4A']?.['mtk']?.isAssigned, true);
+
+  // Formative vs SAS consistency drop & risk tiering
+  assert.ok(report.assessmentConsistency.sasDropStudentsCount >= 1);
+  const s4 = report.studentRows.find((r) => r.student.id === 's4');
+  assert.ok(s4);
+  assert.equal(s4.riskLevel, 'high');
+  assert.ok(s4.riskReasons.length >= 1);
+  assert.ok(report.insights.length >= 2);
+  assert.equal(report.riskDistribution.length, 4);
+
+  // 5-sheet Excel export
+  const bytes = buildAnalyticsXlsxBytes(report, 'SDN 01 Nusantara', '2026/2027', '2');
+  const wb = XLSX.read(bytes, { type: 'array' });
+  assert.deepEqual(wb.SheetNames, [
+    'Ringkasan',
+    'Per Mata Pelajaran',
+    'Per Rombel & Tingkat',
+    'Capaian TP SLM SAS',
+    'Analisis Siswa',
+  ]);
 });
 
 

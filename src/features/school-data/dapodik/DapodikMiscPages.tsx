@@ -18,10 +18,11 @@ import {
   Users,
 } from 'lucide-react';
 import { DAPODIK_CHANGELOG } from '../../../data/dapodikNavigation';
-import type { SchoolProfile } from '../../../types/rapor';
+import type { SchoolProfile, Student } from '../../../types/rapor';
 import type { DapodikSettings, DapodikState } from '../../../types/dapodik';
 import { downloadTextFile } from '../../../utils/dapodikEngine';
 import { downloadStudentsXlsxTemplate } from '../../../utils/xlsxImport';
+import { downloadPeriodikTemplateXlsx } from '../../../utils/periodikXlsx';
 import { DapodikFormField, DAPODIK_INPUT_CLS, DAPODIK_SELECT_CLS } from '../../../shared/components/FormField';
 import {
   DAPODIK_BTN_DANGER,
@@ -37,9 +38,23 @@ import {
 export const DapodikUnduhanPage: React.FC<{
   state: DapodikState;
   school: SchoolProfile;
+  students?: Student[];
   onNotify: (msg: string) => void;
-}> = ({ state, school, onNotify }) => {
+}> = ({ state, school, students = [], onNotify }) => {
   const panduanItems = [
+    {
+      title: 'Template Excel Data TB & BB Siswa',
+      desc: 'Format impor Tinggi Badan (TB), Berat Badan (BB), dan Lingkar Kepala terisi daftar siswa aktif.',
+      meta: 'XLSX · Data Periodik',
+      action: () => {
+        const f = downloadPeriodikTemplateXlsx({
+          students,
+          pdExtended: state.pdExtended,
+          school,
+        });
+        onNotify(`Berhasil mengunduh ${f}`);
+      },
+    },
     {
       title: 'Template Excel Data Siswa e-Rapor',
       desc: 'Format impor siswa (.xlsx) siap pakai untuk menu Siswa.',

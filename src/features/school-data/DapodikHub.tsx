@@ -65,6 +65,11 @@ import {
 } from '../../utils/dapodikEngine';
 import type { PromotionPreviewItem } from '../../utils/dapodikValidation';
 import {
+  applyImportedPeriodikRows,
+  downloadPeriodikXlsx,
+  type ParsedPeriodikImportRow,
+} from '../../utils/periodikXlsx';
+import {
   buildContinueSemesterRombels,
   buildImportedStudents,
   buildJadwalFromTeachingSchedules,
@@ -1146,6 +1151,57 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     notifySuccess(`Berhasil mengimpor ${importedStudentCount} baris data ${entity}.`);
   };
 
+  const handleImportPeriodikRows = (
+    validRows: ParsedPeriodikImportRow[],
+    fileName: string,
+    totalRows: number,
+    failedRows: number,
+  ) => {
+    if (validRows.length === 0) return;
+    const timestamp = new Date().toISOString();
+    let updatedCount = 0;
+    let affectedStudentCount = 0;
+
+    setState((prev) => {
+      const merged = applyImportedPeriodikRows({
+        pdExtended: prev.pdExtended,
+        validRows,
+        timestamp,
+      });
+      updatedCount = merged.updatedCount;
+      affectedStudentCount = merged.affectedStudentCount;
+      const job: DapodikImportExportJobItem = {
+        id: `job-prd-${Date.now()}`,
+        waktu: formatDapodikTimestamp(),
+        jenis: 'Import',
+        entitas: 'Periodik TB & BB',
+        format: fileName.toLowerCase().endsWith('.csv') ? 'CSV' : 'XLSX',
+        nama_file: fileName,
+        total_baris: totalRows,
+        berhasil: merged.updatedCount,
+        gagal: failedRows,
+        aktor: actorLabel,
+        catatan: `Impor TB & BB untuk ${merged.affectedStudentCount} siswa (${merged.updatedCount} catatan periodik).`,
+      };
+      return {
+        ...prev,
+        pdExtended: merged.nextPdExtended,
+        importExportJobs: [job, ...(prev.importExportJobs || [])].slice(0, 50),
+        auditLogs: appendAudit(
+          prev,
+          'Data Periodik',
+          'Import',
+          'TB & BB Siswa',
+          `Impor Excel ${merged.updatedCount} data TB/BB untuk ${merged.affectedStudentCount} siswa dari ${fileName}`,
+        ),
+      };
+    });
+
+    notifySuccess(
+      `Berhasil mengimpor ${updatedCount || validRows.length} data TB & BB untuk ${affectedStudentCount || validRows.length} siswa.`,
+    );
+  };
+
   const handleLogExportJob = (job: Omit<DapodikImportExportJobItem, 'id' | 'waktu' | 'aktor'>) => {
     setState((prev) => ({
       ...prev,
@@ -1549,6 +1605,28 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             onAddPdKeluar={(item: Omit<DapodikPdKeluarItem, 'id'>) => addCollectionItem('pdKeluar', item)}
             onUpdatePdKeluar={(id, patch) => updateCollectionItem('pdKeluar', id, patch)}
             onDeletePdKeluar={(id) => deleteCollectionItem('pdKeluar', id)}
+            onExportPeriodikExcel={(rombelFilter) => {
+              const meta = downloadPeriodikXlsx({
+                students,
+                pdExtended: state.pdExtended,
+                school,
+                rombelFilter,
+              });
+              handleLogExportJob({
+                jenis: 'Export',
+                entitas: 'Periodik TB & BB',
+                format: 'XLSX',
+                nama_file: meta.filename,
+                total_baris: meta.activeStudentCount + meta.historyRowCount,
+                berhasil: meta.activeStudentCount + meta.historyRowCount,
+                gagal: 0,
+                catatan: `${meta.activeStudentCount} siswa aktif & ${meta.historyRowCount} riwayat TB/BB`,
+              });
+              notifySuccess(
+                `Berhasil mengekspor data TB & BB (${meta.activeStudentCount} siswa aktif, ${meta.historyRowCount} riwayat) ke ${meta.filename}.`,
+              );
+            }}
+            onOpenPeriodikPage={() => navigate('DataPeriodik')}
           />
         );
       case 'OrangTuaWali':
@@ -1568,6 +1646,9 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             students={students}
             pdExtended={state.pdExtended}
             onOpenStudentModule={() => navigate('PesertaDidik')}
+            onImportPeriodikRows={handleImportPeriodikRows}
+            onLogExportJob={handleLogExportJob}
+            onNotify={(msg) => notifyInfo(msg)}
             onConfirmPromotion={handleConfirmPromotion}
           />
         );
@@ -1746,6 +1827,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             school={school}
             students={students}
             onImportRows={handleImportRows}
+            onImportPeriodikRows={handleImportPeriodikRows}
             onLogExportJob={handleLogExportJob}
             onNotify={(msg) => notifyInfo(msg)}
           />
@@ -1765,6 +1847,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           <DapodikUnduhanPage
             state={state}
             school={school}
+            students={students}
             onNotify={(msg) => notifySuccess(msg)}
           />
         );

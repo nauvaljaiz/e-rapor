@@ -12,6 +12,13 @@ import {
 } from '../../../utils/dapodikSync';
 import { maskNik, parseImportRowsPreview } from '../../../utils/dapodikValidation';
 import { exportDapodikCsv } from '../../../utils/dapodikEngine';
+import {
+  downloadPeriodikTemplateXlsx,
+  downloadPeriodikXlsx,
+  parsePeriodikWorkbookBuffer,
+  type ParsedPeriodikImportResult,
+  type ParsedPeriodikImportRow,
+} from '../../../utils/periodikXlsx';
 import { SlidingTabIndicator } from '../../../shared/components/MotionPrimitives';
 import { DAPODIK_INPUT_CLS } from '../../../shared/components/FormField';
 import {
@@ -21,12 +28,31 @@ import {
   DapodikStatusBadge,
 } from '../../../shared/components/PageHeader';
 
-type EntityKey = 'GTK' | 'Sarpras' | 'Rombel' | 'Jadwal' | 'Siswa';
+type EntityKey = 'Periodik' | 'GTK' | 'Sarpras' | 'Rombel' | 'Jadwal' | 'Siswa';
 
 const ENTITY_SCHEMAS: Record<
   EntityKey,
   { label: string; fields: string[]; required: string[]; unique: string | null }
 > = {
+  Periodik: {
+    label: 'Data Periodik Siswa (TB & BB)',
+    fields: [
+      'nis',
+      'nama',
+      'rombel',
+      'tahun_ajaran',
+      'semester',
+      'tinggi_cm',
+      'berat_kg',
+      'lingkar_kepala_cm',
+      'jarak_rumah_km',
+      'waktu_tempuh_menit',
+      'jumlah_saudara',
+      'catatan',
+    ],
+    required: ['nis', 'nama'],
+    unique: null,
+  },
   Siswa: {
     label: 'Peserta Didik (Ekspor & Pratinjau)',
     fields: ['nis', 'nama', 'jk', 'rombel', 'nik'],
@@ -64,7 +90,13 @@ interface DapodikImportExportPageProps {
   state: DapodikState;
   school?: SchoolProfile;
   students: Student[];
-  onImportRows: (entity: EntityKey, validRows: Array<Record<string, string>>, fileName: string, totalRows: number, failedRows: number) => void;
+  onImportRows: (entity: Exclude<EntityKey, 'Periodik'>, validRows: Array<Record<string, string>>, fileName: string, totalRows: number, failedRows: number) => void;
+  onImportPeriodikRows?: (
+    validRows: ParsedPeriodikImportRow[],
+    fileName: string,
+    totalRows: number,
+    failedRows: number,
+  ) => void;
   onLogExportJob: (job: Omit<DapodikImportExportJobItem, 'id' | 'waktu' | 'aktor'>) => void;
   onNotify: (msg: string) => void;
 }
@@ -75,15 +107,17 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
   school,
   students,
   onImportRows,
+  onImportPeriodikRows,
   onLogExportJob,
   onNotify,
 }) => {
   const [tab, setTab] = useState<'import' | 'export' | 'history'>(initialTab);
-  const [entity, setEntity] = useState<EntityKey>('GTK');
+  const [entity, setEntity] = useState<EntityKey>('Periodik');
   const [fileName, setFileName] = useState('');
   const [rawRows, setRawRows] = useState<Array<Record<string, unknown>>>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [periodikPreview, setPeriodikPreview] = useState<ParsedPeriodikImportResult | null>(null);
   const [exportFilter, setExportFilter] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -125,6 +159,15 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
   const errorRows = previewRows.filter((r) => r.errors.length > 0);
 
   const handleDownloadTemplate = (format: 'xlsx' | 'csv') => {
+    if (entity === 'Periodik' && format === 'xlsx' && school) {
+      const targetFile = downloadPeriodikTemplateXlsx({
+        students,
+        pdExtended: state.pdExtended,
+        school,
+      });
+      onNotify(`Template ${targetFile} (terisi daftar siswa aktif) berhasil diunduh.`);
+      return;
+    }
     const targetFile = `Template_${entity}_DataPokok.${format}`;
     if (format === 'csv') {
       exportDapodikCsv(targetFile, schema.fields, []);
@@ -141,6 +184,23 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
+      if (entity === 'Periodik') {
+        const parsed = parsePeriodikWorkbookBuffer({
+          buffer: buf,
+          students,
+          defaultAcademicYear: school?.academicYear || '2025/2026',
+          defaultSemester: school?.semester === '2' ? '2' : '1',
+        });
+        setFileName(file.name);
+        setPeriodikPreview(parsed);
+        setRawRows([]);
+        setHeaders([]);
+        setMapping({});
+        if (parsed.rows.length === 0) {
+          onNotify('Tidak ditemukan data TB/BB yang terisi pada file ini.');
+        }
+        return;
+      }
       const wb = XLSX.read(buf, { type: 'array' });
       const firstSheet = wb.SheetNames[0];
       if (!firstSheet) return;
@@ -154,6 +214,7 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
         if (hit) autoMap[target] = hit;
       }
       setFileName(file.name);
+      setPeriodikPreview(null);
       setHeaders(cols);
       setRawRows(rows.slice(0, 500));
       setMapping(autoMap);
@@ -164,6 +225,56 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
 
   const buildExportRows = (): { headers: string[]; data: Array<Array<string | number>> } => {
     const q = exportFilter.trim().toLowerCase();
+    if (entity === 'Periodik') {
+      const activeYear = school?.academicYear || '2025/2026';
+      const activeSem = school?.semester || '1';
+      const data: Array<Array<string | number>> = [];
+      for (const s of students) {
+        if (q && !s.name.toLowerCase().includes(q) && !s.rombel.toLowerCase().includes(q) && !s.nis.toLowerCase().includes(q)) {
+          continue;
+        }
+        const hist = state.pdExtended[s.id]?.periodikHistory || [];
+        if (hist.length === 0) {
+          data.push([s.nis, s.name, s.gender, s.rombel, activeYear, activeSem, '', '', '', '', '', '', '']);
+        } else {
+          for (const h of hist) {
+            data.push([
+              s.nis,
+              s.name,
+              s.gender,
+              s.rombel,
+              h.tahun_ajaran,
+              h.semester,
+              h.tinggi_cm || '',
+              h.berat_kg || '',
+              h.lingkar_kepala_cm || '',
+              h.jarak_rumah_km || '',
+              h.waktu_tempuh_menit || '',
+              h.jumlah_saudara ?? '',
+              h.catatan || '',
+            ]);
+          }
+        }
+      }
+      return {
+        headers: [
+          'NIS',
+          'Nama Siswa',
+          'JK',
+          'Rombel',
+          'Tahun Ajaran',
+          'Semester',
+          'Tinggi Badan (cm)',
+          'Berat Badan (kg)',
+          'Lingkar Kepala (cm)',
+          'Jarak Rumah (km)',
+          'Waktu Tempuh (mnt)',
+          'Jumlah Saudara',
+          'Catatan',
+        ],
+        data,
+      };
+    }
     if (entity === 'Siswa') {
       const list = students.filter((s) => !q || s.name.toLowerCase().includes(q) || s.rombel.toLowerCase().includes(q));
       return {
@@ -200,6 +311,32 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
   };
 
   const handleExport = (format: 'xlsx' | 'csv') => {
+    if (entity === 'Periodik' && format === 'xlsx' && school) {
+      const cleanFilter = exportFilter.trim().toUpperCase();
+      const rombelMatch = students.some((s) => s.rombel.toUpperCase() === cleanFilter)
+        ? cleanFilter
+        : 'ALL';
+      const meta = downloadPeriodikXlsx({
+        students,
+        pdExtended: state.pdExtended,
+        school,
+        rombelFilter: rombelMatch,
+      });
+      onLogExportJob({
+        jenis: 'Export',
+        entitas: 'Periodik TB & BB',
+        format: 'XLSX',
+        nama_file: meta.filename,
+        total_baris: meta.activeStudentCount + meta.historyRowCount,
+        berhasil: meta.activeStudentCount + meta.historyRowCount,
+        gagal: 0,
+        catatan: `${meta.activeStudentCount} siswa aktif & ${meta.historyRowCount} riwayat TB/BB`,
+      });
+      onNotify(
+        `Berhasil mengekspor ${meta.activeStudentCount} siswa aktif & ${meta.historyRowCount} riwayat TB/BB ke ${meta.filename}.`,
+      );
+      return;
+    }
     const { headers: expHeaders, data } = buildExportRows();
     const outName = `Export_${entity}_DataPokok.${format}`;
     if (format === 'csv') {
@@ -267,10 +404,11 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
                   setRawRows([]);
                   setHeaders([]);
                   setMapping({});
+                  setPeriodikPreview(null);
                 }}
                 className={DAPODIK_INPUT_CLS}
               >
-                {(['GTK', 'Sarpras', 'Rombel', 'Jadwal'] as EntityKey[]).map((k) => (
+                {(['Periodik', 'GTK', 'Sarpras', 'Rombel', 'Jadwal'] as EntityKey[]).map((k) => (
                   <option key={k} value={k}>
                     {ENTITY_SCHEMAS[k].label}
                   </option>
@@ -312,7 +450,81 @@ export const DapodikImportExportPage: React.FC<DapodikImportExportPageProps> = (
             </div>
           </div>
 
-          {rawRows.length > 0 && (
+          {entity === 'Periodik' && periodikPreview && periodikPreview.rows.length > 0 && (
+            <div className="space-y-4 pt-3 border-t border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    File: <span className="font-mono text-slate-900">{fileName}</span>
+                  </span>
+                  <DapodikStatusBadge tone="emerald">
+                    <CheckCircle2 className="w-3.5 h-3.5 mr-1" aria-hidden="true" />{' '}
+                    {periodikPreview.matchedCount} valid
+                  </DapodikStatusBadge>
+                  <DapodikStatusBadge tone="rose">
+                    <AlertTriangle className="w-3.5 h-3.5 mr-1" aria-hidden="true" />{' '}
+                    {periodikPreview.invalidCount} dilewati / galat
+                  </DapodikStatusBadge>
+                </div>
+                <button
+                  type="button"
+                  disabled={periodikPreview.validRows.length === 0 || !onImportPeriodikRows}
+                  onClick={() => {
+                    if (!onImportPeriodikRows) return;
+                    onImportPeriodikRows(
+                      periodikPreview.validRows,
+                      fileName,
+                      periodikPreview.rows.length,
+                      periodikPreview.invalidCount,
+                    );
+                    setPeriodikPreview(null);
+                  }}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-45 cursor-pointer"
+                >
+                  Konfirmasi Impor TB &amp; BB ({periodikPreview.validRows.length} baris)
+                </button>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-64">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-600 font-bold sticky top-0 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">NIS</th>
+                      <th className="py-2 px-3">Nama Siswa</th>
+                      <th className="py-2 px-3 text-center">Rombel</th>
+                      <th className="py-2 px-3">Periode</th>
+                      <th className="py-2 px-3 text-center">TB (cm)</th>
+                      <th className="py-2 px-3 text-center">BB (kg)</th>
+                      <th className="py-2 px-3">Catatan Validasi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {periodikPreview.rows.slice(0, 60).map((r, i) => (
+                      <tr key={`${r.sheetName}-${r.rowIndex}-${i}`} className={r.errors.length > 0 ? 'bg-rose-50/50' : ''}>
+                        <td className="py-1.5 px-3">
+                          {r.errors.length === 0 ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">OK</span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Galat</span>
+                          )}
+                        </td>
+                        <td className="py-1.5 px-3 font-mono text-slate-500">{r.rawNis || '-'}</td>
+                        <td className="py-1.5 px-3 font-medium text-slate-900">{r.matchedStudentName}</td>
+                        <td className="py-1.5 px-3 text-center">{r.matchedRombel}</td>
+                        <td className="py-1.5 px-3 whitespace-nowrap">{r.tahun_ajaran} · Sem {r.semester}</td>
+                        <td className="py-1.5 px-3 text-center tabular-nums font-semibold">{r.tinggi_cm ?? '—'}</td>
+                        <td className="py-1.5 px-3 text-center tabular-nums font-semibold">{r.berat_kg ?? '—'}</td>
+                        <td className="py-1.5 px-3 text-[11px] text-rose-700">{r.errors.join('; ') || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {entity !== 'Periodik' && rawRows.length > 0 && (
             <div className="space-y-4 pt-3 border-t border-slate-200">
               <div className="text-xs font-semibold text-slate-700">
                 File: <span className="font-mono text-slate-900">{fileName}</span> ({rawRows.length} baris terbaca — maks. 500 per impor)

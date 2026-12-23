@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Download,
   Edit3,
   Eye,
   EyeOff,
@@ -8,6 +9,7 @@ import {
   Plus,
   Smile,
   Trash2,
+  Upload,
   UserMinus,
 } from 'lucide-react';
 import type { Student } from '../../../types/rapor';
@@ -95,6 +97,8 @@ interface DapodikPesertaDidikPageProps {
   onAddPdKeluar: (item: Omit<DapodikPdKeluarItem, 'id'>) => void;
   onUpdatePdKeluar: (id: string, patch: Partial<DapodikPdKeluarItem>) => void;
   onDeletePdKeluar: (id: string) => void;
+  onExportPeriodikExcel?: (rombelFilter: string) => void;
+  onOpenPeriodikPage?: () => void;
 }
 
 export const DapodikPesertaDidikPage: React.FC<DapodikPesertaDidikPageProps> = ({
@@ -109,6 +113,8 @@ export const DapodikPesertaDidikPage: React.FC<DapodikPesertaDidikPageProps> = (
   onAddPdKeluar,
   onUpdatePdKeluar,
   onDeletePdKeluar,
+  onExportPeriodikExcel,
+  onOpenPeriodikPage,
 }) => {
   const [rombelFilter, setRombelFilter] = useState<string>('ALL');
   const [revealNik, setRevealNik] = useState(false);
@@ -612,6 +618,32 @@ export const DapodikPesertaDidikPage: React.FC<DapodikPesertaDidikPageProps> = (
           <span className="text-xs text-slate-500 tabular-nums">
             {keluar ? pdKeluar.length : activeRows.length} siswa
           </span>
+        }
+        actions={
+          !keluar ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {onExportPeriodikExcel && (
+                <button
+                  type="button"
+                  onClick={() => onExportPeriodikExcel(rombelFilter)}
+                  className={DAPODIK_BTN_SECONDARY}
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Export Excel TB &amp; BB</span>
+                </button>
+              )}
+              {onOpenPeriodikPage && (
+                <button
+                  type="button"
+                  onClick={onOpenPeriodikPage}
+                  className={DAPODIK_BTN_PRIMARY}
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Import / Kelola TB &amp; BB</span>
+                </button>
+              )}
+            </div>
+          ) : undefined
         }
       />
 

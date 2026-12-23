@@ -9,6 +9,7 @@ import type {
   StudentSubjectGrade,
   SubjectInfo,
 } from '../types/rapor';
+import { XLSX } from './xlsxLibrary';
 import {
   ALL_ROMBELS,
   calculateAverage,
@@ -151,6 +152,20 @@ export interface AttendanceBracketRow {
   passRate: number | null;
 }
 
+export type StudentRiskLevel = 'high' | 'medium' | 'stable' | 'enrichment' | 'ungraded';
+
+export interface StudentSubjectDetailScore {
+  subjectId: string;
+  code: string;
+  name: string;
+  score: number | null;
+  kkm: number;
+  isPassed: boolean | null;
+  formatif: number | null;
+  sumatif: number | null;
+  sas: number | null;
+}
+
 export interface StudentAnalyticsRow {
   student: Student;
   gradedSubjects: number;
@@ -172,6 +187,83 @@ export interface StudentAnalyticsRow {
   remedialSubjectNames: string[];
   weakestSubject: { name: string; score: number } | null;
   strongestSubject: { name: string; score: number } | null;
+  riskLevel: StudentRiskLevel;
+  riskReasons: string[];
+  previousSemesterScore: number | null;
+  semesterDelta: number | null;
+  formatifToSasDelta: number | null;
+  subjectDetails: StudentSubjectDetailScore[];
+}
+
+export interface GradeLevelAnalyticsRow {
+  gradeLevel: GradeLevel;
+  label: string;
+  rombelCount: number;
+  totalStudents: number;
+  gradedEntries: number;
+  expectedEntries: number;
+  completionRate: number;
+  average: number | null;
+  median: number | null;
+  passRate: number | null;
+  remedialEntries: number;
+  attendancePct: number | null;
+}
+
+export interface SubjectRombelMatrixCell {
+  rombel: RombelId;
+  subjectId: string;
+  average: number | null;
+  passRate: number | null;
+  gradedCount: number;
+  totalCount: number;
+  kkm: number;
+  isAssigned: boolean;
+}
+
+export interface SemesterComparisonSummary {
+  currentSemester: Semester;
+  otherSemester: Semester;
+  hasOtherSemesterData: boolean;
+  otherMeanScore: number | null;
+  meanDelta: number | null;
+  otherPassRate: number | null;
+  passRateDelta: number | null;
+  otherAttendancePct: number | null;
+  attendanceDelta: number | null;
+  otherGradedEntries: number;
+  improvedStudentsCount: number;
+  stableStudentsCount: number;
+  declinedStudentsCount: number;
+  topImprovers: Array<{ studentId: string; name: string; rombel: RombelId; prev: number; curr: number; delta: number }>;
+  sharpDecliners: Array<{ studentId: string; name: string; rombel: RombelId; prev: number; curr: number; delta: number }>;
+}
+
+export interface AssessmentConsistencySummary {
+  avgFormatif: number | null;
+  avgSumatif: number | null;
+  avgSas: number | null;
+  formatifVsSasGap: number | null;
+  sasDropStudentsCount: number; // Formatif >= KKM but SAS dropped >= 12 points
+  sasBoostStudentsCount: number; // SAS >= Formatif + 10 points
+  consistentStudentsCount: number;
+}
+
+export interface RiskDistributionItem {
+  level: Exclude<StudentRiskLevel, 'ungraded'>;
+  label: string;
+  description: string;
+  count: number;
+  percentage: number;
+}
+
+export interface AnalyticsInsightItem {
+  id: string;
+  tone: 'rose' | 'amber' | 'sky' | 'emerald';
+  category: string;
+  title: string;
+  detail: string;
+  actionHint?: string;
 }
 
 export interface AnalyticsReport {
@@ -224,12 +316,21 @@ export interface AnalyticsReport {
   competencyMastery: CompetencyMasteryItem[];
   subjectBreakdown: SubjectAnalyticsRow[];
   rombelBreakdown: RombelAnalyticsRow[];
+  gradeLevelBreakdown: GradeLevelAnalyticsRow[];
+  subjectRombelMatrix: Record<RombelId, Record<string, SubjectRombelMatrixCell>>;
   genderBreakdown: GenderAnalyticsRow[];
   attendanceBrackets: AttendanceBracketRow[];
+
+  // Deep Diagnostics & Comparisons
+  semesterComparison: SemesterComparisonSummary;
+  assessmentConsistency: AssessmentConsistencySummary;
+  riskDistribution: RiskDistributionItem[];
+  insights: AnalyticsInsightItem[];
 
   // Student lists
   studentRows: StudentAnalyticsRow[];
   remedialStudents: StudentAnalyticsRow[];
+  highRiskStudents: StudentAnalyticsRow[];
   topStudents: StudentAnalyticsRow[];
 }
 
@@ -834,6 +935,114 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     };
   });
 
+  // Per-grade-level breakdown (Kelas 1..6)
+  const gradeLevelList = Array.from(
+    new Set(activeRombels.map((r) => (Number(r.charAt(0)) || 1) as GradeLevel)),
+  ).sort((a, b) => a - b);
+
+  const gradeLevelBreakdown: GradeLevelAnalyticsRow[] = gradeLevelList.map((lvl) => {
+    const lvlRombels = activeRombels.filter((r) => (Number(r.charAt(0)) || 1) === lvl);
+    const lvlRombelSet = new Set(lvlRombels);
+    const lvlEntries = entries.filter((e) => lvlRombelSet.has(e.student.rombel));
+    const lvlGraded = lvlEntries.filter((e) => e.summary.nilaiRapor !== null);
+    const scores = lvlGraded.map((e) => e.summary.nilaiRapor as number).sort((a, b) => a - b);
+    const avg =
+      scores.length > 0 ? roundOne(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+    const passed = lvlGraded.filter(
+      (e) => (e.summary.nilaiRapor as number) >= resolveSubjectKkm(e.subject, config.kkm),
+    ).length;
+    const attSource = lvlGraded.length > 0 ? lvlGraded : lvlEntries;
+    const attPct =
+      attSource.length > 0
+        ? roundOne(
+            (attSource.reduce((acc, e) => acc + e.summary.hadir, 0) /
+              (attSource.length * hariEfektif)) *
+              100,
+          )
+        : null;
+    return {
+      gradeLevel: lvl,
+      label: `Kelas ${lvl}`,
+      rombelCount: lvlRombels.length,
+      totalStudents: studentsInScope.filter((s) => lvlRombelSet.has(s.rombel)).length,
+      gradedEntries: lvlGraded.length,
+      expectedEntries: lvlEntries.length,
+      completionRate:
+        lvlEntries.length > 0 ? roundOne((lvlGraded.length / lvlEntries.length) * 100) : 0,
+      average: avg,
+      median: computePercentile(scores, 0.5),
+      passRate: scores.length > 0 ? roundOne((passed / scores.length) * 100) : null,
+      remedialEntries: scores.length - passed,
+      attendancePct: attPct,
+    };
+  });
+
+  // Rombel × Subject Heatmap Matrix
+  const subjectRombelMatrix: Record<RombelId, Record<string, SubjectRombelMatrixCell>> = {};
+  for (const rombel of activeRombels) {
+    subjectRombelMatrix[rombel] = {};
+    const rombelEntriesAll = entriesByRombel.get(rombel) || [];
+    for (const sub of activeSubjects) {
+      const subKkm = resolveSubjectKkm(sub, config.kkm);
+      const assigned = isSubjectAssignedToRombel(sub.id, rombel, activeSubjects);
+      const cellEntries = rombelEntriesAll.filter((e) => e.subject.id === sub.id);
+      const cellGraded = cellEntries.filter((e) => e.summary.nilaiRapor !== null);
+      const scores = cellGraded.map((e) => e.summary.nilaiRapor as number);
+      const avg =
+        scores.length > 0 ? roundOne(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+      const passed = scores.filter((sc) => sc >= subKkm).length;
+      subjectRombelMatrix[rombel][sub.id] = {
+        rombel,
+        subjectId: sub.id,
+        average: avg,
+        passRate: scores.length > 0 ? roundOne((passed / scores.length) * 100) : null,
+        gradedCount: cellGraded.length,
+        totalCount: cellEntries.length,
+        kkm: subKkm,
+        isAssigned: assigned,
+      };
+    }
+  }
+
+  // Other-semester comparison (Semester 1 <-> Semester 2) on exact same scoped students & subjects
+  const otherSemester: Semester = params.semester === '1' ? '2' : '1';
+  const otherScoresByStudent = new Map<string, number[]>();
+  const otherAllScores: number[] = [];
+  let otherPassedEntries = 0;
+  let otherHadirSum = 0;
+  let otherAttCount = 0;
+
+  for (const student of studentsInScope) {
+    for (const subject of activeSubjects) {
+      if (!isSubjectAssignedToRombel(subject.id, student.rombel, activeSubjects)) continue;
+      const otherKey = `${otherSemester}_${student.rombel}_${subject.id}_${student.id}`;
+      const otherRec = params.grades[otherKey];
+      if (!otherRec) continue;
+      const resolvedSub = resolveSubjectForRombel(subject, student.rombel);
+      const otherSum = computeGradeSummary(student.name, resolvedSub, otherRec, config);
+      if (otherSum.nilaiRapor !== null) {
+        otherAllScores.push(otherSum.nilaiRapor);
+        if (otherSum.nilaiRapor >= resolveSubjectKkm(subject, config.kkm)) {
+          otherPassedEntries++;
+        }
+        const arr = otherScoresByStudent.get(student.id) || [];
+        arr.push(otherSum.nilaiRapor);
+        otherScoresByStudent.set(student.id, arr);
+        otherHadirSum += otherSum.hadir;
+        otherAttCount++;
+      }
+    }
+  }
+
+  const otherMeanScore =
+    otherAllScores.length > 0
+      ? roundOne(otherAllScores.reduce((a, b) => a + b, 0) / otherAllScores.length)
+      : null;
+  const otherPassRate =
+    otherAllScores.length > 0 ? roundOne((otherPassedEntries / otherAllScores.length) * 100) : null;
+  const otherAttendancePct =
+    otherAttCount > 0 ? roundOne((otherHadirSum / (otherAttCount * hariEfektif)) * 100) : null;
+
   // Student-level aggregated rows
   const studentRows: StudentAnalyticsRow[] = studentsInScope.map((student) => {
     const stuEntries = entriesByStudent.get(student.id) || [];
@@ -850,7 +1059,6 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     const avgKeaktifan = calculateAverage(stuEntries.map((e) => e.summary.keaktifan));
     const avgSikap = calculateAverage(stuEntries.map((e) => e.summary.sikap));
 
-    // Average attendance across student's entries (taking worst/average per entry)
     const attSource = stuGraded.length > 0 ? stuGraded : stuEntries;
     let attendancePct: number | null = null;
     let totalSakit = 0;
@@ -860,7 +1068,6 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
       const avgHadir =
         attSource.reduce((acc, e) => acc + e.summary.hadir, 0) / attSource.length;
       attendancePct = roundOne((avgHadir / hariEfektif) * 100);
-      // Max per-subject absence reflects student's semester absences without double-counting across subjects
       totalSakit = Math.max(...attSource.map((e) => e.record.attendance.sakit));
       totalIjin = Math.max(...attSource.map((e) => e.record.attendance.ijin));
       totalAlfa = Math.max(...attSource.map((e) => e.record.attendance.alfa));
@@ -872,16 +1079,30 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
 
     let weakestSubject: { name: string; score: number } | null = null;
     let strongestSubject: { name: string; score: number } | null = null;
-    for (const e of stuGraded) {
-      const sc = e.summary.nilaiRapor as number;
+    const subjectDetails: StudentSubjectDetailScore[] = stuEntries.map((e) => {
+      const sc = e.summary.nilaiRapor;
+      const subKkm = resolveSubjectKkm(e.subject, config.kkm);
       const subName = e.subject.shortName || e.subject.name;
-      if (!weakestSubject || sc < weakestSubject.score) {
-        weakestSubject = { name: subName, score: sc };
+      if (sc !== null) {
+        if (!weakestSubject || sc < weakestSubject.score) {
+          weakestSubject = { name: subName, score: sc };
+        }
+        if (!strongestSubject || sc > strongestSubject.score) {
+          strongestSubject = { name: subName, score: sc };
+        }
       }
-      if (!strongestSubject || sc > strongestSubject.score) {
-        strongestSubject = { name: subName, score: sc };
-      }
-    }
+      return {
+        subjectId: e.subject.id,
+        code: e.subject.code,
+        name: e.subject.name,
+        score: sc,
+        kkm: subKkm,
+        isPassed: sc !== null ? sc >= subKkm : null,
+        formatif: e.summary.rataFormatif,
+        sumatif: e.summary.rataSumatif,
+        sas: e.summary.sas,
+      };
+    });
 
     const roundedAvgForPredikat = averageScore !== null ? Math.round(averageScore) : null;
     const isPassed =
@@ -890,6 +1111,65 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
           ? remedialSubjectNames.length === 0
           : averageScore >= kkm
         : null;
+
+    // Cross-semester delta for this student
+    const otherStuScores = otherScoresByStudent.get(student.id) || [];
+    const previousSemesterScore =
+      otherStuScores.length > 0
+        ? roundOne(otherStuScores.reduce((a, b) => a + b, 0) / otherStuScores.length)
+        : null;
+    const semesterDelta =
+      averageScore !== null && previousSemesterScore !== null
+        ? roundOne(averageScore - previousSemesterScore)
+        : null;
+
+    const formatifToSasDelta =
+      avgFormatif !== null && avgSas !== null ? roundOne(avgSas - avgFormatif) : null;
+
+    // Early-warning risk classification
+    const riskReasons: string[] = [];
+    let riskLevel: StudentRiskLevel = 'ungraded';
+    if (averageScore !== null) {
+      if (remedialSubjectNames.length >= 2) {
+        riskReasons.push(`${remedialSubjectNames.length} mapel di bawah KKM`);
+      } else if (remedialSubjectNames.length === 1) {
+        riskReasons.push(`1 mapel remedial (${remedialSubjectNames[0]})`);
+      }
+      if (averageScore < kkm - 10) {
+        riskReasons.push(`Rata-rata jauh di bawah KKM (${averageScore} vs ${kkm})`);
+      }
+      if (attendancePct !== null && attendancePct < 90) {
+        riskReasons.push(`Kehadiran rendah (${attendancePct}%)`);
+      }
+      if (totalAlfa >= 3) {
+        riskReasons.push(`Tanpa keterangan (Alfa) ${totalAlfa} hari`);
+      }
+      if (formatifToSasDelta !== null && formatifToSasDelta <= -12) {
+        riskReasons.push(`Anjlok saat SAS (${formatifToSasDelta} poin vs Formatif)`);
+      }
+      if (semesterDelta !== null && semesterDelta <= -8) {
+        riskReasons.push(`Turun ${Math.abs(semesterDelta)} poin dibanding Sem ${otherSemester}`);
+      }
+
+      const isHighRisk =
+        remedialSubjectNames.length >= 2 ||
+        averageScore < kkm - 10 ||
+        (isPassed === false && attendancePct !== null && attendancePct < 90) ||
+        totalAlfa >= 5;
+      if (isHighRisk) {
+        riskLevel = 'high';
+      } else if (
+        isPassed === false ||
+        remedialSubjectNames.length > 0 ||
+        (formatifToSasDelta !== null && formatifToSasDelta <= -15)
+      ) {
+        riskLevel = 'medium';
+      } else if (averageScore >= 90 && isPassed === true) {
+        riskLevel = 'enrichment';
+      } else {
+        riskLevel = 'stable';
+      }
+    }
 
     return {
       student,
@@ -912,6 +1192,12 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
       remedialSubjectNames,
       weakestSubject,
       strongestSubject,
+      riskLevel,
+      riskReasons,
+      previousSemesterScore,
+      semesterDelta,
+      formatifToSasDelta,
+      subjectDetails,
     };
   });
 
@@ -925,6 +1211,15 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
         (r.isPassed === false || r.remedialSubjectNames.length > 0),
     )
     .sort((a, b) => (a.averageScore ?? 0) - (b.averageScore ?? 0));
+
+  const highRiskStudents = studentRows
+    .filter((r) => r.riskLevel === 'high' || r.riskLevel === 'medium')
+    .sort((a, b) => {
+      const rank = (lvl: StudentRiskLevel) => (lvl === 'high' ? 0 : lvl === 'medium' ? 1 : 2);
+      const diff = rank(a.riskLevel) - rank(b.riskLevel);
+      if (diff !== 0) return diff;
+      return (a.averageScore ?? 0) - (b.averageScore ?? 0);
+    });
 
   const topStudents = studentRows
     .filter((r) => r.averageScore !== null)
@@ -966,6 +1261,206 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     corrPairs.map((r) => r.attendancePct as number),
     corrPairs.map((r) => r.averageScore as number),
   );
+
+  // Semester comparison movers
+  const deltaPairs = studentRows.filter(
+    (r) => r.averageScore !== null && r.previousSemesterScore !== null && r.semesterDelta !== null,
+  );
+  const improvedStudentsCount = deltaPairs.filter((r) => (r.semesterDelta ?? 0) >= 2).length;
+  const declinedStudentsCount = deltaPairs.filter((r) => (r.semesterDelta ?? 0) <= -2).length;
+  const stableStudentsCount = deltaPairs.length - improvedStudentsCount - declinedStudentsCount;
+
+  const topImprovers = [...deltaPairs]
+    .filter((r) => (r.semesterDelta ?? 0) > 0)
+    .sort((a, b) => (b.semesterDelta ?? 0) - (a.semesterDelta ?? 0))
+    .slice(0, 5)
+    .map((r) => ({
+      studentId: r.student.id,
+      name: r.student.name,
+      rombel: r.student.rombel,
+      prev: r.previousSemesterScore as number,
+      curr: r.averageScore as number,
+      delta: r.semesterDelta as number,
+    }));
+
+  const sharpDecliners = [...deltaPairs]
+    .filter((r) => (r.semesterDelta ?? 0) < 0)
+    .sort((a, b) => (a.semesterDelta ?? 0) - (b.semesterDelta ?? 0))
+    .slice(0, 5)
+    .map((r) => ({
+      studentId: r.student.id,
+      name: r.student.name,
+      rombel: r.student.rombel,
+      prev: r.previousSemesterScore as number,
+      curr: r.averageScore as number,
+      delta: r.semesterDelta as number,
+    }));
+
+  const semesterComparison: SemesterComparisonSummary = {
+    currentSemester: params.semester,
+    otherSemester,
+    hasOtherSemesterData: otherAllScores.length > 0,
+    otherMeanScore,
+    meanDelta:
+      meanScore !== null && otherMeanScore !== null ? roundOne(meanScore - otherMeanScore) : null,
+    otherPassRate,
+    passRateDelta:
+      passRate !== null && otherPassRate !== null ? roundOne(passRate - otherPassRate) : null,
+    otherAttendancePct,
+    attendanceDelta:
+      attendanceRatePct !== null && otherAttendancePct !== null
+        ? roundOne(attendanceRatePct - otherAttendancePct)
+        : null,
+    otherGradedEntries: otherAllScores.length,
+    improvedStudentsCount,
+    stableStudentsCount,
+    declinedStudentsCount,
+    topImprovers,
+    sharpDecliners,
+  };
+
+  // Assessment consistency (Formatif vs Sumatif vs SAS)
+  const formComp = componentBreakdown.find((c) => c.id === 'formatif')?.average ?? null;
+  const sumComp = componentBreakdown.find((c) => c.id === 'sumatif')?.average ?? null;
+  const sasComp = componentBreakdown.find((c) => c.id === 'sas')?.average ?? null;
+  const pairedFormatifSas = studentRows.filter(
+    (r) => r.avgFormatif !== null && r.avgSas !== null,
+  );
+  const sasDropStudentsCount = pairedFormatifSas.filter(
+    (r) => (r.avgFormatif as number) >= kkm && (r.formatifToSasDelta ?? 0) <= -12,
+  ).length;
+  const sasBoostStudentsCount = pairedFormatifSas.filter(
+    (r) => (r.formatifToSasDelta ?? 0) >= 10,
+  ).length;
+  const consistentStudentsCount = Math.max(
+    0,
+    pairedFormatifSas.length - sasDropStudentsCount - sasBoostStudentsCount,
+  );
+
+  const assessmentConsistency: AssessmentConsistencySummary = {
+    avgFormatif: formComp,
+    avgSumatif: sumComp,
+    avgSas: sasComp,
+    formatifVsSasGap:
+      formComp !== null && sasComp !== null ? roundOne(sasComp - formComp) : null,
+    sasDropStudentsCount,
+    sasBoostStudentsCount,
+    consistentStudentsCount,
+  };
+
+  // Risk tier distribution across graded students
+  const riskDefs: Array<{
+    level: Exclude<StudentRiskLevel, 'ungraded'>;
+    label: string;
+    description: string;
+  }> = [
+    {
+      level: 'high',
+      label: 'Risiko Tinggi',
+      description: '≥ 2 mapel remedial, nilai < KKM-10, atau kehadiran rendah',
+    },
+    {
+      level: 'medium',
+      label: 'Perlu Bimbingan',
+      description: '1 mapel remedial atau penurunan tajam di SAS',
+    },
+    {
+      level: 'stable',
+      label: 'Tuntas Stabil',
+      description: 'Seluruh mapel tuntas (KKM – 89)',
+    },
+    {
+      level: 'enrichment',
+      label: 'Pengayaan (Unggul)',
+      description: 'Rata-rata ≥ 90 & seluruh mapel tuntas',
+    },
+  ];
+  const riskDistribution: RiskDistributionItem[] = riskDefs.map((def) => {
+    const count = studentRows.filter((r) => r.riskLevel === def.level).length;
+    return {
+      ...def,
+      count,
+      percentage: gradedStudentsCount > 0 ? roundOne((count / gradedStudentsCount) * 100) : 0,
+    };
+  });
+
+  // Automated Actionable Insights
+  const insights: AnalyticsInsightItem[] = [];
+  const highRiskOnlyCount = studentRows.filter((r) => r.riskLevel === 'high').length;
+  if (highRiskOnlyCount > 0) {
+    insights.push({
+      id: 'insight-high-risk',
+      tone: 'rose',
+      category: 'Deteksi Dini',
+      title: `${highRiskOnlyCount} siswa masuk kategori Risiko Tinggi`,
+      detail: `Memiliki ≥ 2 mapel di bawah KKM, nilai jauh di bawah KKM, atau ketidakhadiran tinggi. Prioritaskan pendampingan intensif bersama wali kelas.`,
+      actionHint: 'Buka tab Analisis Siswa → filter Risiko Tinggi',
+    });
+  }
+
+  const weakSubjects = subjectBreakdown
+    .filter((s) => s.passRate !== null && s.passRate < 75)
+    .sort((a, b) => (a.passRate ?? 100) - (b.passRate ?? 100));
+  if (weakSubjects.length > 0) {
+    const worst = weakSubjects[0];
+    insights.push({
+      id: 'insight-weak-subject',
+      tone: 'amber',
+      category: 'Mata Pelajaran',
+      title: `${worst.name} memiliki ketuntasan terendah (${worst.passRate}%)`,
+      detail: `Rata-rata ${worst.average} dengan ${worst.remedialCount} entri perlu remedial dari ${worst.gradedCount} siswa yang dinilai.`,
+      actionHint: 'Tinjau TP/SLM terendah pada tab Kompetensi',
+    });
+  }
+
+  const weakCompetencies = competencyMastery
+    .filter((c) => c.gradedCount > 0 && c.passRate !== null && c.passRate < 75)
+    .sort((a, b) => (a.passRate ?? 100) - (b.passRate ?? 100));
+  if (weakCompetencies.length > 0) {
+    const topWeak = weakCompetencies[0];
+    insights.push({
+      id: 'insight-weak-tp',
+      tone: 'amber',
+      category: 'Kompetensi (TP/SLM)',
+      title: `${topWeak.code} (${topWeak.subjectName}) perlu remedial klasikal`,
+      detail: `"${topWeak.label}" mencapai rata-rata ${topWeak.average} dengan ketuntasan ${topWeak.passRate}% (${topWeak.remedialCount} siswa belum tuntas).`,
+    });
+  }
+
+  if (sasDropStudentsCount > 0) {
+    insights.push({
+      id: 'insight-sas-drop',
+      tone: 'sky',
+      category: 'Konsistensi Asesmen',
+      title: `${sasDropStudentsCount} siswa tuntas di Formatif namun anjlok di SAS`,
+      detail: `Nilai SAS turun ≥ 12 poin dibandingkan rata-rata Formatif harian. Disarankan latihan soal komprehensif sebelum evaluasi akhir.`,
+    });
+  }
+
+  if (completionRate < 100 && totalExpectedEntries > 0) {
+    const missing = totalExpectedEntries - totalGradedEntries;
+    insights.push({
+      id: 'insight-completion',
+      tone: 'sky',
+      category: 'Kelengkapan Input',
+      title: `${missing} entri nilai belum terisi (${completionRate}% selesai)`,
+      detail: `${ungradedStudentsCount} siswa belum memiliki nilai akhir pada cakupan filter saat ini.`,
+      actionHint: 'Lengkapi melalui halaman Input Nilai',
+    });
+  }
+
+  const topRombel = [...rombelBreakdown]
+    .filter((r) => r.average !== null)
+    .sort((a, b) => (b.average ?? 0) - (a.average ?? 0))[0];
+  if (topRombel && (topRombel.passRate ?? 0) >= 80) {
+    insights.push({
+      id: 'insight-top-rombel',
+      tone: 'emerald',
+      category: 'Capaian Terbaik',
+      title: `Kelas ${topRombel.rombel} memimpin capaian (Rata-rata ${topRombel.average})`,
+      detail: `Ketuntasan mencapai ${topRombel.passRate}% dengan kehadiran ${topRombel.attendancePct ?? '—'}%. ${enrichmentStudentsCount} siswa layak program pengayaan (≥ 90).`,
+    });
+  }
 
   // Gender breakdown
   const genderBreakdown: GenderAnalyticsRow[] = (['L', 'P'] as const).map((g) => {
@@ -1089,13 +1584,207 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     competencyMastery,
     subjectBreakdown,
     rombelBreakdown,
+    gradeLevelBreakdown,
+    subjectRombelMatrix,
     genderBreakdown,
     attendanceBrackets,
 
+    semesterComparison,
+    assessmentConsistency,
+    riskDistribution,
+    insights,
+
     studentRows,
     remedialStudents,
+    highRiskStudents,
     topStudents,
   };
+}
+
+/**
+ * Generates a 5-sheet Excel (.xlsx) analytics workbook covering:
+ * 1. Ringkasan & Rekomendasi
+ * 2. Per Mata Pelajaran
+ * 3. Per Rombel & Tingkat
+ * 4. Capaian TP SLM SAS
+ * 5. Analisis Siswa & Risiko
+ */
+export function buildAnalyticsXlsxBytes(
+  report: AnalyticsReport,
+  schoolName: string,
+  academicYear: string,
+  semester: Semester,
+): Uint8Array {
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Ringkasan & Rekomendasi
+  const summaryRows: Array<Array<string | number>> = [
+    [`LAPORAN ANALISIS CAPAIAN BELAJAR — ${schoolName.toUpperCase()}`],
+    [`Tahun Ajaran ${academicYear} · Semester ${semester} · KKM ${report.kkm}`],
+    [],
+    ['Metrik Utama', 'Nilai', 'Keterangan'],
+    ['Rata-rata Nilai Akhir', report.meanScore ?? '-', `Delta KKM: ${report.deltaFromKkm ?? '-'}`],
+    ['Median (Q1 – Q3)', report.medianScore ?? '-', `Q1: ${report.q1Score ?? '-'} · Q3: ${report.q3Score ?? '-'}`],
+    ['Rentang & Simpangan Baku (σ)', report.minScore !== null ? `${report.minScore}–${report.maxScore}` : '-', `σ: ${report.stdDevScore ?? '-'}`],
+    ['Ketuntasan Belajar (%)', report.passRate ?? '-', `${report.passedEntriesCount} tuntas · ${report.remedialEntriesCount} remedial`],
+    ['Kelengkapan Penilaian (%)', report.completionRate, `${report.totalGradedEntries}/${report.totalExpectedEntries} entri`],
+    ['Rata-rata Kehadiran (%)', report.attendanceRatePct ?? '-', `S: ${report.totalSakit} · I: ${report.totalIjin} · A: ${report.totalAlfa}`],
+    ['Korelasi Kehadiran-Nilai (r)', report.attendanceScoreCorrelation ?? '-', 'Indeks Pearson'],
+    ['Siswa Risiko Tinggi / Remedial', report.remedialStudentsCount, `Pengayaan (≥ 90): ${report.enrichmentStudentsCount} siswa`],
+    [],
+    ['Temuan & Rekomendasi Otomatis', 'Kategori', 'Detail'],
+    ...report.insights.map((ins) => [ins.title, ins.category, ins.detail]),
+  ];
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+  wsSummary['!cols'] = [{ wch: 36 }, { wch: 22 }, { wch: 56 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
+
+  // Sheet 2: Per Mata Pelajaran
+  const subjectRows: Array<Array<string | number>> = [
+    ['Kode', 'Mata Pelajaran', 'Guru', 'Rombel', 'Dinilai', 'Total', 'Rata-rata', 'Median', 'Min', 'Maks', 'Std Dev', 'Tuntas', 'Remedial', 'Ketuntasan (%)', 'Kehadiran (%)'],
+    ...report.subjectBreakdown.map((r) => [
+      r.code,
+      r.name,
+      r.teacherName,
+      r.rombelCount,
+      r.gradedCount,
+      r.totalStudents,
+      r.average ?? '',
+      r.median ?? '',
+      r.min ?? '',
+      r.max ?? '',
+      r.stdDev ?? '',
+      r.passedCount,
+      r.remedialCount,
+      r.passRate ?? '',
+      r.attendanceAvg ?? '',
+    ]),
+  ];
+  const wsSub = XLSX.utils.aoa_to_sheet(subjectRows);
+  wsSub['!cols'] = [{ wch: 10 }, { wch: 28 }, { wch: 24 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 11 }, { wch: 10 }, { wch: 7 }, { wch: 7 }, { wch: 9 }, { wch: 9 }, { wch: 10 }, { wch: 14 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsSub, 'Per Mata Pelajaran');
+
+  // Sheet 3: Per Rombel & Tingkat
+  const rombelRows: Array<Array<string | number>> = [
+    ['PER ROMBONGAN BELAJAR'],
+    ['Rombel', 'Tingkat', 'Siswa Dinilai', 'Total Siswa', 'Kelengkapan (%)', 'Rata-rata', 'Median', 'Min', 'Maks', 'Tuntas', 'Remedial', 'Ketuntasan (%)', 'Kehadiran (%)'],
+    ...report.rombelBreakdown.map((r) => [
+      r.rombel,
+      r.gradeLevel,
+      r.gradedStudentCount,
+      r.totalStudents,
+      r.completionRate,
+      r.average ?? '',
+      r.median ?? '',
+      r.min ?? '',
+      r.max ?? '',
+      r.passedEntries,
+      r.remedialEntries,
+      r.passRate ?? '',
+      r.attendancePct ?? '',
+    ]),
+    [],
+    ['PER TINGKAT KELAS'],
+    ['Tingkat', 'Jumlah Rombel', 'Total Siswa', 'Kelengkapan (%)', 'Rata-rata', 'Median', 'Ketuntasan (%)', 'Entri Remedial', 'Kehadiran (%)'],
+    ...report.gradeLevelBreakdown.map((g) => [
+      g.label,
+      g.rombelCount,
+      g.totalStudents,
+      g.completionRate,
+      g.average ?? '',
+      g.median ?? '',
+      g.passRate ?? '',
+      g.remedialEntries,
+      g.attendancePct ?? '',
+    ]),
+  ];
+  const wsRombel = XLSX.utils.aoa_to_sheet(rombelRows);
+  wsRombel['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 13 }, { wch: 12 }, { wch: 15 }, { wch: 11 }, { wch: 10 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 11 }, { wch: 14 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsRombel, 'Per Rombel & Tingkat');
+
+  // Sheet 4: Capaian TP / SLM / SAS
+  const compRows: Array<Array<string | number>> = [
+    ['Mata Pelajaran', 'Kode', 'Jenis', 'Topik / Tujuan Pembelajaran', 'Dinilai', 'Rata-rata', 'Min', 'Maks', 'Tuntas', 'Remedial', 'Ketuntasan (%)'],
+    ...report.competencyMastery.map((c) => [
+      c.subjectName,
+      c.code,
+      c.kind.toUpperCase(),
+      c.label,
+      c.gradedCount,
+      c.average ?? '',
+      c.min ?? '',
+      c.max ?? '',
+      c.passedCount,
+      c.remedialCount,
+      c.passRate ?? '',
+    ]),
+  ];
+  const wsComp = XLSX.utils.aoa_to_sheet(compRows);
+  wsComp['!cols'] = [{ wch: 22 }, { wch: 8 }, { wch: 8 }, { wch: 42 }, { wch: 9 }, { wch: 11 }, { wch: 7 }, { wch: 7 }, { wch: 9 }, { wch: 10 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsComp, 'Capaian TP SLM SAS');
+
+  // Sheet 5: Analisis Siswa & Risiko
+  const riskLabelMap: Record<StudentRiskLevel, string> = {
+    high: 'Risiko Tinggi',
+    medium: 'Perlu Bimbingan',
+    stable: 'Tuntas Stabil',
+    enrichment: 'Pengayaan',
+    ungraded: 'Belum Dinilai',
+  };
+  const stuRows: Array<Array<string | number>> = [
+    ['Rank', 'NIS', 'Nama Siswa', 'JK', 'Rombel', 'Mapel Dinilai', 'Hadir (%)', 'S', 'I', 'A', 'Formatif', 'Sumatif', 'SAS', 'Nilai Akhir', 'Predikat', 'Delta Sem', 'Kategori Risiko', 'Mapel Terkuat', 'Mapel Terlemah', 'Catatan Remedial / Risiko'],
+    ...report.topStudents.map((r, idx) => [
+      idx + 1,
+      r.student.nis,
+      r.student.name,
+      r.student.gender,
+      r.student.rombel,
+      `${r.gradedSubjects}/${r.expectedSubjects}`,
+      r.attendancePct ?? '',
+      r.totalSakit,
+      r.totalIjin,
+      r.totalAlfa,
+      r.avgFormatif ?? '',
+      r.avgSumatif ?? '',
+      r.avgSas ?? '',
+      r.averageScore ?? '',
+      r.predikat.kode,
+      r.semesterDelta ?? '',
+      riskLabelMap[r.riskLevel],
+      r.strongestSubject ? `${r.strongestSubject.name} (${r.strongestSubject.score})` : '-',
+      r.weakestSubject ? `${r.weakestSubject.name} (${r.weakestSubject.score})` : '-',
+      r.riskReasons.join('; ') || r.remedialSubjectNames.join('; ') || '-',
+    ]),
+  ];
+  const wsStu = XLSX.utils.aoa_to_sheet(stuRows);
+  wsStu['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 26 }, { wch: 5 }, { wch: 9 }, { wch: 13 }, { wch: 10 }, { wch: 5 }, { wch: 5 }, { wch: 5 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 11 }, { wch: 9 }, { wch: 10 }, { wch: 16 }, { wch: 22 }, { wch: 22 }, { wch: 36 }];
+  XLSX.utils.book_append_sheet(wb, wsStu, 'Analisis Siswa');
+
+  const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  return new Uint8Array(out);
+}
+
+export function downloadAnalyticsXlsx(
+  report: AnalyticsReport,
+  schoolName: string,
+  academicYear: string,
+  semester: Semester,
+  scopeSlug: string,
+): string {
+  const bytes = buildAnalyticsXlsxBytes(report, schoolName, academicYear, semester);
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  const blob = new Blob([copy.buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const filename = `Analisis_Lengkap_${scopeSlug}_Smt${semester}_${academicYear.replace(/\//g, '-')}.xlsx`;
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+  return filename;
 }
 
 /**
@@ -1134,7 +1823,7 @@ export function buildAnalyticsCsv(
     ),
     '',
     'Daftar Analisis Siswa',
-    'Peringkat,NIS,Nama Siswa,JK,Rombel,Mapel Dinilai,Kehadiran (%),Formatif,Sumatif,SAS,Nilai Akhir,Predikat,Status,Catatan Remedial',
+    'Peringkat,NIS,Nama Siswa,JK,Rombel,Mapel Dinilai,Kehadiran (%),Formatif,Sumatif,SAS,Nilai Akhir,Predikat,Delta Semester,Status,Catatan Remedial',
     ...report.topStudents.map((row, idx) =>
       [
         idx + 1,
@@ -1149,6 +1838,7 @@ export function buildAnalyticsCsv(
         row.avgSas ?? '',
         row.averageScore ?? '',
         row.predikat.kode,
+        row.semesterDelta ?? '',
         row.isPassed ? 'Tuntas' : 'Perlu Remedial',
         `"${row.remedialSubjectNames.join('; ').replace(/"/g, '""')}"`,
       ].join(','),
