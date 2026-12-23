@@ -13,6 +13,12 @@ import { calculateDapodikPredikat } from '../../utils/dapodikEngine';
 import { DapodikDataTable, type DapodikTableColumn } from './DapodikDataTable';
 import { DapodikFormField, DAPODIK_INPUT_CLS } from './DapodikFormField';
 import { DapodikModal } from './DapodikModal';
+import {
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+} from './DapodikPageHeader';
 
 interface NilaiRowView {
   id: string;
@@ -118,15 +124,9 @@ export const DapodikNilaiPage: React.FC<DapodikNilaiPageProps> = ({
       label: 'Predikat',
       align: 'center',
       render: (r) => (
-        <span
-          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-            r.predikat.startsWith('A')
-              ? 'bg-emerald-100 text-emerald-700'
-              : 'bg-sky-100 text-sky-800'
-          }`}
-        >
+        <DapodikStatusBadge tone={r.predikat.startsWith('A') ? 'emerald' : 'sky'}>
           {r.predikat}
-        </span>
+        </DapodikStatusBadge>
       ),
     },
     ...(!isRaporLive
@@ -174,19 +174,15 @@ export const DapodikNilaiPage: React.FC<DapodikNilaiPageProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-          <ClipboardList className="w-5 h-5" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Nilai {jenis}</h2>
-          <p className="text-xs text-slate-500">
-            {isRaporLive
-              ? `Diambil otomatis dari nilai Input Nilai e-Rapor (Semester ${semester}).`
-              : `Rekap & kelola nilai ${jenis} (Semester ${semester}).`}
-          </p>
-        </div>
-      </div>
+      <DapodikPageHeader
+        title={`Nilai ${jenis}`}
+        description={
+          isRaporLive
+            ? `Diambil otomatis dari nilai Input Nilai e-Rapor (Semester ${semester}).`
+            : `Rekap & kelola nilai ${jenis} (Semester ${semester}).`
+        }
+        icon={ClipboardList}
+      />
 
       <DapodikDataTable
         columns={columns}
@@ -250,10 +246,10 @@ export const DapodikNilaiPage: React.FC<DapodikNilaiPageProps> = ({
             </DapodikFormField>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 text-slate-700 cursor-pointer">
+            <button type="button" onClick={() => setModalOpen(false)} className={DAPODIK_BTN_SECONDARY}>
               Batal
             </button>
-            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white cursor-pointer">
+            <button type="submit" className={DAPODIK_BTN_PRIMARY}>
               Simpan
             </button>
           </div>

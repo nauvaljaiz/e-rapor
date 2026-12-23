@@ -1,32 +1,46 @@
-import React, { useState } from 'react';
-import { CalendarDays, Edit3, Trash2 } from 'lucide-react';
-import type { Student, SubjectInfo } from '../../types/rapor';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, CalendarDays, CheckCircle2, Edit3, RefreshCw, Trash2 } from 'lucide-react';
+import type { Student, SubjectInfo, TeachingSchedule } from '../../types/rapor';
 import type { DapodikJadwalItem, DapodikPtkItem } from '../../types/dapodik';
 import { getSchoolRombelsFromStudents } from '../../utils/grading';
+import { detectScheduleConflicts } from '../../utils/dapodikValidation';
 import { DapodikDataTable, type DapodikTableColumn } from './DapodikDataTable';
-import { DapodikFormField, DAPODIK_INPUT_CLS } from './DapodikFormField';
+import { DapodikFormField, DAPODIK_INPUT_CLS, DAPODIK_SELECT_CLS } from './DapodikFormField';
 import { DapodikModal } from './DapodikModal';
+import {
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_BTN_SUBTLE,
+  DAPODIK_CARD_CLS,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+} from './DapodikPageHeader';
+import { SlidingTabIndicator } from '../MotionPrimitives';
 
 const HARI = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'] as const;
 
 interface DapodikJadwalPageProps {
   jadwal: DapodikJadwalItem[];
+  teachingSchedules?: TeachingSchedule[];
   students: Student[];
   subjects: SubjectInfo[];
   ptk: DapodikPtkItem[];
   onAdd: (item: Omit<DapodikJadwalItem, 'id'>) => void;
   onUpdate: (id: string, patch: Partial<DapodikJadwalItem>) => void;
   onDelete: (id: string) => void;
+  onSyncFromTeachingSchedules?: () => void;
 }
 
 export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
   jadwal,
+  teachingSchedules = [],
   students,
   subjects,
   ptk,
   onAdd,
   onUpdate,
   onDelete,
+  onSyncFromTeachingSchedules,
 }) => {
   const [filterHari, setFilterHari] = useState<'Semua' | DapodikJadwalItem['hari']>('Semua');
   const [modalOpen, setModalOpen] = useState(false);
@@ -43,6 +57,7 @@ export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
   const schoolRombels = getSchoolRombelsFromStudents(students);
   const guruList = ptk.filter((p) => p.aktif && p.kategori === 'Guru');
   const rows = filterHari === 'Semua' ? jadwal : jadwal.filter((j) => j.hari === filterHari);
+  const conflicts = useMemo(() => detectScheduleConflicts(jadwal), [jadwal]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +73,7 @@ export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
       key: 'rombel',
       label: 'Rombel',
       align: 'center',
-      render: (r) => <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold text-[11px]">{r.rombel}</span>,
+      render: (r) => <DapodikStatusBadge tone="sky">{r.rombel}</DapodikStatusBadge>,
     },
     { key: 'mapel', label: 'Mata Pelajaran', render: (r) => <span className="font-semibold">{r.mapel}</span> },
     { key: 'guru', label: 'Guru Pengampu' },
@@ -102,32 +117,64 @@ export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-            <CalendarDays className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Jadwal Pembelajaran</h2>
-            <p className="text-xs text-slate-500">Alokasi waktu belajar per hari, ruang, dan guru pengampu</p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap rounded-xl bg-slate-100 p-1 gap-1">
-          {(['Semua', ...HARI] as const).map((h) => (
+      <DapodikPageHeader
+        title="Jadwal Pendidikan"
+        description="Alokasi waktu belajar, deteksi bentrok otomatis (guru, rombel, ruang, jam)"
+        icon={CalendarDays}
+        actions={
+          onSyncFromTeachingSchedules && teachingSchedules.length > 0 ? (
             <button
-              key={h}
               type="button"
-              onClick={() => setFilterHari(h)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                filterHari === h ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-              }`}
+              onClick={onSyncFromTeachingSchedules}
+              className={DAPODIK_BTN_SUBTLE}
             >
-              {h}
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Tarik dari Jadwal e-Rapor ({teachingSchedules.filter((ts) => ts.isActive).length})
             </button>
-          ))}
+          ) : undefined
+        }
+        footer={
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
+            {(['Semua', ...HARI] as const).map((h) => {
+              const active = filterHari === h;
+              return (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => setFilterHari(h)}
+                  className={`relative px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                    active ? 'text-slate-900 font-semibold' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {active && <SlidingTabIndicator layoutId="dapodik-jadwal-day-tab" />}
+                  <span className="relative z-10">{h}</span>
+                </button>
+              );
+            })}
+          </div>
+        }
+      />
+
+      {conflicts.length > 0 ? (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5">
+          <div className="text-xs font-bold text-rose-800 flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4" />
+            Terdeteksi {conflicts.length} Bentrok Jadwal
+          </div>
+          <ul className="list-disc pl-5 text-xs text-rose-700 space-y-0.5">
+            {conflicts.slice(0, 6).map((c, idx) => (
+              <li key={idx}>{c.detail}</li>
+            ))}
+          </ul>
         </div>
-      </div>
+      ) : (
+        jadwal.length > 0 && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Tidak ada bentrok guru, rombel, atau ruang pada jadwal Data Pokok saat ini.</span>
+          </div>
+        )
+      )}
 
       <DapodikDataTable
         columns={columns}
@@ -149,11 +196,53 @@ export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
         emptyText="Belum ada jadwal pembelajaran."
       />
 
+      {teachingSchedules.length > 0 && (
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Jadwal Mengajar Aktif di e-Rapor ({teachingSchedules.length} entri)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Data otoritatif dari modul jadwal e-Rapor yang digunakan untuk absensi & jurnal harian.
+            </p>
+          </div>
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                <tr>
+                  <th className="py-2 px-3">Hari & Jam</th>
+                  <th className="py-2 px-3">Rombel</th>
+                  <th className="py-2 px-3">Mata Pelajaran</th>
+                  <th className="py-2 px-3">Guru Pengampu</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {teachingSchedules.slice(0, 20).map((ts) => {
+                  const dayNames = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+                  const subjName =
+                    subjects.find((s) => s.id === ts.subjectId)?.name || ts.subjectId;
+                  return (
+                    <tr key={ts.id}>
+                      <td className="py-2 px-3 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                        {dayNames[ts.dayOfWeek] || `Hari ${ts.dayOfWeek}`} · {ts.startTime} - {ts.endTime}
+                      </td>
+                      <td className="py-2 px-3 font-semibold text-slate-900">{ts.rombel}</td>
+                      <td className="py-2 px-3">{subjName}</td>
+                      <td className="py-2 px-3 text-slate-600">{ts.teacherName || '-'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <DapodikModal open={modalOpen} onClose={() => setModalOpen(false)} title={editingId ? 'Ubah Jadwal' : 'Tambah Jadwal'}>
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <DapodikFormField label="Hari">
-              <select className={DAPODIK_INPUT_CLS} value={form.hari} onChange={(e) => setForm({ ...form, hari: e.target.value as DapodikJadwalItem['hari'] })}>
+              <select className={DAPODIK_SELECT_CLS} value={form.hari} onChange={(e) => setForm({ ...form, hari: e.target.value as DapodikJadwalItem['hari'] })}>
                 {HARI.map((h) => (
                   <option key={h} value={h}>
                     {h}
@@ -161,7 +250,7 @@ export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
                 ))}
               </select>
             </DapodikFormField>
-            <DapodikFormField label="Jam Pelajaran" required>
+            <DapodikFormField label="Jam Pelajaran" required hint="Format: 07:30 - 09:00">
               <input required className={DAPODIK_INPUT_CLS} value={form.jam} onChange={(e) => setForm({ ...form, jam: e.target.value })} />
             </DapodikFormField>
             <DapodikFormField label="Rombel">
@@ -193,10 +282,10 @@ export const DapodikJadwalPage: React.FC<DapodikJadwalPageProps> = ({
             </DapodikFormField>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 text-slate-700 cursor-pointer">
+            <button type="button" onClick={() => setModalOpen(false)} className={DAPODIK_BTN_SECONDARY}>
               Batal
             </button>
-            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white cursor-pointer">
+            <button type="submit" className={DAPODIK_BTN_PRIMARY}>
               Simpan
             </button>
           </div>

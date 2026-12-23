@@ -1,24 +1,24 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
-  BookOpen,
   Building2,
-  Calendar,
-  CheckCircle2,
   Database,
-  GraduationCap,
-  Newspaper,
-  RefreshCw,
-  Smile,
-  UserCheck,
-  Users,
-  XCircle,
+  FileSpreadsheet,
+  ShieldCheck,
 } from 'lucide-react';
 import type { SchoolProfile, Student } from '../../types/rapor';
 import type { DapodikRouteId, DapodikState, DapodikValidationResult } from '../../types/dapodik';
-import { getSchoolRombelsFromStudents } from '../../utils/grading';
+import { computeUnifiedRegulerRombels } from '../../utils/dapodikSync';
+import { computeStudentCompleteness } from '../../utils/dapodikValidation';
+import { AnimatedCard } from '../MotionPrimitives';
 import { DapodikBuildingDonutChart, DapodikRombelBarChart } from './DapodikCharts';
+import {
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_BTN_SUBTLE,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+} from './DapodikPageHeader';
 
 interface DapodikDashboardPageProps {
   state: DapodikState;
@@ -37,29 +37,37 @@ export const DapodikDashboardPage: React.FC<DapodikDashboardPageProps> = ({
   onNavigate,
   onLoadSampleData,
 }) => {
-  const schoolRombels = getSchoolRombelsFromStudents(students);
   const ruangKelasCount = state.ruang.filter((r) => r.jenis === 'Ruang Teori/Kelas').length;
   const guruCount = state.ptk.filter((p) => p.aktif && p.kategori === 'Guru').length;
   const tendikCount = state.ptk.filter((p) => p.aktif && p.kategori === 'Tendik').length;
-  const rombelRegulerDapodik = state.rombel.filter((r) => r.jenis === 'Reguler');
-  const regulerCount = Math.max(schoolRombels.length, rombelRegulerDapodik.length);
+  const activeRegulerRombels = useMemo(
+    () =>
+      computeUnifiedRegulerRombels({
+        rombel: state.rombel,
+        students,
+        school,
+        kurikulum: state.sekolah.kurikulum,
+      }).filter((r) => !r.status_rombel || r.status_rombel === 'Aktif'),
+    [state.rombel, students, school, state.sekolah.kurikulum],
+  );
+  const regulerCount = activeRegulerRombels.length;
 
-  const rombelChartData =
-    schoolRombels.length > 0
-      ? schoolRombels.map((rombelId) => {
-          const count = students.filter((s) => s.rombel === rombelId).length;
-          const matching = state.rombel.find((r) => r.jenis === 'Reguler' && r.nama === rombelId);
-          return {
-            label: rombelId,
-            siswa: count,
-            kapasitas: matching?.kapasitas ?? 28,
-          };
-        })
-      : rombelRegulerDapodik.map((r) => ({
-          label: r.nama,
-          siswa: r.jumlah_anggota,
-          kapasitas: r.kapasitas,
-        }));
+  const averageCompleteness = useMemo(() => {
+    if (students.length === 0) return 0;
+    const sum = students.reduce(
+      (acc, st) => acc + computeStudentCompleteness(st, state.pdExtended[st.id]).percent,
+      0,
+    );
+    return Math.round(sum / students.length);
+  }, [students, state.pdExtended]);
+
+  const lastJob = state.importExportJobs?.[0] || null;
+
+  const rombelChartData = activeRegulerRombels.map((r) => ({
+    label: r.nama,
+    siswa: r.jumlah_anggota,
+    kapasitas: r.kapasitas,
+  }));
 
   const statusMap: Record<string, number> = {
     Baik: 0,
@@ -71,59 +79,73 @@ export const DapodikDashboardPage: React.FC<DapodikDashboardPageProps> = ({
     statusMap[b.kondisi] = (statusMap[b.kondisi] || 0) + 1;
   });
   const donutData = [
-    { label: 'Baik', value: statusMap.Baik, color: '#10b981' },
-    { label: 'Rusak Ringan', value: statusMap['Rusak Ringan'], color: '#38bdf8' },
-    { label: 'Rusak Sedang', value: statusMap['Rusak Sedang'], color: '#f59e0b' },
-    { label: 'Rusak Berat', value: statusMap['Rusak Berat'], color: '#f43f5e' },
+    { label: 'Baik', value: statusMap.Baik, color: '#059669' },
+    { label: 'Rusak Ringan', value: statusMap['Rusak Ringan'], color: '#0284c7' },
+    { label: 'Rusak Sedang', value: statusMap['Rusak Sedang'], color: '#d97706' },
+    { label: 'Rusak Berat', value: statusMap['Rusak Berat'], color: '#e11d48' },
   ].filter((d) => d.value > 0);
 
-  const kpiCards = [
+  const statItems: Array<{
+    label: string;
+    value: string | number;
+    helper: string;
+    route: DapodikRouteId;
+    tone?: 'default' | 'rose' | 'amber' | 'emerald';
+  }> = [
     {
-      title: 'Jumlah Ruang Kelas',
-      value: ruangKelasCount,
-      sub: `${state.ruang.length} total ruang`,
-      icon: Building2,
-      gradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-      shadow: '0 8px 22px rgba(102,126,234,0.24)',
-      route: 'Ruang' as DapodikRouteId,
-    },
-    {
-      title: 'Jumlah Guru',
-      value: guruCount,
-      sub: 'Guru aktif terdaftar',
-      icon: GraduationCap,
-      gradient: 'linear-gradient(135deg, #4facfe 0%, #00c2b8 100%)',
-      shadow: '0 8px 22px rgba(79,172,254,0.24)',
-      route: 'Guru' as DapodikRouteId,
-    },
-    {
-      title: 'Jumlah Tendik',
-      value: tendikCount,
-      sub: 'Tenaga kependidikan',
-      icon: UserCheck,
-      gradient: 'linear-gradient(135deg, #f69a3f 0%, #e4572e 100%)',
-      shadow: '0 8px 22px rgba(246,154,63,0.24)',
-      route: 'Tendik' as DapodikRouteId,
-    },
-    {
-      title: 'Jumlah Peserta Didik',
+      label: 'Peserta Didik',
       value: students.length,
-      sub: `${state.pdKeluar.length} PD keluar tercatat`,
-      icon: Smile,
-      gradient: 'linear-gradient(135deg, #38ef7d 0%, #11998e 100%)',
-      shadow: '0 8px 22px rgba(17,153,142,0.24)',
-      route: 'PesertaDidik' as DapodikRouteId,
+      helper: `${state.pdKeluar.length} PD keluar tercatat`,
+      route: 'PesertaDidik',
     },
     {
-      title: 'Jumlah Rombel',
+      label: 'GTK Aktif',
+      value: guruCount + tendikCount,
+      helper: `${guruCount} guru · ${tendikCount} tendik`,
+      route: 'Guru',
+    },
+    {
+      label: 'Rombongan Belajar',
       value: regulerCount,
-      sub: `${state.rombel.length} rombel tambahan`,
-      icon: Users,
-      gradient: 'linear-gradient(135deg, #f77bd0 0%, #d94ea3 100%)',
-      shadow: '0 8px 22px rgba(217,78,163,0.24)',
-      route: 'RombonganBelajar' as DapodikRouteId,
+      helper: `${state.rombel.length} rombel terdaftar`,
+      route: 'RombonganBelajar',
+    },
+    {
+      label: 'Ruangan',
+      value: state.ruang.length,
+      helper: `${ruangKelasCount} ruang kelas · ${state.sarana.length} sarana`,
+      route: 'Ruang',
+    },
+    {
+      label: 'Kelengkapan PD',
+      value: `${averageCompleteness}%`,
+      helper: 'Rata-rata profil peserta didik',
+      route: 'PesertaDidik',
+      tone: averageCompleteness >= 80 ? 'emerald' : 'amber',
+    },
+    {
+      label: 'Invalid',
+      value: validation.invalidCount,
+      helper: 'Perlu perbaikan segera',
+      route: 'Validasi',
+      tone: validation.invalidCount > 0 ? 'rose' : 'emerald',
+    },
+    {
+      label: 'Warning',
+      value: validation.warningCount + validation.incompleteCount,
+      helper: `${validation.warningCount} warning · ${validation.incompleteCount} belum lengkap`,
+      route: 'Validasi',
+      tone: validation.warningCount + validation.incompleteCount > 0 ? 'amber' : 'emerald',
+    },
+    {
+      label: 'Bangunan & Tanah',
+      value: state.bangunan.length,
+      helper: `Pada ${state.tanah.length} bidang tanah`,
+      route: 'TanahBangunan',
     },
   ];
+
+  const issuesToFix = validation.items.filter((i) => i.level !== 'valid').slice(0, 6);
 
   const isDapodikEmpty =
     state.tanah.length === 0 &&
@@ -132,264 +154,278 @@ export const DapodikDashboardPage: React.FC<DapodikDashboardPageProps> = ({
     state.ptk.length === 0;
 
   return (
-    <div className="space-y-5">
-      {/* Welcome Banner */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <img
-            src="/images/dapodik/logo_dapodik_circle.png"
-            alt="Logo Dapodik"
-            className="w-12 h-12 object-contain shrink-0 hidden sm:block"
-          />
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-              {school.schoolName}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              NPSN: <strong className="text-slate-700 font-mono">{school.npsn || '-'}</strong>
-              {state.sekolah.kabupaten_kota || state.sekolah.provinsi
-                ? ` · ${[state.sekolah.kabupaten_kota, state.sekolah.provinsi].filter(Boolean).join(', ')}`
-                : ''}{' '}
-              · Akreditasi <span className="font-bold text-emerald-700">{state.sekolah.akreditasi}</span>
-            </p>
-            <div className="flex flex-wrap items-center gap-2 mt-2">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                <BookOpen className="w-3 h-3" />
-                {state.sekolah.kurikulum}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">
-                <Calendar className="w-3 h-3" />
-                TA {school.academicYear} · Semester {school.semester}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <RefreshCw className="w-3 h-3" />
-                Sinkron Terakhir: {state.lastSync}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {isDapodikEmpty && (
+    <div className="space-y-6">
+      <DapodikPageHeader
+        icon={Building2}
+        title={school.schoolName}
+        description="Ringkasan kondisi data pokok satuan pendidikan, kelengkapan administrasi, dan temuan validasi internal."
+        meta={
+          <>
+            <span>
+              NPSN <strong className="font-mono font-medium text-slate-800">{school.npsn || '-'}</strong>
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>
+              TA {school.academicYear} Semester {school.semester}
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>{state.sekolah.kurikulum}</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>Akreditasi {state.sekolah.akreditasi}</span>
+          </>
+        }
+        actions={
+          <>
+            {isDapodikEmpty && (
+              <button
+                type="button"
+                onClick={onLoadSampleData}
+                className={DAPODIK_BTN_SUBTLE}
+              >
+                <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                Muat Contoh Data
+              </button>
+            )}
             <button
               type="button"
-              onClick={onLoadSampleData}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100 transition cursor-pointer"
+              onClick={() => onNavigate('Validasi')}
+              className={DAPODIK_BTN_SECONDARY}
             >
-              <Database className="w-4 h-4" />
-              Muat Contoh Data Dapodik
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Validasi ({validation.invalidCount})
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onNavigate('Validasi')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition cursor-pointer"
-          >
-            <AlertTriangle className="w-4 h-4" />
-            Validasi ({validation.invalidCount} Invalid)
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('Sinkronisasi')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer shadow-xs"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Sinkronisasi Data
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('Sinkronisasi')}
+              className={DAPODIK_BTN_PRIMARY}
+            >
+              Kompatibilitas Dapodik
+            </button>
+          </>
+        }
+      />
 
-      {/* 5 Gradient KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {kpiCards.map((card) => {
-          const IconComp = card.icon;
+      {/* Unified 4x2 Hairline KPI Matrix */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-lg overflow-hidden">
+        {statItems.map((item) => {
+          const valCls =
+            item.tone === 'rose'
+              ? 'text-rose-700'
+              : item.tone === 'amber'
+                ? 'text-amber-700'
+                : item.tone === 'emerald'
+                  ? 'text-emerald-700'
+                  : 'text-slate-900';
           return (
             <button
-              key={card.title}
+              key={item.label}
               type="button"
-              onClick={() => onNavigate(card.route)}
-              className="rounded-2xl p-4 sm:p-5 text-white text-left transition-all hover:-translate-y-0.5 hover:brightness-105 cursor-pointer relative overflow-hidden"
-              style={{ background: card.gradient, boxShadow: card.shadow }}
+              onClick={() => onNavigate(item.route)}
+              className="text-left bg-white hover:bg-slate-50/80 p-4 sm:p-5 transition-colors cursor-pointer flex flex-col justify-between gap-2 min-w-0"
             >
-              <div className="absolute -right-4 -bottom-4 opacity-20 pointer-events-none">
-                <IconComp className="w-24 h-24" />
-              </div>
-              <div className="relative z-10 flex items-center justify-between mb-3">
-                <div className="p-2 rounded-xl bg-white/20 backdrop-blur-xs">
-                  <IconComp className="w-5 h-5" />
-                </div>
-                <div className="text-3xl font-extrabold tracking-tight tabular-nums">
-                  {card.value}
-                </div>
-              </div>
-              <div className="relative z-10">
-                <div className="text-xs font-bold tracking-wide">{card.title}</div>
-                <div className="text-[11px] text-white/85 mt-0.5">{card.sub}</div>
-              </div>
+              <span className="text-xs font-medium text-slate-500 truncate">{item.label}</span>
+              <span className={`text-2xl font-semibold tracking-tight tabular-nums leading-none ${valCls}`}>
+                {item.value}
+              </span>
+              <span className="text-[11px] text-slate-400 truncate">{item.helper}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Rekapitulasi Peserta Didik per Rombongan Belajar
+      {/* Symmetrical 1:1 Chart Grid */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
+        <AnimatedCard
+          delay={0.04}
+          className="bg-white border border-slate-200/80 rounded-lg p-5 flex flex-col"
+        >
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Peserta Didik per Rombel
               </h3>
-              <p className="text-xs text-slate-500">
-                Data siswa aktif e-Rapor dibandingkan kapasitas rombel
+              <p className="text-xs text-slate-500 mt-0.5">
+                Perbandingan siswa aktif terhadap kapasitas rombongan belajar
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('RombonganBelajar')}
-              className="text-xs font-semibold text-sky-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Detail <ArrowRight className="w-3.5 h-3.5" />
+              Lihat Rombel <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
-          <DapodikRombelBarChart data={rombelChartData} />
-        </div>
+          <div className="flex-1 pt-4 flex flex-col justify-center">
+            <DapodikRombelBarChart data={rombelChartData} />
+          </div>
+        </AnimatedCard>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-col">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Kondisi Bangunan</h3>
-              <p className="text-xs text-slate-500">Rekap tingkat kerusakan sarana bangunan</p>
+        <AnimatedCard
+          delay={0.05}
+          className="bg-white border border-slate-200/80 rounded-lg p-5 flex flex-col"
+        >
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900">Kondisi Bangunan</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Sebaran kondisi {state.bangunan.length} bangunan pada {state.tanah.length} bidang tanah
+              </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('TanahBangunan')}
-              className="text-xs font-semibold text-sky-700 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Lihat
+              Detail <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
-          <div className="flex-1 flex items-center justify-center">
+          <div className="flex-1 pt-4 flex items-center justify-center">
             <DapodikBuildingDonutChart data={donutData} />
           </div>
-          <div className="mt-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 text-center">
-            Total <strong className="tabular-nums">{state.bangunan.length}</strong> gedung tercatat
-            pada <strong className="tabular-nums">{state.tanah.length}</strong> bidang tanah.
-          </div>
-        </div>
+        </AnimatedCard>
       </div>
 
-      {/* Bottom Grid: Validasi + Berita + Poster */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-slate-900">Status Validasi Lokal</h3>
+      {/* Symmetrical 1:1 Operational Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <AnimatedCard
+          delay={0.06}
+          className="bg-white border border-slate-200/80 rounded-lg overflow-hidden flex flex-col"
+        >
+          <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900">Prioritas Validasi</h3>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                {validation.checkedAt
+                  ? `Pemeriksaan terakhir: ${validation.checkedAt} · ${validation.validCount} valid`
+                  : `${validation.validCount} valid · ${validation.invalidCount} invalid · ${validation.warningCount} warning`}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigate('Validasi')}
-              className="text-xs font-semibold text-sky-700 hover:underline cursor-pointer"
+              className="text-xs font-medium text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Buka Validasi
+              Semua Temuan
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2.5 mb-4">
-            <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-center">
-              <XCircle className="w-5 h-5 text-rose-500 mx-auto mb-1" />
-              <div className="text-xl font-extrabold text-rose-600 tabular-nums">
-                {validation.invalidCount}
-              </div>
-              <div className="text-[11px] font-semibold text-rose-700">Invalid</div>
-            </div>
-            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-center">
-              <AlertTriangle className="w-5 h-5 text-amber-500 mx-auto mb-1" />
-              <div className="text-xl font-extrabold text-amber-600 tabular-nums">
-                {validation.warningCount}
-              </div>
-              <div className="text-[11px] font-semibold text-amber-700">Warning</div>
-            </div>
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-center">
-              <CheckCircle2 className="w-5 h-5 text-emerald-500 mx-auto mb-1" />
-              <div className="text-xl font-extrabold text-emerald-600 tabular-nums">
-                {validation.validCount}
-              </div>
-              <div className="text-[11px] font-semibold text-emerald-700">Valid</div>
-            </div>
-          </div>
-          <div className="space-y-2">
-            {validation.items
-              .filter((i) => i.level !== 'valid')
-              .slice(0, 3)
-              .map((it) => (
-                <button
-                  key={it.id}
-                  type="button"
-                  onClick={() => onNavigate(it.route)}
-                  className="w-full text-left p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer transition text-xs"
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        it.level === 'invalid' ? 'bg-rose-500' : 'bg-amber-500'
-                      }`}
-                    />
-                    <span className="truncate">{it.judul}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{it.pesan}</p>
-                </button>
-              ))}
-          </div>
-        </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <Newspaper className="w-4 h-4 text-sky-700" />
-              Berita & Informasi Terbaru
-            </h3>
+          {issuesToFix.length === 0 ? (
+            <div className="flex-1 py-12 px-5 text-center flex items-center justify-center text-xs text-slate-500">
+              Tidak ada temuan prioritas saat ini. Seluruh pemeriksaan internal sudah sesuai.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 flex-1">
+              {issuesToFix.map((it) => {
+                const tone =
+                  it.level === 'invalid'
+                    ? 'rose'
+                    : it.level === 'warning' || it.level === 'incomplete'
+                      ? 'amber'
+                      : 'neutral';
+                const label =
+                  it.level === 'invalid'
+                    ? 'Invalid'
+                    : it.level === 'warning'
+                      ? 'Warning'
+                      : it.level === 'incomplete'
+                        ? 'Belum lengkap'
+                        : it.level === 'pending_verification'
+                          ? 'Menunggu verifikasi'
+                          : 'Perlu dicek';
+                return (
+                  <div
+                    key={it.id}
+                    className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <DapodikStatusBadge tone={tone}>{label}</DapodikStatusBadge>
+                        <span className="text-[13px] font-medium text-slate-900 truncate">
+                          {it.judul}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 line-clamp-1">{it.pesan}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(it.route)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Perbaiki <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/50 text-[11px] text-slate-500 flex items-center justify-between gap-2">
+            <span>Acuan skema: Dapodik v{state.appVersion}</span>
+            <span className="tabular-nums">{validation.invalidCount} invalid</span>
+          </div>
+        </AnimatedCard>
+
+        <AnimatedCard
+          delay={0.07}
+          className="bg-white border border-slate-200/80 rounded-lg overflow-hidden flex flex-col"
+        >
+          <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900">Informasi &amp; Pengumuman</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pembaruan kebijakan dan catatan administrasi sekolah
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigate('pesan')}
-              className="text-xs font-semibold text-sky-700 hover:underline cursor-pointer"
+              className="text-xs font-medium text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Semua Pesan
+              Semua
             </button>
           </div>
-          <div className="space-y-2.5">
-            {state.pesan.slice(0, 3).map((msg) => (
-              <button
-                key={msg.id}
-                type="button"
-                onClick={() => onNavigate('pesan')}
-                className="w-full text-left p-3 rounded-xl border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/30 transition cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                    {msg.kategori}
-                  </span>
-                  <span className="text-[10px] text-slate-400">{msg.tanggal}</span>
-                </div>
-                <div className="text-xs font-bold text-slate-900 leading-snug">{msg.judul}</div>
-                <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{msg.isi}</p>
-              </button>
-            ))}
+          <div className="divide-y divide-slate-100 flex-1">
+            {state.pesan.length === 0 ? (
+              <div className="h-full py-12 px-5 text-center flex items-center justify-center text-xs text-slate-500">
+                Belum ada pengumuman terbaru.
+              </div>
+            ) : (
+              state.pesan.slice(0, 4).map((msg) => (
+                <button
+                  key={msg.id}
+                  type="button"
+                  onClick={() => onNavigate('pesan')}
+                  className="w-full text-left px-5 py-3.5 hover:bg-slate-50/70 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span className="font-medium text-slate-500">{msg.kategori}</span>
+                    <span className="tabular-nums">{msg.tanggal}</span>
+                  </div>
+                  <div className="text-[13px] font-medium text-slate-900 mt-1 leading-snug">
+                    {msg.judul}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{msg.isi}</p>
+                </button>
+              ))
+            )}
           </div>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-col gap-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Informasi Aplikasi v{state.appVersion}
-          </h3>
-          <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-            <img
-              src="/images/dapodik/poster_2026.png"
-              alt="Poster Dapodik"
-              className="w-full h-44 object-cover object-top"
-            />
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-3 text-[11px] text-slate-500">
+            <span className="truncate tabular-nums">
+              {lastJob
+                ? `Terakhir: ${lastJob.jenis} ${lastJob.entitas} (${lastJob.format}) · ${lastJob.berhasil} berhasil`
+                : 'Belum ada riwayat import/export data'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('ImportData')}
+              className="inline-flex items-center gap-1 font-medium text-sky-800 hover:text-sky-950 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Import/Export
+            </button>
           </div>
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-            <strong>Catatan Pembaruan v2027:</strong> Seluruh fitur penginputan data Program
-            Indonesia Pintar (PIP) telah dinonaktifkan pada aplikasi lokal sesuai kebijakan terbaru.
-          </div>
-        </div>
+        </AnimatedCard>
       </div>
     </div>
   );

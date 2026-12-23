@@ -386,7 +386,7 @@ export const TROUBLESHOOTING_CATALOG: TroubleshootingDefinition[] = [
     causes: [
       'Pada bagian **Ekstrakurikuler**, nama kegiatan diisi tanpa memilih **Predikat** (atau predikat dipilih tanpa nama kegiatan).',
       'Panjang teks **Catatan Wali Kelas** melebihi batas 600 karakter.',
-      'Admin belum mengisi **Nama Kepala Sekolah** atau memilih rombel pada dropdown **Wali Kelas** di **Pengaturan -> Tanda Tangan Rapor**.',
+      'Admin belum mengisi **Nama Kepala Sekolah** atau memilih rombel pada dropdown **Wali Kelas** di **Rapor PDF -> Tanda Tangan Rapor**.',
     ],
     diagnosticQuestions: [
       {
@@ -402,7 +402,7 @@ export const TROUBLESHOOTING_CATALOG: TroubleshootingDefinition[] = [
           {
             id: 'opt-rap-sign',
             label: 'Nama Kepala Sekolah, NIP, atau Wali Kelas di lembar rapor kosong',
-            causeSummary: 'Metadata tanda tangan untuk rombel tersebut belum diisi di Pengaturan.',
+            causeSummary: 'Metadata tanda tangan untuk rombel tersebut belum diisi di Rapor PDF.',
             fixStepIds: ['fix-rap-ttd'],
           },
         ],
@@ -428,17 +428,17 @@ export const TROUBLESHOOTING_CATALOG: TroubleshootingDefinition[] = [
       },
       {
         id: 'fix-rap-ttd',
-        title: 'Lengkapi Nama Kepala Sekolah & Wali Kelas di Pengaturan (Admin)',
+        title: 'Lengkapi Nama Kepala Sekolah & Wali Kelas di Rapor PDF (Admin)',
         instruction:
-          'Menu **Pengaturan** hanya dapat diakses oleh **Admin Sekolah**. Minta **Admin Sekolah** membuka menu **Pengaturan** -> kartu **Tanda Tangan Rapor** untuk mengisi **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, **Tanggal Rapor**, dan nama **Wali Kelas** per rombel -> lalu klik **Simpan Pengaturan**.',
-        uiLocation: 'Menu Pengaturan (Khusus Admin) -> Tanda Tangan Rapor',
-        targetTab: 'settings',
-        actionLabel: 'Buka Pengaturan',
+          'Perubahan **Tanda Tangan Rapor** hanya dapat dilakukan oleh **Admin Sekolah**. Minta **Admin Sekolah** membuka menu **Rapor PDF** -> kartu **Tanda Tangan Rapor** untuk mengisi **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, **Tanggal Rapor**, dan nama **Wali Kelas** per rombel -> lalu klik **Simpan Tanda Tangan**.',
+        uiLocation: 'Menu Rapor PDF -> Tanda Tangan Rapor (Khusus Admin)',
+        targetTab: 'rapor',
+        actionLabel: 'Buka Rapor PDF',
       },
     ],
     verificationPrompt: 'Apakah catatan rapor dan tanda tangan di pratinjau/PDF rapor sekarang sudah lengkap dan benar?',
     escalationChecklist: [
-      'Pastikan memilih rombel yang tepat pada dropdown Wali Kelas di menu Pengaturan.',
+      'Pastikan memilih rombel yang tepat pada dropdown Wali Kelas di menu Rapor PDF.',
     ],
     keywords: ['catatan wali kelas gagal', 'ekskul error', 'tanda tangan kosong', 'nama wali kelas kosong', 'kepala sekolah kosong', 'pdf gagal'],
   },

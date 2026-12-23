@@ -17,6 +17,10 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AdminUserRecord,
+  AttendanceAuditActorRole,
+  AttendanceAuditLog,
+  ClassAttendanceSession,
+  ClassProfile,
   FormativeScores,
   GradeLevel,
   GradingConfig,
@@ -29,10 +33,31 @@ import type {
   Student,
   StudentRaporNote,
   StudentSubjectGrade,
+  SubjectAttendanceSession,
+  SubjectAttendanceSessionStatus,
   SubjectGradeConfig,
   SubjectInfo,
   SummativeScores,
+  TeachingSchedule,
 } from '../types/rapor';
+import {
+  buildAttendanceSessionId,
+  isValidAttendanceDate,
+  normalizeClassAttendanceSession,
+  sanitizeAttendanceLogsMap,
+  sanitizeAttendanceRecords,
+} from '../utils/attendance';
+import { getIsoWeekdayFromDate } from '../utils/attendanceAccess';
+import {
+  buildSubjectAttendanceSessionId,
+  buildTeachingScheduleId,
+  normalizeAttendanceAuditLog,
+  normalizeSubjectAttendanceSession,
+  normalizeTeachingSchedule,
+  sanitizeSubjectAttendanceSessionsMap,
+  sanitizeTeachingSchedulesMap,
+  summarizeAttendanceCountsForAudit,
+} from '../utils/subjectAttendance';
 import {
   ALL_ROMBELS,
   buildSubjectGradeCloudFields,
@@ -48,11 +73,13 @@ import {
   isValidRombelId,
   normalizeTpKktpCounts,
   normalizeTpKktpLabels,
+  sanitizeClassProfiles,
   sanitizeDocIdSegment,
   sanitizeKktpScores,
   sanitizeSubjectId,
   sortStudentsAlphabetically,
   SUBJECTS,
+  syncHomeroomTeachersAndClassProfiles,
   validateCloudActorUid,
 } from '../utils/grading';
 
@@ -130,6 +157,10 @@ export interface RaporWorkspaceState {
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
   notes: Record<string, StudentRaporNote>;
+  attendanceLogs: Record<string, ClassAttendanceSession>;
+  schedules: Record<string, TeachingSchedule>;
+  subjectAttendanceSessions: Record<string, SubjectAttendanceSession>;
+  attendanceAuditLogs: AttendanceAuditLog[];
   config: GradingConfig;
   school: SchoolProfile;
 }
@@ -261,10 +292,15 @@ export function createDefaultWorkspaceState(): RaporWorkspaceState {
     subjects: [],
     grades: {},
     notes: {},
+    attendanceLogs: {},
+    schedules: {},
+    subjectAttendanceSessions: {},
+    attendanceAuditLogs: [],
     config: { ...DEFAULT_GRADING_CONFIG },
     school: {
       ...DEFAULT_SCHOOL_PROFILE,
       homeroomTeachers: {},
+      classProfiles: {},
     },
   };
 }
@@ -375,16 +411,31 @@ export function loadLocalWorkspace(): RaporWorkspaceState {
       subjects: normalizedSubjects,
       grades: normalizedGrades,
       notes: parsed.notes && typeof parsed.notes === 'object' ? parsed.notes : fallback.notes,
+      attendanceLogs: sanitizeAttendanceLogsMap(parsed.attendanceLogs),
+      schedules: sanitizeTeachingSchedulesMap(parsed.schedules),
+      subjectAttendanceSessions: sanitizeSubjectAttendanceSessionsMap(
+        parsed.subjectAttendanceSessions,
+      ),
+      attendanceAuditLogs: Array.isArray(parsed.attendanceAuditLogs)
+        ? parsed.attendanceAuditLogs
+            .map((l) => normalizeAttendanceAuditLog(l))
+            .filter((l): l is AttendanceAuditLog => l !== null)
+            .slice(0, 200)
+        : [],
       config: mergedConfig,
       school: parsed.school
-        ? {
+        ? syncHomeroomTeachersAndClassProfiles({
             ...fallback.school,
             ...parsed.school,
             homeroomTeachers: {
               ...fallback.school.homeroomTeachers,
               ...(parsed.school.homeroomTeachers || {}),
             },
-          }
+            classProfiles: {
+              ...fallback.school.classProfiles,
+              ...(parsed.school.classProfiles || {}),
+            },
+          })
         : fallback.school,
     };
   } catch {
@@ -432,6 +483,45 @@ function sanitizeHomeroomTeachers(
 
 function sanitizeId(raw: string): string {
   return sanitizeDocIdSegment(raw);
+}
+
+function firestoreTimestampToIso(val: unknown): string | undefined {
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  if (val && typeof val === 'object' && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    try {
+      return (val as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export function mergeClassSettingsOverrides(
+  school: SchoolProfile,
+  overrides: Record<RombelId, Partial<ClassProfile>>,
+): SchoolProfile {
+  const nextProfiles: Record<RombelId, ClassProfile> = {
+    ...(school.classProfiles || {}),
+  };
+  for (const [rombel, patch] of Object.entries(overrides)) {
+    if (!isValidRombelId(rombel) || !patch) continue;
+    const prev = nextProfiles[rombel] || {
+      rombel,
+      homeroomTeacher: school.homeroomTeachers?.[rombel] || '',
+    };
+    nextProfiles[rombel] = {
+      ...prev,
+      ...(patch.assistantTeacher !== undefined ? { assistantTeacher: patch.assistantTeacher } : {}),
+      ...(patch.room !== undefined ? { room: patch.room } : {}),
+      ...(patch.capacity !== undefined ? { capacity: patch.capacity } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+    };
+  }
+  return syncHomeroomTeachersAndClassProfiles({
+    ...school,
+    classProfiles: nextProfiles,
+  });
 }
 
 export { sanitizeSubjectId };
@@ -656,15 +746,16 @@ export async function ensureCloudSchoolDoc(
         bobotSas: Math.max(0, Math.min(100, Math.round(config.bobotSas || 0))),
         kkm: Math.max(0, Math.min(100, Math.round(config.kkm || 70))),
         homeroomTeachers: sanitizeHomeroomTeachers(school.homeroomTeachers),
+        classProfiles: sanitizeClassProfiles(school.classProfiles, school.homeroomTeachers),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       return {
-        school: {
+        school: syncHomeroomTeachersAndClassProfiles({
           ...school,
           ownerEmail,
           ownerName,
-        },
+        }),
         config,
       };
     } catch (error) {
@@ -674,8 +765,16 @@ export async function ensureCloudSchoolDoc(
 
   const data = snap.data();
   const cloudHomeroom = sanitizeHomeroomTeachers(data.homeroomTeachers);
+  const hasCloudClassProfiles = Boolean(
+    data.classProfiles && typeof data.classProfiles === 'object' && !Array.isArray(data.classProfiles),
+  );
+  const mergedHomeroom =
+    Object.keys(cloudHomeroom).length > 0 ? cloudHomeroom : school.homeroomTeachers;
+  const mergedClassProfiles = hasCloudClassProfiles
+    ? sanitizeClassProfiles(data.classProfiles, mergedHomeroom)
+    : sanitizeClassProfiles(school.classProfiles, mergedHomeroom);
   return {
-    school: {
+    school: syncHomeroomTeachersAndClassProfiles({
       ...school,
       ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : school.ownerEmail,
       ownerName: typeof data.ownerName === 'string' ? data.ownerName : school.ownerName,
@@ -689,9 +788,9 @@ export async function ensureCloudSchoolDoc(
       headmasterNip:
         typeof data.headmasterNip === 'string' ? data.headmasterNip : school.headmasterNip,
       reportDate: typeof data.reportDate === 'string' ? data.reportDate : school.reportDate,
-      homeroomTeachers:
-        Object.keys(cloudHomeroom).length > 0 ? cloudHomeroom : school.homeroomTeachers,
-    },
+      homeroomTeachers: mergedHomeroom,
+      classProfiles: mergedClassProfiles,
+    }),
     config: {
       hariEfektif: typeof data.hariEfektif === 'number' ? data.hariEfektif : config.hariEfektif,
       potonganSakit:
@@ -726,24 +825,38 @@ export async function loadCloudOverrides(
   targetSchoolIdRaw: string,
   options?: {
     assignedSubjectIds?: string[];
+    homeroomRombels?: RombelId[];
     authorUid?: string;
+    isAdmin?: boolean;
   },
 ): Promise<{
   subjects: SubjectInfo[];
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
   notes: Record<string, StudentRaporNote>;
+  attendanceLogs: Record<string, ClassAttendanceSession>;
+  schedules: Record<string, TeachingSchedule>;
+  subjectAttendanceSessions: Record<string, SubjectAttendanceSession>;
+  classSettingsOverrides: Record<RombelId, Partial<ClassProfile>>;
 }> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const subjectsPath = `schools/${schoolId}/subjects`;
   const studentsPath = `schools/${schoolId}/students`;
   const gradesPath = `schools/${schoolId}/grades`;
   const notesPath = `schools/${schoolId}/notes`;
+  const attendancePath = `schools/${schoolId}/attendance`;
+  const schedulesPath = `schools/${schoolId}/schedules`;
+  const subjectAttendancePath = `schools/${schoolId}/subjectAttendanceSessions`;
+  const classSettingsPath = `schools/${schoolId}/classSettings`;
 
   const subjectRows: Array<{ sortOrder: number; subject: SubjectInfo }> = [];
   const students: Student[] = [];
   const grades: Record<string, StudentSubjectGrade> = {};
   const notes: Record<string, StudentRaporNote> = {};
+  const attendanceLogs: Record<string, ClassAttendanceSession> = {};
+  const schedules: Record<string, TeachingSchedule> = {};
+  const subjectAttendanceSessions: Record<string, SubjectAttendanceSession> = {};
+  const classSettingsOverrides: Record<RombelId, Partial<ClassProfile>> = {};
 
   try {
     const subSnap = await getDocs(query(collection(db, subjectsPath), limit(100)));
@@ -931,7 +1044,224 @@ export async function loadCloudOverrides(
     }
   }
 
-  return { subjects, students: sortStudentsAlphabetically(students), grades, notes };
+  const homeroomRombels = Array.isArray(options?.homeroomRombels)
+    ? Array.from(new Set(options.homeroomRombels.filter(isValidRombelId)))
+    : [];
+  const isAdminActor = Boolean(options?.isAdmin || !shouldScopeGrades);
+
+  // Scoped Class Attendance loading:
+  // Admin loads all; Wali Kelas loads ONLY their own homeroomRombels via `where('rombel', 'in', ...)`;
+  // pure Subject Teachers skip `/attendance` completely.
+  const mapAttendanceDoc = (docId: string, d: Record<string, unknown>) => {
+    const normalized = normalizeClassAttendanceSession(
+      {
+        id: docId,
+        rombel: typeof d.rombel === 'string' ? d.rombel : '',
+        semester: d.semester === '2' ? '2' : '1',
+        academicYear: typeof d.academicYear === 'string' ? d.academicYear : undefined,
+        date: typeof d.date === 'string' ? d.date : '',
+        records: d.records as ClassAttendanceSession['records'],
+        authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+        updatedAt: firestoreTimestampToIso(d.updatedAt),
+        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+      },
+      docId,
+    );
+    if (normalized) {
+      attendanceLogs[normalized.id] = normalized;
+    }
+  };
+
+  if (isAdminActor) {
+    try {
+      const attSnap = await getDocs(query(collection(db, attendancePath), limit(1000)));
+      attSnap.forEach((docSnap) => mapAttendanceDoc(docSnap.id, docSnap.data()));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, attendancePath);
+    }
+  } else if (homeroomRombels.length > 0) {
+    for (let i = 0; i < homeroomRombels.length; i += 10) {
+      const chunk = homeroomRombels.slice(i, i + 10);
+      try {
+        const attSnap = await getDocs(
+          query(collection(db, attendancePath), where('rombel', 'in', chunk), limit(1000)),
+        );
+        attSnap.forEach((docSnap) => mapAttendanceDoc(docSnap.id, docSnap.data()));
+      } catch (error) {
+        console.warn('Data absensi kelas wali kelas dilewati:', error);
+      }
+    }
+  }
+
+  // Scoped Teaching Schedules loading
+  const mapScheduleDoc = (docId: string, d: Record<string, unknown>) => {
+    const normalized = normalizeTeachingSchedule(
+      {
+        id: docId,
+        rombel: typeof d.rombel === 'string' ? d.rombel : '',
+        subjectId: typeof d.subjectId === 'string' ? d.subjectId : '',
+        teacherUid: typeof d.teacherUid === 'string' ? d.teacherUid : '',
+        teacherName: typeof d.teacherName === 'string' ? d.teacherName : '',
+        dayOfWeek: typeof d.dayOfWeek === 'number' ? (d.dayOfWeek as TeachingSchedule['dayOfWeek']) : 1,
+        startTime: typeof d.startTime === 'string' ? d.startTime : '07:30',
+        endTime: typeof d.endTime === 'string' ? d.endTime : '08:40',
+        semester: d.semester === '2' ? '2' : '1',
+        academicYear: typeof d.academicYear === 'string' ? d.academicYear : '2025/2026',
+        effectiveFrom: typeof d.effectiveFrom === 'string' ? d.effectiveFrom : undefined,
+        effectiveTo: typeof d.effectiveTo === 'string' ? d.effectiveTo : undefined,
+        isActive: d.isActive !== false,
+        notes: typeof d.notes === 'string' ? d.notes : undefined,
+        authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+        createdAt: firestoreTimestampToIso(d.createdAt),
+        updatedAt: firestoreTimestampToIso(d.updatedAt),
+      },
+      docId,
+    );
+    if (normalized) {
+      schedules[normalized.id] = normalized;
+    }
+  };
+
+  if (isAdminActor) {
+    try {
+      const schSnap = await getDocs(query(collection(db, schedulesPath), limit(500)));
+      schSnap.forEach((docSnap) => mapScheduleDoc(docSnap.id, docSnap.data()));
+    } catch (error) {
+      console.warn('Data jadwal mengajar dilewati:', error);
+    }
+  } else {
+    if (authorUid) {
+      try {
+        const schSnap = await getDocs(
+          query(collection(db, schedulesPath), where('teacherUid', '==', authorUid), limit(300)),
+        );
+        schSnap.forEach((docSnap) => mapScheduleDoc(docSnap.id, docSnap.data()));
+      } catch (error) {
+        console.warn('Jadwal mengajar guru dilewati:', error);
+      }
+    }
+    if (homeroomRombels.length > 0) {
+      for (let i = 0; i < homeroomRombels.length; i += 10) {
+        const chunk = homeroomRombels.slice(i, i + 10);
+        try {
+          const schSnap = await getDocs(
+            query(collection(db, schedulesPath), where('rombel', 'in', chunk), limit(300)),
+          );
+          schSnap.forEach((docSnap) => mapScheduleDoc(docSnap.id, docSnap.data()));
+        } catch (error) {
+          console.warn('Jadwal kelas wali dilewati:', error);
+        }
+      }
+    }
+  }
+
+  // Scoped Subject Attendance Sessions loading
+  const mapSubjectSessionDoc = (docId: string, d: Record<string, unknown>) => {
+    const normalized = normalizeSubjectAttendanceSession(
+      {
+        id: docId,
+        rombel: typeof d.rombel === 'string' ? d.rombel : '',
+        subjectId: typeof d.subjectId === 'string' ? d.subjectId : '',
+        scheduleId: typeof d.scheduleId === 'string' ? d.scheduleId : '',
+        teacherUid: typeof d.teacherUid === 'string' ? d.teacherUid : '',
+        teacherName: typeof d.teacherName === 'string' ? d.teacherName : '',
+        semester: d.semester === '2' ? '2' : '1',
+        academicYear: typeof d.academicYear === 'string' ? d.academicYear : '2025/2026',
+        date: typeof d.date === 'string' ? d.date : '',
+        dayOfWeek: typeof d.dayOfWeek === 'number' ? (d.dayOfWeek as SubjectAttendanceSession['dayOfWeek']) : undefined,
+        startTime: typeof d.startTime === 'string' ? d.startTime : undefined,
+        endTime: typeof d.endTime === 'string' ? d.endTime : undefined,
+        status:
+          d.status === 'locked'
+            ? 'locked'
+            : d.status === 'draft'
+              ? 'draft'
+              : 'submitted',
+        records: d.records as SubjectAttendanceSession['records'],
+        authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+        updatedAt: firestoreTimestampToIso(d.updatedAt),
+        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+      },
+      docId,
+    );
+    if (normalized) {
+      subjectAttendanceSessions[normalized.id] = normalized;
+    }
+  };
+
+  if (isAdminActor) {
+    try {
+      const subAttSnap = await getDocs(query(collection(db, subjectAttendancePath), limit(2000)));
+      subAttSnap.forEach((docSnap) => mapSubjectSessionDoc(docSnap.id, docSnap.data()));
+    } catch (error) {
+      console.warn('Data absensi mata pelajaran dilewati:', error);
+    }
+  } else {
+    if (authorUid) {
+      try {
+        const subAttSnap = await getDocs(
+          query(
+            collection(db, subjectAttendancePath),
+            where('teacherUid', '==', authorUid),
+            limit(1000),
+          ),
+        );
+        subAttSnap.forEach((docSnap) => mapSubjectSessionDoc(docSnap.id, docSnap.data()));
+      } catch (error) {
+        console.warn('Absensi mapel guru dilewati:', error);
+      }
+    }
+    if (homeroomRombels.length > 0) {
+      for (let i = 0; i < homeroomRombels.length; i += 10) {
+        const chunk = homeroomRombels.slice(i, i + 10);
+        try {
+          const subAttSnap = await getDocs(
+            query(
+              collection(db, subjectAttendancePath),
+              where('rombel', 'in', chunk),
+              limit(1000),
+            ),
+          );
+          subAttSnap.forEach((docSnap) => mapSubjectSessionDoc(docSnap.id, docSnap.data()));
+        } catch (error) {
+          console.warn('Absensi mapel kelas wali dilewati:', error);
+        }
+      }
+    }
+  }
+
+  // Class settings overrides (editable by Wali Kelas for own rombel)
+  try {
+    const csSnap = await getDocs(query(collection(db, classSettingsPath), limit(100)));
+    csSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!isValidRombelId(docSnap.id)) return;
+      classSettingsOverrides[docSnap.id] = {
+        ...(typeof d.assistantTeacher === 'string'
+          ? { assistantTeacher: d.assistantTeacher.trim().slice(0, 100) }
+          : {}),
+        ...(typeof d.room === 'string' ? { room: d.room.trim().slice(0, 60) } : {}),
+        ...(typeof d.capacity === 'number' && Number.isFinite(d.capacity)
+          ? { capacity: Math.max(1, Math.min(100, Math.round(d.capacity))) }
+          : {}),
+        ...(typeof d.notes === 'string' ? { notes: d.notes.trim().slice(0, 500) } : {}),
+      };
+    });
+  } catch (error) {
+    console.warn('Pengaturan kelas tambahan dilewati:', error);
+  }
+
+  return {
+    subjects,
+    students: sortStudentsAlphabetically(students),
+    grades,
+    notes,
+    attendanceLogs,
+    schedules,
+    subjectAttendanceSessions,
+    classSettingsOverrides,
+  };
 }
 
 export async function saveCloudSubjects(
@@ -1100,7 +1430,10 @@ export async function saveCloudSchoolSettings(
       bobotSumatif: Math.max(0, Math.min(100, Math.round(config.bobotSumatif || 0))),
       bobotSas: Math.max(0, Math.min(100, Math.round(config.bobotSas || 0))),
       kkm: Math.max(0, Math.min(100, Math.round(config.kkm || 70))),
-      homeroomTeachers: sanitizeHomeroomTeachers(school.homeroomTeachers),
+      homeroomTeachers: sanitizeHomeroomTeachers(
+        syncHomeroomTeachersAndClassProfiles(school).homeroomTeachers,
+      ),
+      classProfiles: sanitizeClassProfiles(school.classProfiles, school.homeroomTeachers),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1331,6 +1664,9 @@ function parseMemberRecord(id: string, d: Record<string, unknown>): SchoolMember
   const assignedRombels = Array.isArray(d.assignedRombels)
     ? d.assignedRombels.filter((r): r is RombelId => isValidRombelId(r))
     : [];
+  const homeroomRombels = Array.isArray(d.homeroomRombels)
+    ? Array.from(new Set(d.homeroomRombels.filter((r): r is RombelId => isValidRombelId(r))))
+    : [];
   return {
     uid: String(d.uid || id),
     email: typeof d.email === 'string' ? d.email : undefined,
@@ -1338,6 +1674,7 @@ function parseMemberRecord(id: string, d: Record<string, unknown>): SchoolMember
     role: d.role === 'admin' ? 'admin' : 'teacher',
     assignedSubjectIds,
     assignedRombels,
+    homeroomRombels,
   };
 }
 
@@ -1395,6 +1732,7 @@ export async function ensureCurrentTeacherMember(
         role,
         assignedSubjectIds: [],
         assignedRombels: [],
+        homeroomRombels: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1408,6 +1746,7 @@ export async function ensureCurrentTeacherMember(
       role,
       assignedSubjectIds: [],
       assignedRombels: [],
+      homeroomRombels: [],
     };
   }
 
@@ -1443,6 +1782,7 @@ export async function updateSchoolMemberAssignment(
   assignedSubjectIds: string[],
   assignedRombels: RombelId[],
   role?: 'admin' | 'teacher',
+  homeroomRombels?: RombelId[],
 ): Promise<void> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const memberId = sanitizeId(memberUidRaw);
@@ -1453,11 +1793,15 @@ export async function updateSchoolMemberAssignment(
   const cleanRombels = Array.from(
     new Set(assignedRombels.filter((r) => isValidRombelId(r))),
   ).slice(0, 60);
+  const cleanHomeroom = Array.isArray(homeroomRombels)
+    ? Array.from(new Set(homeroomRombels.filter((r) => isValidRombelId(r)))).slice(0, 60)
+    : undefined;
 
   await updateDoc(ref, {
     ...(role ? { role } : {}),
     assignedSubjectIds: cleanSubjects,
     assignedRombels: cleanRombels,
+    ...(cleanHomeroom !== undefined ? { homeroomRombels: cleanHomeroom } : {}),
     updatedAt: serverTimestamp(),
   });
 }
@@ -1496,6 +1840,10 @@ export interface ResetSchoolDataResult {
   subjects: number;
   grades: number;
   notes: number;
+  attendance?: number;
+  subjectAttendanceSessions?: number;
+  schedules?: number;
+  classSettings?: number;
   membersUpdated: number;
 }
 
@@ -1524,7 +1872,8 @@ export async function resetSchoolCloudData(
     const data = member.data();
     return (
       (Array.isArray(data.assignedSubjectIds) && data.assignedSubjectIds.length > 0) ||
-      (Array.isArray(data.assignedRombels) && data.assignedRombels.length > 0)
+      (Array.isArray(data.assignedRombels) && data.assignedRombels.length > 0) ||
+      (Array.isArray(data.homeroomRombels) && data.homeroomRombels.length > 0)
     );
   });
   for (let i = 0; i < assignedMembers.length; i += 400) {
@@ -1533,6 +1882,7 @@ export async function resetSchoolCloudData(
       batch.update(member.ref, {
         assignedSubjectIds: [],
         assignedRombels: [],
+        homeroomRombels: [],
         updatedAt: serverTimestamp(),
       });
     });
@@ -1546,6 +1896,10 @@ export async function resetSchoolCloudData(
   const result: ResetSchoolDataResult = {
     grades: await deleteMatchingDocuments(`${prefix}/grades`),
     notes: await deleteMatchingDocuments(`${prefix}/notes`),
+    attendance: await deleteMatchingDocuments(`${prefix}/attendance`),
+    subjectAttendanceSessions: await deleteMatchingDocuments(`${prefix}/subjectAttendanceSessions`),
+    schedules: await deleteMatchingDocuments(`${prefix}/schedules`),
+    classSettings: await deleteMatchingDocuments(`${prefix}/classSettings`),
     subjects: await deleteMatchingDocuments(`${prefix}/subjects`),
     students: await deleteMatchingDocuments(`${prefix}/students`),
     membersUpdated: assignedMembers.length,
@@ -2384,3 +2738,768 @@ export async function saveCloudRaporNote(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function writeAttendanceAuditLog(
+  targetSchoolIdRaw: string,
+  entry: Omit<AttendanceAuditLog, 'id' | 'createdAt' | 'actorUid'> & { actorUid?: string },
+): Promise<AttendanceAuditLog | null> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = entry.actorUid ? sanitizeId(entry.actorUid) : await refreshVerifiedActorUid();
+  if (!isValidRombelId(entry.rombel) || !isValidAttendanceDate(entry.date)) return null;
+  const logId = sanitizeId(
+    `audit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${actorUid.slice(0, 8)}`,
+  );
+  const path = `schools/${schoolId}/attendanceAuditLogs/${logId}`;
+  const cleanSemester: Semester = entry.semester === '2' ? '2' : '1';
+  const cleanYear = (entry.academicYear || '2025/2026').trim().slice(0, 20);
+  const cleanActorName = (entry.actorName || actorUid).trim().slice(0, 100);
+  const cleanSummary = (entry.summary || '').trim().slice(0, 300);
+
+  try {
+    await setDoc(doc(db, 'schools', schoolId, 'attendanceAuditLogs', logId), {
+      attendanceType: entry.attendanceType === 'subject' ? 'subject' : 'class',
+      sessionId: sanitizeId(entry.sessionId),
+      rombel: entry.rombel,
+      ...(entry.subjectId ? { subjectId: sanitizeSubjectId(entry.subjectId) } : {}),
+      ...(entry.scheduleId ? { scheduleId: sanitizeId(entry.scheduleId) } : {}),
+      semester: cleanSemester,
+      academicYear: cleanYear,
+      date: entry.date.trim(),
+      action: entry.action,
+      origin: entry.origin === 'offline_sync' ? 'offline_sync' : 'online',
+      actorUid,
+      actorName: cleanActorName,
+      actorRole: entry.actorRole,
+      summary: cleanSummary,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      ...entry,
+      id: logId,
+      semester: cleanSemester,
+      academicYear: cleanYear,
+      actorUid,
+      actorName: cleanActorName,
+      summary: cleanSummary,
+      createdAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    console.warn(`Gagal menulis log audit absensi di ${path}:`, err);
+    return null;
+  }
+}
+
+export async function listCloudAttendanceAuditLogs(
+  targetSchoolIdRaw: string,
+  options?: { isAdmin?: boolean; actorUid?: string; homeroomRombels?: RombelId[] },
+): Promise<AttendanceAuditLog[]> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const logsPath = `schools/${schoolId}/attendanceAuditLogs`;
+  const byId = new Map<string, AttendanceAuditLog>();
+
+  const collect = (snap: Awaited<ReturnType<typeof getDocs>>) => {
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const norm = normalizeAttendanceAuditLog(
+        {
+          id: docSnap.id,
+          attendanceType: d.attendanceType === 'subject' ? 'subject' : 'class',
+          sessionId: String(d.sessionId || ''),
+          rombel: String(d.rombel || ''),
+          subjectId: typeof d.subjectId === 'string' ? d.subjectId : undefined,
+          scheduleId: typeof d.scheduleId === 'string' ? d.scheduleId : undefined,
+          semester: d.semester === '2' ? '2' : '1',
+          academicYear: typeof d.academicYear === 'string' ? d.academicYear : '2025/2026',
+          date: typeof d.date === 'string' ? d.date : '',
+          action: d.action as AttendanceAuditLog['action'],
+          origin: d.origin === 'offline_sync' ? 'offline_sync' : 'online',
+          actorUid: String(d.actorUid || ''),
+          actorName: typeof d.actorName === 'string' ? d.actorName : '',
+          actorRole: d.actorRole as AttendanceAuditActorRole,
+          summary: typeof d.summary === 'string' ? d.summary : '',
+          createdAt: firestoreTimestampToIso(d.createdAt) || '',
+        },
+        docSnap.id,
+      );
+      if (norm) byId.set(norm.id, norm);
+    });
+  };
+
+  if (options?.isAdmin) {
+    try {
+      const snap = await getDocs(query(collection(db, logsPath), limit(250)));
+      collect(snap);
+    } catch (error) {
+      console.warn('Log audit absensi dilewati:', error);
+    }
+  } else {
+    if (options?.actorUid) {
+      try {
+        const snap = await getDocs(
+          query(collection(db, logsPath), where('actorUid', '==', options.actorUid), limit(150)),
+        );
+        collect(snap);
+      } catch {
+        // ignore
+      }
+    }
+    const rombels = (options?.homeroomRombels || []).filter(isValidRombelId);
+    for (let i = 0; i < rombels.length; i += 10) {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, logsPath),
+            where('rombel', 'in', rombels.slice(i, i + 10)),
+            limit(150),
+          ),
+        );
+        collect(snap);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function loadCloudClassAttendanceSessionById(
+  targetSchoolIdRaw: string,
+  sessionIdRaw: string,
+): Promise<ClassAttendanceSession | null> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const sessionId = sanitizeId(sessionIdRaw);
+  if (!sessionId) return null;
+  const snap = await getDoc(doc(db, 'schools', schoolId, 'attendance', sessionId));
+  if (!snap.exists()) return null;
+  const d = snap.data();
+  return normalizeClassAttendanceSession(
+    {
+      id: snap.id,
+      rombel: typeof d.rombel === 'string' ? d.rombel : '',
+      semester: d.semester === '2' ? '2' : '1',
+      academicYear: typeof d.academicYear === 'string' ? d.academicYear : undefined,
+      date: typeof d.date === 'string' ? d.date : '',
+      records: d.records as ClassAttendanceSession['records'],
+      authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+      updatedAt: firestoreTimestampToIso(d.updatedAt),
+      updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+    },
+    snap.id,
+  );
+}
+
+export async function saveCloudAttendanceSession(
+  targetSchoolIdRaw: string,
+  session: ClassAttendanceSession,
+  options?: {
+    origin?: 'online' | 'offline_sync';
+    actorName?: string;
+    actorRole?: AttendanceAuditActorRole;
+    baseUpdatedAt?: string;
+    forceOverwrite?: boolean;
+  },
+): Promise<ClassAttendanceSession> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  if (!isValidRombelId(session.rombel)) {
+    throw new Error('Rombel kelas tidak valid untuk pencatatan absensi.');
+  }
+  if (!isValidAttendanceDate(session.date)) {
+    throw new Error('Tanggal absensi tidak valid (gunakan format YYYY-MM-DD).');
+  }
+  const cleanSemester: Semester = session.semester === '2' ? '2' : '1';
+  const cleanDate = session.date.trim();
+  const cleanAcademicYear = (session.academicYear || '').trim().slice(0, 20);
+  const sessionId = sanitizeId(
+    session.id || buildAttendanceSessionId(cleanSemester, session.rombel, cleanDate),
+  );
+  const cleanRecords = sanitizeAttendanceRecords(session.records);
+  const path = `schools/${schoolId}/attendance/${sessionId}`;
+  const ref = doc(db, 'schools', schoolId, 'attendance', sessionId);
+
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  let auditAction: 'create' | 'update' = 'create';
+  if (!snap.exists()) {
+    try {
+      await setDoc(ref, {
+        rombel: session.rombel,
+        semester: cleanSemester,
+        ...(cleanAcademicYear ? { academicYear: cleanAcademicYear } : {}),
+        date: cleanDate,
+        records: cleanRecords,
+        authorId: actorUid,
+        updatedBy: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  } else {
+    auditAction = 'update';
+    const existingData = snap.data();
+    const serverUpdatedAt = firestoreTimestampToIso(existingData?.updatedAt);
+    if (
+      !options?.forceOverwrite &&
+      options?.baseUpdatedAt &&
+      serverUpdatedAt &&
+      serverUpdatedAt > options.baseUpdatedAt
+    ) {
+      throw new Error(
+        `CONFLICT: Data absensi kelas ${session.rombel} tanggal ${cleanDate} telah diubah pengguna lain (${serverUpdatedAt}).`,
+      );
+    }
+    try {
+      await updateDoc(ref, {
+        records: cleanRecords,
+        ...(cleanAcademicYear ? { academicYear: cleanAcademicYear } : {}),
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  await writeAttendanceAuditLog(schoolId, {
+    attendanceType: 'class',
+    sessionId,
+    rombel: session.rombel,
+    semester: cleanSemester,
+    academicYear: cleanAcademicYear || '2025/2026',
+    date: cleanDate,
+    action: auditAction,
+    origin: options?.origin === 'offline_sync' ? 'offline_sync' : 'online',
+    actorUid,
+    actorName: options?.actorName || auth.currentUser?.displayName || actorUid,
+    actorRole: options?.actorRole || 'homeroom',
+    summary: `Absensi Kelas ${session.rombel} (${cleanDate}): ${summarizeAttendanceCountsForAudit(cleanRecords)}`,
+  });
+
+  return {
+    id: sessionId,
+    rombel: session.rombel,
+    semester: cleanSemester,
+    ...(cleanAcademicYear ? { academicYear: cleanAcademicYear } : {}),
+    date: cleanDate,
+    records: cleanRecords,
+    authorId: snap.exists()
+      ? (typeof snap.data()?.authorId === 'string' ? snap.data()?.authorId : actorUid)
+      : actorUid,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorUid,
+  };
+}
+
+export async function deleteCloudAttendanceSession(
+  targetSchoolIdRaw: string,
+  sessionIdRaw: string,
+  meta?: {
+    rombel?: RombelId;
+    semester?: Semester;
+    academicYear?: string;
+    date?: string;
+    actorName?: string;
+    actorRole?: AttendanceAuditActorRole;
+  },
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const sessionId = sanitizeId(sessionIdRaw);
+  if (!sessionId) return;
+  const path = `schools/${schoolId}/attendance/${sessionId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'attendance', sessionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  if (meta?.rombel && meta?.date && isValidAttendanceDate(meta.date)) {
+    await writeAttendanceAuditLog(schoolId, {
+      attendanceType: 'class',
+      sessionId,
+      rombel: meta.rombel,
+      semester: meta.semester === '2' ? '2' : '1',
+      academicYear: meta.academicYear || '2025/2026',
+      date: meta.date,
+      action: 'delete',
+      origin: 'online',
+      actorUid,
+      actorName: meta.actorName || auth.currentUser?.displayName || actorUid,
+      actorRole: meta.actorRole || 'admin',
+      summary: `Menghapus catatan absensi kelas ${meta.rombel} tanggal ${meta.date}`,
+    });
+  }
+}
+
+export async function saveCloudClassSettingsOverride(
+  targetSchoolIdRaw: string,
+  rombelRaw: RombelId,
+  patch: Pick<ClassProfile, 'assistantTeacher' | 'room' | 'capacity' | 'notes'>,
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const rombel = rombelRaw.trim();
+  if (!isValidRombelId(rombel)) {
+    throw new Error('Kode rombel tidak valid.');
+  }
+  const path = `schools/${schoolId}/classSettings/${rombel}`;
+  const ref = doc(db, 'schools', schoolId, 'classSettings', rombel);
+  const cleanAssistant = (patch.assistantTeacher || '').trim().slice(0, 100);
+  const cleanRoom = (patch.room || '').trim().slice(0, 60);
+  const cleanCapacity =
+    typeof patch.capacity === 'number' && Number.isFinite(patch.capacity) && patch.capacity > 0
+      ? Math.max(1, Math.min(100, Math.round(patch.capacity)))
+      : null;
+  const cleanNotes = (patch.notes || '').trim().slice(0, 500);
+
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    try {
+      await setDoc(ref, {
+        rombel,
+        assistantTeacher: cleanAssistant || null,
+        room: cleanRoom || null,
+        capacity: cleanCapacity,
+        notes: cleanNotes || null,
+        authorId: actorUid,
+        updatedBy: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  } else {
+    try {
+      await updateDoc(ref, {
+        assistantTeacher: cleanAssistant || null,
+        room: cleanRoom || null,
+        capacity: cleanCapacity,
+        notes: cleanNotes || null,
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+}
+
+export async function loadCloudScheduleById(
+  targetSchoolIdRaw: string,
+  scheduleIdRaw: string,
+): Promise<TeachingSchedule | null> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const scheduleId = sanitizeId(scheduleIdRaw);
+  if (!scheduleId) return null;
+  const snap = await getDoc(doc(db, 'schools', schoolId, 'schedules', scheduleId));
+  if (!snap.exists()) return null;
+  const d = snap.data();
+  return normalizeTeachingSchedule(
+    {
+      id: snap.id,
+      rombel: typeof d.rombel === 'string' ? d.rombel : '',
+      subjectId: typeof d.subjectId === 'string' ? d.subjectId : '',
+      teacherUid: typeof d.teacherUid === 'string' ? d.teacherUid : '',
+      teacherName: typeof d.teacherName === 'string' ? d.teacherName : '',
+      dayOfWeek: typeof d.dayOfWeek === 'number' ? (d.dayOfWeek as TeachingSchedule['dayOfWeek']) : 1,
+      startTime: typeof d.startTime === 'string' ? d.startTime : '07:30',
+      endTime: typeof d.endTime === 'string' ? d.endTime : '08:40',
+      semester: d.semester === '2' ? '2' : '1',
+      academicYear: typeof d.academicYear === 'string' ? d.academicYear : '2025/2026',
+      effectiveFrom: typeof d.effectiveFrom === 'string' ? d.effectiveFrom : undefined,
+      effectiveTo: typeof d.effectiveTo === 'string' ? d.effectiveTo : undefined,
+      isActive: d.isActive !== false,
+      notes: typeof d.notes === 'string' ? d.notes : undefined,
+      authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+      updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+      createdAt: firestoreTimestampToIso(d.createdAt),
+      updatedAt: firestoreTimestampToIso(d.updatedAt),
+    },
+    snap.id,
+  );
+}
+
+export async function saveCloudSchedule(
+  targetSchoolIdRaw: string,
+  schedule: Omit<TeachingSchedule, 'id'> & { id?: string },
+): Promise<TeachingSchedule> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const normalized = normalizeTeachingSchedule(
+    {
+      ...schedule,
+      id:
+        schedule.id ||
+        buildTeachingScheduleId({
+          semester: schedule.semester,
+          academicYear: schedule.academicYear,
+          rombel: schedule.rombel,
+          subjectId: schedule.subjectId,
+          dayOfWeek: schedule.dayOfWeek,
+          startTime: schedule.startTime,
+        }),
+    },
+    schedule.id,
+  );
+  if (!normalized) {
+    throw new Error('Data jadwal mengajar tidak lengkap atau format tidak valid.');
+  }
+
+  const path = `schools/${schoolId}/schedules/${normalized.id}`;
+  const ref = doc(db, 'schools', schoolId, 'schedules', normalized.id);
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  const commonFields = {
+    rombel: normalized.rombel,
+    subjectId: normalized.subjectId,
+    teacherUid: normalized.teacherUid,
+    teacherName: normalized.teacherName,
+    dayOfWeek: normalized.dayOfWeek,
+    startTime: normalized.startTime,
+    endTime: normalized.endTime,
+    semester: normalized.semester,
+    academicYear: normalized.academicYear,
+    effectiveFrom: normalized.effectiveFrom || null,
+    effectiveTo: normalized.effectiveTo || null,
+    isActive: normalized.isActive,
+    notes: normalized.notes || null,
+    updatedBy: actorUid,
+  };
+
+  if (!snap.exists()) {
+    try {
+      await setDoc(ref, {
+        ...commonFields,
+        authorId: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  } else {
+    try {
+      await updateDoc(ref, {
+        ...commonFields,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  return {
+    ...normalized,
+    authorId: snap.exists()
+      ? (typeof snap.data()?.authorId === 'string' ? snap.data()?.authorId : actorUid)
+      : actorUid,
+    updatedBy: actorUid,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function deleteCloudSchedule(
+  targetSchoolIdRaw: string,
+  scheduleIdRaw: string,
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  await refreshVerifiedActorUid();
+  const scheduleId = sanitizeId(scheduleIdRaw);
+  if (!scheduleId) return;
+  const path = `schools/${schoolId}/schedules/${scheduleId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'schedules', scheduleId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function loadCloudSubjectAttendanceSessionById(
+  targetSchoolIdRaw: string,
+  sessionIdRaw: string,
+): Promise<SubjectAttendanceSession | null> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const sessionId = sanitizeId(sessionIdRaw);
+  if (!sessionId) return null;
+  const snap = await getDoc(doc(db, 'schools', schoolId, 'subjectAttendanceSessions', sessionId));
+  if (!snap.exists()) return null;
+  const d = snap.data();
+  return normalizeSubjectAttendanceSession(
+    {
+      id: snap.id,
+      rombel: typeof d.rombel === 'string' ? d.rombel : '',
+      subjectId: typeof d.subjectId === 'string' ? d.subjectId : '',
+      scheduleId: typeof d.scheduleId === 'string' ? d.scheduleId : '',
+      teacherUid: typeof d.teacherUid === 'string' ? d.teacherUid : '',
+      teacherName: typeof d.teacherName === 'string' ? d.teacherName : '',
+      semester: d.semester === '2' ? '2' : '1',
+      academicYear: typeof d.academicYear === 'string' ? d.academicYear : '2025/2026',
+      date: typeof d.date === 'string' ? d.date : '',
+      dayOfWeek: typeof d.dayOfWeek === 'number' ? (d.dayOfWeek as SubjectAttendanceSession['dayOfWeek']) : undefined,
+      startTime: typeof d.startTime === 'string' ? d.startTime : undefined,
+      endTime: typeof d.endTime === 'string' ? d.endTime : undefined,
+      status:
+        d.status === 'locked'
+          ? 'locked'
+          : d.status === 'draft'
+            ? 'draft'
+            : 'submitted',
+      records: d.records as SubjectAttendanceSession['records'],
+      authorId: typeof d.authorId === 'string' ? d.authorId : undefined,
+      updatedAt: firestoreTimestampToIso(d.updatedAt),
+      updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+    },
+    snap.id,
+  );
+}
+
+export async function saveCloudSubjectAttendanceSession(
+  targetSchoolIdRaw: string,
+  session: Omit<SubjectAttendanceSession, 'id' | 'dayOfWeek'> & {
+    id?: string;
+    dayOfWeek?: SubjectAttendanceSession['dayOfWeek'];
+  },
+  options?: {
+    origin?: 'online' | 'offline_sync';
+    actorName?: string;
+    actorRole?: AttendanceAuditActorRole;
+    baseUpdatedAt?: string;
+    forceOverwrite?: boolean;
+    isAdmin?: boolean;
+  },
+): Promise<SubjectAttendanceSession> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  if (!isValidRombelId(session.rombel) || !session.subjectId || !session.scheduleId) {
+    throw new Error('Data kelas, mata pelajaran, atau jadwal sesi tidak lengkap.');
+  }
+  if (!isValidAttendanceDate(session.date)) {
+    throw new Error('Tanggal absensi mata pelajaran tidak valid.');
+  }
+
+  const cleanDate = session.date.trim();
+  const weekday = getIsoWeekdayFromDate(cleanDate);
+  if (!weekday) {
+    throw new Error('Tanggal absensi tidak dapat diproses ke hari kalender.');
+  }
+  const [dateYear, dateMonth, dateDay] = cleanDate.split('-').map(Number);
+
+  const normalized = normalizeSubjectAttendanceSession(
+    {
+      ...session,
+      dayOfWeek: weekday,
+      id:
+        session.id ||
+        buildSubjectAttendanceSessionId({
+          semester: session.semester,
+          rombel: session.rombel,
+          subjectId: session.subjectId,
+          scheduleId: session.scheduleId,
+          date: cleanDate,
+          academicYear: session.academicYear,
+        }),
+    },
+    session.id,
+  );
+  if (!normalized) {
+    throw new Error('Format sesi absensi mata pelajaran tidak valid.');
+  }
+
+  const cleanRecords = sanitizeAttendanceRecords(normalized.records);
+  const path = `schools/${schoolId}/subjectAttendanceSessions/${normalized.id}`;
+  const ref = doc(db, 'schools', schoolId, 'subjectAttendanceSessions', normalized.id);
+
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  let auditAction: 'create' | 'update' = 'create';
+  if (!snap.exists()) {
+    try {
+      await setDoc(ref, {
+        rombel: normalized.rombel,
+        subjectId: normalized.subjectId,
+        scheduleId: normalized.scheduleId,
+        teacherUid: normalized.teacherUid,
+        teacherName: normalized.teacherName,
+        semester: normalized.semester,
+        academicYear: normalized.academicYear,
+        date: normalized.date,
+        dateYear,
+        dateMonth,
+        dateDay,
+        dayOfWeek: weekday,
+        startTime: normalized.startTime || null,
+        endTime: normalized.endTime || null,
+        status: normalized.status,
+        records: cleanRecords,
+        authorId: actorUid,
+        updatedBy: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  } else {
+    auditAction = 'update';
+    const existingData = snap.data();
+    if (!options?.isAdmin && existingData?.status === 'locked') {
+      throw new Error('Sesi absensi mata pelajaran ini sudah dikunci oleh Admin.');
+    }
+    const serverUpdatedAt = firestoreTimestampToIso(existingData?.updatedAt);
+    if (
+      !options?.forceOverwrite &&
+      options?.baseUpdatedAt &&
+      serverUpdatedAt &&
+      serverUpdatedAt > options.baseUpdatedAt
+    ) {
+      throw new Error(
+        `CONFLICT: Sesi absensi mapel ${normalized.subjectId} kelas ${normalized.rombel} tanggal ${cleanDate} telah diubah di server (${serverUpdatedAt}).`,
+      );
+    }
+    try {
+      await updateDoc(ref, {
+        records: cleanRecords,
+        status: normalized.status,
+        ...(normalized.startTime ? { startTime: normalized.startTime } : {}),
+        ...(normalized.endTime ? { endTime: normalized.endTime } : {}),
+        ...(options?.isAdmin ? { teacherName: normalized.teacherName } : {}),
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  await writeAttendanceAuditLog(schoolId, {
+    attendanceType: 'subject',
+    sessionId: normalized.id,
+    rombel: normalized.rombel,
+    subjectId: normalized.subjectId,
+    scheduleId: normalized.scheduleId,
+    semester: normalized.semester,
+    academicYear: normalized.academicYear,
+    date: normalized.date,
+    action: auditAction,
+    origin: options?.origin === 'offline_sync' ? 'offline_sync' : 'online',
+    actorUid,
+    actorName: options?.actorName || auth.currentUser?.displayName || actorUid,
+    actorRole: options?.actorRole || (options?.isAdmin ? 'admin' : 'subject_teacher'),
+    summary: `Absensi Mapel ${normalized.subjectId.toUpperCase()} Kelas ${normalized.rombel} (${normalized.date}): ${summarizeAttendanceCountsForAudit(cleanRecords)}`,
+  });
+
+  return {
+    ...normalized,
+    records: cleanRecords,
+    dayOfWeek: weekday,
+    authorId: snap.exists()
+      ? (typeof snap.data()?.authorId === 'string' ? snap.data()?.authorId : actorUid)
+      : actorUid,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorUid,
+  };
+}
+
+export async function setCloudSubjectAttendanceLock(
+  targetSchoolIdRaw: string,
+  session: SubjectAttendanceSession,
+  locked: boolean,
+  actorName?: string,
+): Promise<SubjectAttendanceSession> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const nextStatus: SubjectAttendanceSessionStatus = locked ? 'locked' : 'submitted';
+  const path = `schools/${schoolId}/subjectAttendanceSessions/${session.id}`;
+  try {
+    await updateDoc(doc(db, 'schools', schoolId, 'subjectAttendanceSessions', session.id), {
+      status: nextStatus,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await writeAttendanceAuditLog(schoolId, {
+    attendanceType: 'subject',
+    sessionId: session.id,
+    rombel: session.rombel,
+    subjectId: session.subjectId,
+    scheduleId: session.scheduleId,
+    semester: session.semester,
+    academicYear: session.academicYear,
+    date: session.date,
+    action: locked ? 'lock' : 'unlock',
+    origin: 'online',
+    actorUid,
+    actorName: actorName || auth.currentUser?.displayName || actorUid,
+    actorRole: 'admin',
+    summary: `${locked ? 'Mengunci' : 'Membuka kunci'} sesi absensi mapel ${session.subjectId.toUpperCase()} Kelas ${session.rombel} (${session.date})`,
+  });
+
+  return {
+    ...session,
+    status: nextStatus,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorUid,
+  };
+}
+
+export async function deleteCloudSubjectAttendanceSession(
+  targetSchoolIdRaw: string,
+  session: SubjectAttendanceSession,
+  actorName?: string,
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const sessionId = sanitizeId(session.id);
+  if (!sessionId) return;
+  const path = `schools/${schoolId}/subjectAttendanceSessions/${sessionId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'subjectAttendanceSessions', sessionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await writeAttendanceAuditLog(schoolId, {
+    attendanceType: 'subject',
+    sessionId,
+    rombel: session.rombel,
+    subjectId: session.subjectId,
+    scheduleId: session.scheduleId,
+    semester: session.semester,
+    academicYear: session.academicYear,
+    date: session.date,
+    action: 'delete',
+    origin: 'online',
+    actorUid,
+    actorName: actorName || auth.currentUser?.displayName || actorUid,
+    actorRole: 'admin',
+    summary: `Menghapus sesi absensi mapel ${session.subjectId.toUpperCase()} Kelas ${session.rombel} (${session.date})`,
+  });
+}
+

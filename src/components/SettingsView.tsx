@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Building2, PenLine, RotateCcw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { BookOpen, Building2, RotateCcw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedCard } from './MotionPrimitives';
 import { formatCloudErrorMessage, type ResetSchoolDataResult } from '../services/raporStorage';
 import type {
   GradingConfig,
-  RombelId,
   SchoolMemberRecord,
   SchoolProfile,
   Student,
@@ -14,8 +13,8 @@ import type {
 import {
   formatSubjectRombelsSummary,
   formatSubjectTpSlmSummary,
-  getAssignedRombels,
-  getSchoolRombelsFromStudents,
+  getEffectiveSchoolRombels,
+  syncHomeroomTeachersAndClassProfiles,
 } from '../utils/grading';
 import { notifyError, notifySuccess } from '../utils/notifications';
 
@@ -25,8 +24,6 @@ interface SettingsViewProps {
   visibleSubjects?: SubjectInfo[];
   config: GradingConfig;
   school: SchoolProfile;
-  selectedRombel: RombelId;
-  onChangeRombel: (rombel: RombelId) => void;
   onSaveSettings: (nextSchool: SchoolProfile, nextConfig: GradingConfig) => Promise<void>;
   onOpenSubjectModal: () => void;
   onResetDemoData: () => void;
@@ -46,8 +43,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   visibleSubjects,
   config,
   school,
-  selectedRombel,
-  onChangeRombel,
   onSaveSettings,
   onOpenSubjectModal,
   onResetDemoData,
@@ -83,12 +78,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSchoolDraft(school);
   }, [school]);
 
-  const schoolRombels = useMemo(() => getSchoolRombelsFromStudents(students), [students]);
-
-  const assignedRombels = useMemo(() => {
-    if (schoolRombels.length > 0) return schoolRombels;
-    return getAssignedRombels(subjects, schoolRombels);
-  }, [subjects, schoolRombels]);
+  const schoolRombels = useMemo(
+    () => getEffectiveSchoolRombels(students, school),
+    [students, school],
+  );
 
   const totalBobot =
     configDraft.bobotKehadiran +
@@ -191,16 +184,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsSavingSettings(true);
     setSettingsError(null);
     try {
-      await onSaveSettings(
-        {
-          ...schoolDraft,
-          schoolName: schoolDraft.schoolName.trim(),
-          academicYear: schoolDraft.academicYear.trim(),
-        },
-        configDraft,
-      );
+      const syncedSchool = syncHomeroomTeachersAndClassProfiles({
+        ...schoolDraft,
+        schoolName: schoolDraft.schoolName.trim(),
+        academicYear: schoolDraft.academicYear.trim(),
+      });
+      await onSaveSettings(syncedSchool, configDraft);
       setConfirmSaveSettings(false);
-      showSettingsStatus('Pengaturan penilaian dan profil sekolah berhasil disimpan.');
+      showSettingsStatus('Pengaturan penilaian dan identitas sekolah berhasil disimpan.');
     } catch (error) {
       showSettingsError(
         `Pengaturan gagal disimpan: ${formatCloudErrorMessage(error)}`,
@@ -220,9 +211,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           Akses Halaman Pengaturan Dibatasi
         </h2>
         <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-          Halaman Pengaturan Sekolah, Bobot Nilai, KKM, dan Penanda Tangan Rapor hanya dapat
-          diakses oleh akun Admin Sekolah. Silakan hubungi Admin Sekolah apabila diperlukan
-          pembaruan pengaturan.
+          Halaman Pengaturan Sekolah, Bobot Nilai, dan KKM hanya dapat diakses oleh akun Admin
+          Sekolah. Silakan hubungi Admin Sekolah apabila diperlukan pembaruan pengaturan.
         </p>
       </div>
     );
@@ -657,7 +647,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </fieldset>
       </section>
 
-      {/* Kolom Kanan: Ringkasan Mata Pelajaran, Identitas Sekolah & Tanda Tangan Rapor */}
+      {/* Kolom Kanan: Ringkasan Mata Pelajaran & Identitas Sekolah */}
       <section className="lg:col-span-6 space-y-5">
         <AnimatedCard delay={0.06} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -720,9 +710,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </AnimatedCard>
 
-        {/* Pengaturan Identitas Sekolah & Tanda Tangan Rapor (Terpisah) */}
+        {/* Pengaturan Identitas Sekolah */}
         <fieldset disabled={!isAdmin} className="space-y-5 border-0 p-0 m-0 min-w-0">
-          {/* Kartu 1: Identitas Sekolah */}
           <AnimatedCard
             delay={0.12}
             data-testid="school-identity-card"
@@ -815,127 +804,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
           </AnimatedCard>
-
-          {/* Kartu 2: Tanda Tangan Rapor */}
-          <AnimatedCard
-            delay={0.18}
-            data-testid="report-signature-card"
-            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 text-xs"
-          >
-            <div className="flex items-start gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
-                <PenLine className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
-                  Tanda Tangan Rapor
-                </h2>
-                <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
-                  Penandatangan kepala sekolah, wali kelas per rombel, dan tanggal pengesahan rapor.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="sch-head" className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Nama Kepala Sekolah
-                </label>
-                <input
-                  id="sch-head"
-                  type="text"
-                  value={schoolDraft.headmasterName}
-                  placeholder="Nama & gelar kepala sekolah"
-                  onChange={(e) => {
-                    setConfirmSaveSettings(false);
-                    setSettingsStatus(null);
-                    setSchoolDraft({ ...schoolDraft, headmasterName: e.target.value });
-                  }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-                />
-              </div>
-              <div>
-                <label htmlFor="sch-nip" className="block text-xs font-medium text-slate-700 mb-1.5">
-                  NIP Kepala Sekolah
-                </label>
-                <input
-                  id="sch-nip"
-                  type="text"
-                  value={schoolDraft.headmasterNip}
-                  placeholder="NIP (opsional)"
-                  onChange={(e) => {
-                    setConfirmSaveSettings(false);
-                    setSettingsStatus(null);
-                    setSchoolDraft({ ...schoolDraft, headmasterNip: e.target.value });
-                  }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="sch-date" className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Tanggal Rapor
-                </label>
-                <input
-                  id="sch-date"
-                  type="text"
-                  value={schoolDraft.reportDate}
-                  placeholder="Contoh: 20 Desember 2025"
-                  onChange={(e) => {
-                    setConfirmSaveSettings(false);
-                    setSettingsStatus(null);
-                    setSchoolDraft({ ...schoolDraft, reportDate: e.target.value });
-                  }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label htmlFor="sch-wali" className="text-xs font-medium text-slate-700">
-                    {selectedRombel ? `Wali Kelas ${selectedRombel}` : 'Wali Kelas'}
-                  </label>
-                  {assignedRombels.length > 0 && (
-                    <select
-                      aria-label="Pilih Rombel untuk Wali Kelas"
-                      value={selectedRombel}
-                      onChange={(e) => onChangeRombel(e.target.value as RombelId)}
-                      className="text-xs font-mono bg-slate-50 border border-slate-300 rounded px-2 py-0.5 text-slate-700"
-                    >
-                      {assignedRombels.map((r) => (
-                        <option key={r} value={r}>
-                          Kelas {r}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-                <input
-                  id="sch-wali"
-                  type="text"
-                  disabled={!selectedRombel}
-                  value={selectedRombel ? schoolDraft.homeroomTeachers[selectedRombel] || '' : ''}
-                  placeholder={
-                    selectedRombel ? `Nama wali kelas ${selectedRombel}` : 'Pilih rombel dahulu'
-                  }
-                  onChange={(e) => {
-                    if (!selectedRombel) return;
-                    setConfirmSaveSettings(false);
-                    setSettingsStatus(null);
-                    setSchoolDraft({
-                      ...schoolDraft,
-                      homeroomTeachers: {
-                        ...schoolDraft.homeroomTeachers,
-                        [selectedRombel]: e.target.value,
-                      },
-                    });
-                  }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-700"
-                />
-              </div>
-            </div>
-          </AnimatedCard>
         </fieldset>
       </section>
 
@@ -1009,7 +877,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <ConfirmModal
             isOpen={Boolean(isAdmin && confirmSaveSettings)}
             title="Konfirmasi Simpan Pengaturan"
-            description="Validasi berhasil. Yakin ingin menyimpan perubahan pengaturan penilaian, identitas sekolah, dan tanda tangan rapor ke cloud?"
+            description="Validasi berhasil. Yakin ingin menyimpan perubahan pengaturan penilaian dan identitas sekolah ke cloud?"
             variant="success"
             confirmLabel="Ya, Simpan Pengaturan"
             cancelLabel="Batal"

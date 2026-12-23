@@ -13,13 +13,22 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
-import { AnimatedBanner, AnimatedSection } from './MotionPrimitives';
+import {
+  AnimatedBanner,
+  AnimatedSection,
+  AnimatedTabPanel,
+  SlidingTabIndicator,
+} from './MotionPrimitives';
+import { SubjectScheduleEditorSection } from './SubjectScheduleEditorSection';
 import type {
+  AdminUserRecord,
   GradeLevel,
   RombelId,
   SchoolMemberRecord,
+  Semester,
   SubjectGradeConfig,
   SubjectInfo,
+  TeachingSchedule,
 } from '../types/rapor';
 import {
   ALL_ROMBELS,
@@ -62,6 +71,13 @@ interface SubjectSetupPageProps {
   currentMember?: SchoolMemberRecord | null;
   currentUserUid?: string;
   teacherName?: string | null;
+  schedules?: Record<string, TeachingSchedule>;
+  schoolMembers?: SchoolMemberRecord[];
+  adminUsers?: AdminUserRecord[];
+  defaultSemester?: Semester;
+  academicYear?: string;
+  onSaveSchedule?: (schedule: Omit<TeachingSchedule, 'id'> & { id?: string }) => Promise<void>;
+  onDeleteSchedule?: (scheduleId: string) => Promise<void>;
   onBackToGradebook: () => void;
   onSaveSubjects: (nextSubjects: SubjectInfo[]) => Promise<void> | void;
 }
@@ -159,6 +175,13 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   currentMember = null,
   currentUserUid,
   teacherName,
+  schedules = {},
+  schoolMembers = [],
+  adminUsers = [],
+  defaultSemester = '1',
+  academicYear = '2025/2026',
+  onSaveSchedule,
+  onDeleteSchedule,
   onBackToGradebook,
   onSaveSubjects,
 }) => {
@@ -787,36 +810,46 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   };
 
   const activeRombels = activeDraft?.rombels || [];
+  const activePersistedSubjectIds = useMemo(
+    () => new Set(subjects.map((s) => s.id)),
+    [subjects],
+  );
+  const scheduleCountBySubjectId = useMemo(() => {
+    const counts = new Map<string, number>();
+    const targetYear = (academicYear || '2025/2026').trim();
+    for (const sch of Object.values(schedules)) {
+      if (!sch.isActive) continue;
+      if (sch.semester !== defaultSemester || sch.academicYear.trim() !== targetYear) continue;
+      if (!isAdmin && currentUserUid && sch.teacherUid !== currentUserUid) continue;
+      counts.set(sch.subjectId, (counts.get(sch.subjectId) || 0) + 1);
+    }
+    return counts;
+  }, [schedules, defaultSemester, academicYear, isAdmin, currentUserUid]);
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5" data-testid="subject-setup-page">
       {/* Header Halaman Atur Mapel */}
-      <AnimatedSection delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-lg bg-sky-800 text-white flex items-center justify-center shrink-0">
-            <BookOpen className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
-              Pengaturan Mata Pelajaran, Guru, KKM, Kelas, TP, KKTP &amp; SLM
-            </h2>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
-              {isTeacherSignedIn && teacherName && (
-                <span className="inline-flex items-center gap-2">
-                  <span>Akun: {teacherName}</span>
-                  <span aria-hidden="true">·</span>
-                </span>
-              )}
-              <span className="tabular-nums font-medium text-slate-700 whitespace-nowrap">
-                {drafts.length} Mata Pelajaran
+      <AnimatedSection delay={0.02} className="pb-5 border-b border-slate-200/80 flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div className="min-w-0 max-w-3xl">
+          <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
+            Mata Pelajaran, Guru, KKM &amp; Capaian
+          </h2>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
+            {isTeacherSignedIn && teacherName && (
+              <span className="inline-flex items-center gap-2">
+                <span>Akun: {teacherName}</span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
               </span>
-              <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                <span aria-hidden="true">·</span>
-                <span>
-                  {isDirty ? 'Ada perubahan belum disimpan' : 'Tersinkron dengan Input Nilai'}
-                </span>
+            )}
+            <span className="tabular-nums font-medium text-slate-700 whitespace-nowrap">
+              {drafts.length} Mata Pelajaran
+            </span>
+            <span className="inline-flex items-center gap-2 whitespace-nowrap">
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span>
+                {isDirty ? 'Ada perubahan belum disimpan' : 'Tersinkron dengan Input Nilai'}
               </span>
-            </div>
+            </span>
           </div>
         </div>
 
@@ -824,7 +857,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           <button
             type="button"
             onClick={onBackToGradebook}
-            className={`${isDirty ? '' : 'w-full md:w-auto'} min-h-[40px] md:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0`}
+            className={`${isDirty ? '' : 'w-full md:w-auto'} min-h-[38px] md:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             Kembali ke Input Nilai
@@ -833,7 +866,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
             <button
               type="button"
               onClick={handleResetDrafts}
-              className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[38px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               Reset Perubahan
@@ -1095,6 +1128,24 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         <span className="font-mono text-slate-500 shrink-0">
                           KKM {resolveSubjectKkm(item, DEFAULT_SUBJECT_KKM)}
                         </span>
+                        {(onSaveSchedule || Object.keys(schedules).length > 0) && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-300 shrink-0">
+                              ·
+                            </span>
+                            <span
+                              className={`font-mono shrink-0 ${
+                                (scheduleCountBySubjectId.get(item.id) || 0) > 0
+                                  ? 'text-emerald-700 font-medium'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {(scheduleCountBySubjectId.get(item.id) || 0) > 0
+                                ? `${scheduleCountBySubjectId.get(item.id)} jam`
+                                : 'Belum ada jam'}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </button>
 
@@ -1172,7 +1223,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
               </div>
             </div>
           ) : (
-            <>
+            <AnimatedTabPanel panelKey={activeDraft.id} className="space-y-6 sm:space-y-7">
               {/* 1. Identitas Mapel */}
               <div className="space-y-4">
                 <div>
@@ -1572,19 +1623,25 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         role="tab"
                         aria-selected={isSelectedTab}
                         onClick={() => setActiveConfigGrade(lvl)}
-                        className={`flex flex-col items-center justify-center px-2.5 py-2.5 rounded-lg text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
+                        className={`relative flex flex-col items-center justify-center px-2.5 py-2.5 rounded-lg text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                           isSelectedTab
-                            ? 'bg-sky-800 text-white shadow-xs'
+                            ? 'text-white'
                             : isGradeActiveInSubject
                               ? 'bg-white text-slate-900 hover:bg-sky-50/70'
                               : 'bg-transparent text-slate-400 hover:bg-white/60 hover:text-slate-600'
                         }`}
                       >
-                        <span className="text-sm font-semibold leading-tight whitespace-nowrap">
+                        {isSelectedTab && (
+                          <SlidingTabIndicator
+                            layoutId="subject-grade-tab-indicator"
+                            className="bg-sky-800 rounded-lg shadow-xs"
+                          />
+                        )}
+                        <span className="relative z-10 text-sm font-semibold leading-tight whitespace-nowrap">
                           Kelas {lvl}
                         </span>
                         <span
-                          className={`text-[11px] font-mono tabular-nums mt-1 leading-tight whitespace-nowrap ${
+                          className={`relative z-10 text-[11px] font-mono tabular-nums mt-1 leading-tight whitespace-nowrap ${
                             isSelectedTab
                               ? 'text-sky-100'
                               : isGradeActiveInSubject
@@ -1610,9 +1667,9 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                     (r) => Number(r.charAt(0)) === activeConfigGrade,
                   );
                   return (
-                    <div
-                      key={`${activeDraft.id}-grade-${activeConfigGrade}`}
-                      className="animate-fade-slide pt-5 border-t border-slate-200 space-y-6"
+                    <AnimatedTabPanel
+                      panelKey={`${activeDraft.id}-grade-${activeConfigGrade}`}
+                      className="pt-5 border-t border-slate-200 space-y-6"
                     >
                       {/* Ringkasan Tingkat Terpilih */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1946,11 +2003,30 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                           })}
                         </div>
                       </div>
-                    </div>
+                    </AnimatedTabPanel>
                   );
                 })()}
               </div>
-            </>
+
+              {/* 5. Atur Jam Mengajar per Rombel */}
+              {(onSaveSchedule || Object.keys(schedules).length > 0) && (
+                <SubjectScheduleEditorSection
+                  subject={activeDraft}
+                  allSubjects={drafts}
+                  isSubjectPersisted={activePersistedSubjectIds.has(activeDraft.id)}
+                  activeRombels={activeRombels}
+                  schedules={schedules}
+                  schoolMembers={schoolMembers}
+                  adminUsers={adminUsers}
+                  defaultSemester={defaultSemester}
+                  academicYear={academicYear}
+                  isAdmin={isAdmin}
+                  currentUserUid={currentUserUid}
+                  onSaveSchedule={onSaveSchedule}
+                  onDeleteSchedule={onDeleteSchedule}
+                />
+              )}
+            </AnimatedTabPanel>
           )}
         </AnimatedSection>
       </div>

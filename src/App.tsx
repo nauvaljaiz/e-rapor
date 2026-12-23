@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { LogOut, Menu, X } from 'lucide-react';
 import {
@@ -15,6 +15,7 @@ import {
 import { auth, googleProvider, testConnection } from './firebase';
 import { AdminGradesPanel } from './components/AdminGradesPanel';
 import { AnalyticsView } from './components/AnalyticsView';
+import { ClassesView } from './components/ClassesView';
 import { DapodikHub } from './components/DapodikHub';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradebookSheet } from './components/GradebookSheet';
@@ -38,7 +39,10 @@ import {
   addCloudAdmin,
   checkIsAdminUser,
   createDefaultWorkspaceState,
+  deleteCloudAttendanceSession,
+  deleteCloudSchedule,
   deleteCloudStudent,
+  deleteCloudSubjectAttendanceSession,
   ensureCloudSchoolDoc,
   ensureCurrentTeacherMember,
   ensureSingleSchoolMigratedForAdmin,
@@ -46,20 +50,27 @@ import {
   getLocalWorkspaceOwnerUid,
   isBootstrappedAdminEmail,
   listCloudAdmins,
+  listCloudAttendanceAuditLogs,
   listSchoolMembers,
   loadCloudOverrides,
   loadLocalWorkspace,
+  mergeClassSettingsOverrides,
   removeCloudAdmin,
   removeSchoolMemberAndLink,
   resetSchoolCloudData,
   resetLocalWorkspace,
+  saveCloudAttendanceSession,
+  saveCloudClassSettingsOverride,
   saveCloudGrade,
   saveCloudGradesBatch,
   saveCloudRaporNote,
+  saveCloudSchedule,
   saveCloudSchoolSettings,
   saveCloudStudent,
+  saveCloudSubjectAttendanceSession,
   saveCloudSubjects,
   saveLocalWorkspace,
+  setCloudSubjectAttendanceLock,
   setLocalWorkspaceOwnerUid,
   SINGLE_SCHOOL_ID,
   subscribeCloudStudents,
@@ -69,9 +80,13 @@ import {
   updateSchoolMemberAssignment,
   type RaporWorkspaceState,
 } from './services/raporStorage';
+import { processOfflineAttendanceQueue } from './services/attendanceSyncService';
 import type {
   AdminUserRecord,
+  ClassAttendanceSession,
+  ClassProfile,
   GradingConfig,
+  OfflineAttendanceQueueItem,
   RombelId,
   SchoolMemberRecord,
   SchoolProfile,
@@ -79,8 +94,30 @@ import type {
   Student,
   StudentRaporNote,
   StudentSubjectGrade,
+  SubjectAttendanceSession,
   SubjectInfo,
+  TeachingSchedule,
 } from './types/rapor';
+import { buildAttendanceSessionId } from './utils/attendance';
+import {
+  canAccessClassesPage,
+  canEditClassAttendance,
+  canEditSubjectAttendanceSession,
+  getHomeroomRombelsForUser,
+  resolveAttendanceAuditActorRole,
+  type AttendanceAccessContext,
+} from './utils/attendanceAccess';
+import {
+  isLikelyNetworkOfflineError,
+  loadOfflineAttendanceQueue,
+  removeOfflineQueueItem,
+  saveOfflineAttendanceQueue,
+  upsertOfflineQueueItem,
+} from './utils/attendanceSync';
+import {
+  buildSubjectAttendanceSessionId,
+  findScheduleTimeConflict,
+} from './utils/subjectAttendance';
 import {
   canEditSubjectGrade,
   canManageSubject,
@@ -92,18 +129,36 @@ import {
   getAssignedRombels,
   getEffectiveAdminRombels,
   getEffectiveRombelsForSubject,
-  getSchoolRombelsFromStudents,
+  getEffectiveSchoolRombels,
   getSubjectsForRombel,
   isSubjectAssignedToRombel,
+  normalizeClassProfile,
   sortStudentsAlphabetically,
+  syncHomeroomTeachersAndClassProfiles,
   syncSubjectsToAvailableRombels,
   type ParsedCsvRow,
 } from './utils/grading';
 
-type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'teachers' | 'admin' | 'dapodik';
+type ActiveTab =
+  | 'gradebook'
+  | 'analytics'
+  | 'subjects'
+  | 'rapor'
+  | 'students'
+  | 'classes'
+  | 'dapodik'
+  | 'settings'
+  | 'teachers'
+  | 'admin';
 
 function isAdminOnlyTab(tab: ActiveTab): boolean {
-  return tab === 'students' || tab === 'settings' || tab === 'teachers' || tab === 'admin' || tab === 'dapodik';
+  return (
+    tab === 'students' ||
+    tab === 'dapodik' ||
+    tab === 'settings' ||
+    tab === 'teachers' ||
+    tab === 'admin'
+  );
 }
 
 function persistLocalWorkspaceForSession(
@@ -158,20 +213,22 @@ function resolveInitialSelection(
 
 function AppShell() {
   const [workspace, setWorkspace] = useState<RaporWorkspaceState>(() => loadLocalWorkspace());
-  const schoolRombels = getSchoolRombelsFromStudents(workspace.students);
+  const workspaceRef = useRef<RaporWorkspaceState>(workspace);
+  workspaceRef.current = workspace;
+  const schoolRombels = getEffectiveSchoolRombels(workspace.students, workspace.school);
   const [activeTab, setActiveTab] = useState<ActiveTab>('gradebook');
   const [selectedRombel, setSelectedRombel] = useState<RombelId>(
     () =>
       resolveInitialSelection(
         workspace.subjects,
-        getSchoolRombelsFromStudents(workspace.students),
+        getEffectiveSchoolRombels(workspace.students, workspace.school),
       ).rombel,
   );
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     () =>
       resolveInitialSelection(
         workspace.subjects,
-        getSchoolRombelsFromStudents(workspace.students),
+        getEffectiveSchoolRombels(workspace.students, workspace.school),
       ).subjectId,
   );
   const [selectedSemester, setSelectedSemester] = useState<Semester>('1');
@@ -191,6 +248,12 @@ function AppShell() {
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [schoolMembers, setSchoolMembers] = useState<SchoolMemberRecord[]>([]);
   const [isRefreshingMembers, setIsRefreshingMembers] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineAttendanceQueueItem[]>([]);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
+  const offlineSyncInFlightRef = useRef(false);
 
   const isEmailVerified = Boolean(user && (emailVerifiedState || user.emailVerified));
   const verifiedAdmin = Boolean(isAdmin && isEmailVerified);
@@ -201,12 +264,35 @@ function AppShell() {
     emailVerified: isEmailVerified,
   });
 
+  const accessCtx: AttendanceAccessContext = useMemo(
+    () => ({
+      isAdmin: verifiedAdmin,
+      currentUserUid: user?.uid || null,
+      currentMember,
+      school: workspace.school,
+      schedules: Object.values(workspace.schedules || {}),
+    }),
+    [verifiedAdmin, user?.uid, currentMember, workspace.school, workspace.schedules],
+  );
+  const canOpenClasses = canAccessClassesPage(accessCtx);
+
   const visibleSubjects = isSignedIn
     ? filterSubjectsForTeacher(workspace.subjects, verifiedAdmin, currentMember, schoolRombels, user?.uid)
     : workspace.subjects;
   const visibleGrades = isSignedIn
     ? filterGradesForTeacher(workspace.grades, verifiedAdmin, currentMember, workspace.subjects, user?.uid)
     : workspace.grades;
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     void testConnection();
@@ -222,12 +308,17 @@ function AppShell() {
         setAdminUsers([]);
         setSchoolMembers([]);
         setIsRefreshingMembers(false);
+        setOfflineQueue(
+          nextUid ? loadOfflineAttendanceQueue(SINGLE_SCHOOL_ID, nextUid) : [],
+        );
       }
       setUser(currentUser);
       setEmailVerifiedState(Boolean(currentUser?.emailVerified));
       setAuthReady(true);
       if (!currentUser) {
-        setActiveTab((prev) => (isAdminOnlyTab(prev) ? 'gradebook' : prev));
+        setActiveTab((prev) =>
+          isAdminOnlyTab(prev) || prev === 'classes' ? 'gradebook' : prev,
+        );
       }
     });
     return unsubscribe;
@@ -260,8 +351,13 @@ function AppShell() {
     if (!verifiedAdmin && isAdminOnlyTab(activeTab)) {
       setActiveTab('gradebook');
       setIsMobileMenuOpen(false);
+      return;
     }
-  }, [verifiedAdmin, activeTab]);
+    if (!verifiedAdmin && cloudSyncedReady && activeTab === 'classes' && !canOpenClasses) {
+      setActiveTab('gradebook');
+      setIsMobileMenuOpen(false);
+    }
+  }, [verifiedAdmin, cloudSyncedReady, activeTab, canOpenClasses]);
 
   const loadSingleSchoolWorkspace = async (
     currentUser: User,
@@ -305,16 +401,33 @@ function AppShell() {
     );
     if (cancelledCheck?.()) return;
 
+    const homeroomRombelsForLoad = adminFlag
+      ? []
+      : getHomeroomRombelsForUser({
+          isAdmin: false,
+          currentUserUid: currentUser.uid,
+          currentMember: memberRecord,
+          school,
+          schedules: [],
+        });
+
     const overrides = await loadCloudOverrides(
       SINGLE_SCHOOL_ID,
       adminFlag
-        ? undefined
+        ? { isAdmin: true }
         : {
             assignedSubjectIds: memberRecord?.assignedSubjectIds || [],
+            homeroomRombels: homeroomRombelsForLoad,
             authorUid: currentUser.uid,
+            isAdmin: false,
           },
     );
     if (cancelledCheck?.()) return;
+
+    const mergedSchool = mergeClassSettingsOverrides(
+      school,
+      overrides.classSettingsOverrides,
+    );
 
     const activeSubjects = overrides.subjects.length > 0
       ? overrides.subjects
@@ -326,14 +439,18 @@ function AppShell() {
       : adminFlag && isSameBrowserOwner
         ? workspace.students
         : [];
-    const nextSchoolRombels = getSchoolRombelsFromStudents(mergedStudents);
+    const nextSchoolRombels = getEffectiveSchoolRombels(mergedStudents, mergedSchool);
 
     const nextState: RaporWorkspaceState = {
       students: mergedStudents,
       subjects: activeSubjects,
       grades: overrides.grades,
       notes: overrides.notes,
-      school,
+      attendanceLogs: overrides.attendanceLogs,
+      schedules: overrides.schedules,
+      subjectAttendanceSessions: overrides.subjectAttendanceSessions,
+      attendanceAuditLogs: [],
+      school: mergedSchool,
       config,
     };
     setWorkspace(nextState);
@@ -352,7 +469,7 @@ function AppShell() {
           currentUser.uid,
         );
     const assigned = adminFlag
-      ? getEffectiveAdminRombels(mergedStudents, scopedSubjects)
+      ? getEffectiveAdminRombels(mergedStudents, scopedSubjects, school)
       : getAssignedRombels(scopedSubjects, nextSchoolRombels);
     const targetRombel = assigned.includes(selectedRombel)
       ? selectedRombel
@@ -428,7 +545,9 @@ function AppShell() {
     const unsubStudents = subscribeCloudStudents(
       activeSchoolId,
       (cloudStudents) => {
+        let nextRombels: RombelId[] = [];
         setWorkspace((prev) => {
+          nextRombels = getEffectiveSchoolRombels(cloudStudents, prev.school);
           const next: RaporWorkspaceState = {
             ...prev,
             students: cloudStudents,
@@ -436,8 +555,7 @@ function AppShell() {
           persistLocalWorkspaceForSession(next, activeSchoolId, user.uid, verifiedAdmin);
           return next;
         });
-        if (cloudStudents.length > 0) {
-          const nextRombels = getSchoolRombelsFromStudents(cloudStudents);
+        if (nextRombels.length > 0) {
           setSelectedRombel((curr) =>
             curr && nextRombels.includes(curr) ? curr : nextRombels[0] || curr,
           );
@@ -476,7 +594,7 @@ function AppShell() {
       return;
     }
     let lastSig = currentMember
-      ? `${currentMember.assignedSubjectIds.join(',')}|${currentMember.assignedRombels.join(',')}`
+      ? `${currentMember.assignedSubjectIds.join(',')}|${currentMember.assignedRombels.join(',')}|${(currentMember.homeroomRombels || []).join(',')}`
       : '';
 
     const unsubMember = subscribeTeacherMember(
@@ -485,22 +603,38 @@ function AppShell() {
       (updatedMember) => {
         if (!updatedMember) return;
         setCurrentMember(updatedMember);
-        const nextSig = `${updatedMember.assignedSubjectIds.join(',')}|${updatedMember.assignedRombels.join(',')}`;
+        const nextSig = `${updatedMember.assignedSubjectIds.join(',')}|${updatedMember.assignedRombels.join(',')}|${(updatedMember.homeroomRombels || []).join(',')}`;
         if (nextSig !== lastSig) {
           lastSig = nextSig;
+          const nextHomerooms = getHomeroomRombelsForUser({
+            isAdmin: false,
+            currentUserUid: user.uid,
+            currentMember: updatedMember,
+            school: workspace.school,
+            schedules: [],
+          });
           void loadCloudOverrides(activeSchoolId, {
             assignedSubjectIds: updatedMember.assignedSubjectIds,
+            homeroomRombels: nextHomerooms,
             authorUid: user.uid,
+            isAdmin: false,
           }).then((overrides) => {
             setWorkspace((prev) => ({
               ...prev,
               grades: overrides.grades,
               notes: overrides.notes,
+              attendanceLogs: overrides.attendanceLogs,
+              schedules: overrides.schedules,
+              subjectAttendanceSessions: overrides.subjectAttendanceSessions,
+              school: mergeClassSettingsOverrides(
+                prev.school,
+                overrides.classSettingsOverrides,
+              ),
             }));
             notifyNotice(
-              updatedMember.assignedSubjectIds.length > 0
-                ? `Penugasan diperbarui (${updatedMember.assignedSubjectIds.length} mapel).`
-                : 'Menunggu penetapan mapel oleh Admin.',
+              updatedMember.assignedSubjectIds.length > 0 || nextHomerooms.length > 0
+                ? `Penugasan diperbarui (${updatedMember.assignedSubjectIds.length} mapel, ${nextHomerooms.length} wali kelas).`
+                : 'Menunggu penetapan tugas oleh Admin.',
             );
           }).catch(() => {
             // ignore
@@ -524,7 +658,7 @@ function AppShell() {
       return;
     }
     const allowedRombels = verifiedAdmin
-      ? getEffectiveAdminRombels(workspace.students, visibleSubjects)
+      ? getEffectiveAdminRombels(workspace.students, visibleSubjects, workspace.school)
       : getAssignedRombels(visibleSubjects, schoolRombels);
     const nextRombel = allowedRombels.includes(selectedRombel)
       ? selectedRombel
@@ -537,7 +671,7 @@ function AppShell() {
     if (validForRombel.length > 0 && !validForRombel.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(validForRombel[0].id);
     }
-  }, [isSignedIn, verifiedAdmin, visibleSubjects, workspace.students, schoolRombels, selectedRombel, selectedSubjectId]);
+  }, [isSignedIn, verifiedAdmin, visibleSubjects, workspace.students, workspace.school, schoolRombels, selectedRombel, selectedSubjectId]);
 
   const handleRefreshMembers = async () => {
     if (!user || !user.emailVerified || !isAdmin) return;
@@ -576,19 +710,91 @@ function AppShell() {
     memberUid: string,
     assignedSubjectIds: string[],
     assignedRombels: RombelId[],
+    homeroomRombels?: RombelId[],
   ) => {
     if (!user || !user.emailVerified || !verifiedAdmin) return;
     const targetMember = schoolMembers.find((m) => m.uid === memberUid);
     const isTargetActualAdmin =
       adminUsers.some((a) => a.uid === memberUid) ||
       isBootstrappedAdminEmail(targetMember?.email);
+
+    const cleanHomerooms = Array.isArray(homeroomRombels)
+      ? Array.from(new Set(homeroomRombels))
+      : undefined;
+
     await updateSchoolMemberAssignment(
       SINGLE_SCHOOL_ID,
       memberUid,
       assignedSubjectIds,
       assignedRombels,
       isTargetActualAdmin ? 'admin' : 'teacher',
+      cleanHomerooms,
     );
+
+    if (cleanHomerooms !== undefined) {
+      const nextProfiles: Record<RombelId, ClassProfile> = {
+        ...(workspace.school.classProfiles || {}),
+      };
+      const displacedUids = new Set<string>();
+      const targetDisplayName =
+        targetMember?.displayName || targetMember?.email || '';
+
+      // Clear memberUid from rombels no longer assigned to them
+      for (const [rombel, profile] of Object.entries(nextProfiles)) {
+        if (profile.homeroomTeacherUid === memberUid && !cleanHomerooms.includes(rombel)) {
+          nextProfiles[rombel] = {
+            ...profile,
+            homeroomTeacherUid: undefined,
+          };
+        }
+      }
+
+      // Bind memberUid to newly assigned rombels and track displaced teachers
+      for (const rombel of cleanHomerooms) {
+        const existing =
+          nextProfiles[rombel] ||
+          normalizeClassProfile(rombel, undefined, workspace.school.homeroomTeachers?.[rombel]);
+        if (existing.homeroomTeacherUid && existing.homeroomTeacherUid !== memberUid) {
+          displacedUids.add(existing.homeroomTeacherUid);
+        }
+        nextProfiles[rombel] = {
+          ...existing,
+          homeroomTeacherUid: memberUid,
+          homeroomTeacher: existing.homeroomTeacher.trim() || targetDisplayName,
+        };
+      }
+
+      for (const otherUid of displacedUids) {
+        const otherMember = schoolMembers.find((m) => m.uid === otherUid);
+        if (!otherMember) continue;
+        const remainingOtherHomerooms = (otherMember.homeroomRombels || []).filter(
+          (r) => !cleanHomerooms.includes(r),
+        );
+        const isOtherAdmin =
+          adminUsers.some((a) => a.uid === otherUid) ||
+          isBootstrappedAdminEmail(otherMember.email);
+        await updateSchoolMemberAssignment(
+          SINGLE_SCHOOL_ID,
+          otherUid,
+          otherMember.assignedSubjectIds,
+          otherMember.assignedRombels,
+          isOtherAdmin ? 'admin' : 'teacher',
+          remainingOtherHomerooms,
+        );
+      }
+
+      const syncedSchool = syncHomeroomTeachersAndClassProfiles({
+        ...workspace.school,
+        classProfiles: nextProfiles,
+      });
+      await saveCloudSchoolSettings(SINGLE_SCHOOL_ID, syncedSchool, workspace.config);
+      setWorkspace((prev) => {
+        const next = { ...prev, school: syncedSchool };
+        persistLocalWorkspaceForSession(next, SINGLE_SCHOOL_ID, user.uid, verifiedAdmin);
+        return next;
+      });
+    }
+
     const membersList = await listSchoolMembers(SINGLE_SCHOOL_ID);
     setSchoolMembers(membersList);
   };
@@ -708,7 +914,7 @@ function AppShell() {
       : mergedAllSubjects;
 
     const assigned = verifiedAdmin
-      ? getEffectiveAdminRombels(workspace.students, nextVisible)
+      ? getEffectiveAdminRombels(workspace.students, nextVisible, workspace.school)
       : getAssignedRombels(nextVisible, schoolRombels);
     if (newlyAdded) {
       const allowedRombels = getEffectiveRombelsForSubject(newlyAdded, schoolRombels);
@@ -864,9 +1070,9 @@ function AppShell() {
   ) => {
     if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    const prevRombels = getSchoolRombelsFromStudents(workspace.students);
+    const prevRombels = getEffectiveSchoolRombels(workspace.students, workspace.school);
     const nextStudents = sortStudentsAlphabetically([...workspace.students, student]);
-    const nextRombels = getSchoolRombelsFromStudents(nextStudents);
+    const nextRombels = getEffectiveSchoolRombels(nextStudents, workspace.school);
     const nextSubjects = syncSubjectsToAvailableRombels(
       workspace.subjects,
       nextRombels,
@@ -935,22 +1141,24 @@ function AppShell() {
   const handleUpdateStudent = (updated: Student) => {
     if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    const prevRombels = getSchoolRombelsFromStudents(workspace.students);
+    const current = workspaceRef.current;
+    const prevRombels = getEffectiveSchoolRombels(current.students, current.school);
     const nextStudents = sortStudentsAlphabetically(
-      workspace.students.map((s) => (s.id === updated.id ? updated : s)),
+      current.students.map((s) => (s.id === updated.id ? updated : s)),
     );
-    const nextRombels = getSchoolRombelsFromStudents(nextStudents);
+    const nextRombels = getEffectiveSchoolRombels(nextStudents, current.school);
     const nextSubjects = syncSubjectsToAvailableRombels(
-      workspace.subjects,
+      current.subjects,
       nextRombels,
       prevRombels,
     );
 
     const nextState: RaporWorkspaceState = {
-      ...workspace,
+      ...current,
       students: nextStudents,
       subjects: nextSubjects,
     };
+    workspaceRef.current = nextState;
     persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
     setWorkspace(nextState);
 
@@ -961,6 +1169,82 @@ function AppShell() {
     if (user && isEmailVerified && targetSchoolId) {
       void saveCloudStudent(targetSchoolId, updated).catch(() => {
         notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
+      });
+      if (nextSubjects.length > 0 && nextRombels.join(',') !== prevRombels.join(',')) {
+        void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
+          notifyWarning('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
+        });
+      }
+    }
+  };
+
+  const handleBatchUpdateStudents = (updatedList: Student[]) => {
+    if (!verifiedAdmin || updatedList.length === 0) return;
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const current = workspaceRef.current;
+    const patchById = new Map(updatedList.map((s) => [s.id, s]));
+    const prevRombels = getEffectiveSchoolRombels(current.students, current.school);
+    const nextStudents = sortStudentsAlphabetically(
+      current.students.map((s) => patchById.get(s.id) || s),
+    );
+    const nextRombels = getEffectiveSchoolRombels(nextStudents, current.school);
+    const nextSubjects = syncSubjectsToAvailableRombels(
+      current.subjects,
+      nextRombels,
+      prevRombels,
+    );
+
+    const nextState: RaporWorkspaceState = {
+      ...current,
+      students: nextStudents,
+      subjects: nextSubjects,
+    };
+    workspaceRef.current = nextState;
+    persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
+    setWorkspace(nextState);
+
+    if (user && isEmailVerified && targetSchoolId) {
+      void syncCloudStudentsRoster(targetSchoolId, nextStudents, false).catch(() => {
+        notifyWarning('Perubahan massal siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
+      });
+      if (nextSubjects.length > 0 && nextRombels.join(',') !== prevRombels.join(',')) {
+        void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
+          notifyWarning('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
+        });
+      }
+    }
+  };
+
+  const handleImportStudentsBatch = (newStudents: Student[]) => {
+    if (!verifiedAdmin || newStudents.length === 0) return;
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const current = workspaceRef.current;
+    const prevRombels = getEffectiveSchoolRombels(current.students, current.school);
+    const existingIds = new Set(current.students.map((s) => s.id));
+    const merged = [
+      ...current.students,
+      ...newStudents.filter((s) => !existingIds.has(s.id)),
+    ];
+    const nextStudents = sortStudentsAlphabetically(merged);
+    const nextRombels = getEffectiveSchoolRombels(nextStudents, current.school);
+    const nextSubjects = syncSubjectsToAvailableRombels(
+      current.subjects,
+      nextRombels,
+      prevRombels,
+    );
+
+    const nextState: RaporWorkspaceState = {
+      ...current,
+      students: nextStudents,
+      subjects: nextSubjects,
+    };
+    workspaceRef.current = nextState;
+    persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
+    setWorkspace(nextState);
+
+    if (user && isEmailVerified && targetSchoolId) {
+      void syncCloudStudentsRoster(targetSchoolId, nextStudents, false).catch(() => {
+        notifyWarning('Impor siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
       if (nextSubjects.length > 0 && nextRombels.join(',') !== prevRombels.join(',')) {
         void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
@@ -1043,7 +1327,7 @@ function AppShell() {
     if (!verifiedAdmin || importedStudents.length === 0) return;
 
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    const prevSchoolRombels = getSchoolRombelsFromStudents(workspace.students);
+    const prevSchoolRombels = getEffectiveSchoolRombels(workspace.students, workspace.school);
     let nextStudents: Student[];
     if (mode === 'replace') {
       nextStudents = importedStudents;
@@ -1063,7 +1347,7 @@ function AppShell() {
     }
 
     const sortedNextStudents = sortStudentsAlphabetically(nextStudents);
-    const nextSchoolRombels = getSchoolRombelsFromStudents(sortedNextStudents);
+    const nextSchoolRombels = getEffectiveSchoolRombels(sortedNextStudents, workspace.school);
     const nextSubjects = syncSubjectsToAvailableRombels(
       workspace.subjects,
       nextSchoolRombels,
@@ -1130,6 +1414,483 @@ function AppShell() {
       return next;
     });
   };
+
+  const handleSaveSchoolClasses = async (nextSchool: SchoolProfile) => {
+    if (!verifiedAdmin) {
+      throw new Error('Hanya Admin Sekolah yang dapat menyimpan struktur kelas.');
+    }
+    const prevProfiles = workspace.school.classProfiles || {};
+    const syncedSchool = syncHomeroomTeachersAndClassProfiles(nextSchool);
+    const nextProfiles = syncedSchool.classProfiles || {};
+
+    await handleSaveSettings(syncedSchool, workspace.config);
+
+    // Sync homeroomTeacherUid bindings -> members/{uid}.homeroomRombels
+    const affectedUids = new Set<string>();
+    const allRombels = new Set([...Object.keys(prevProfiles), ...Object.keys(nextProfiles)]);
+    for (const r of allRombels) {
+      const prevUid = prevProfiles[r]?.homeroomTeacherUid || '';
+      const nextUid = nextProfiles[r]?.homeroomTeacherUid || '';
+      if (prevUid !== nextUid) {
+        if (prevUid) affectedUids.add(prevUid);
+        if (nextUid) affectedUids.add(nextUid);
+      }
+    }
+
+    if (affectedUids.size > 0 && user && isEmailVerified) {
+      const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+      for (const teacherUid of affectedUids) {
+        const member = schoolMembers.find((m) => m.uid === teacherUid);
+        if (!member) continue;
+        const computedHomerooms = Object.entries(nextProfiles)
+          .filter(([, profile]) => profile.homeroomTeacherUid === teacherUid)
+          .map(([rombel]) => rombel);
+        const isTargetAdmin =
+          adminUsers.some((a) => a.uid === teacherUid) ||
+          isBootstrappedAdminEmail(member.email);
+        try {
+          await updateSchoolMemberAssignment(
+            targetSchoolId,
+            teacherUid,
+            member.assignedSubjectIds,
+            member.assignedRombels,
+            isTargetAdmin ? 'admin' : 'teacher',
+            computedHomerooms,
+          );
+        } catch (syncErr) {
+          console.warn('Gagal menyinkronkan homeroomRombels guru:', teacherUid, syncErr);
+        }
+      }
+      try {
+        const membersList = await listSchoolMembers(targetSchoolId);
+        setSchoolMembers(membersList);
+      } catch {
+        // ignore refresh failure
+      }
+    }
+  };
+
+  const handleSaveClassSettingsOverride = async (
+    rombel: RombelId,
+    patch: Pick<ClassProfile, 'assistantTeacher' | 'room' | 'capacity' | 'notes'>,
+  ) => {
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    if (!user || !isEmailVerified || !targetSchoolId) {
+      throw new Error('Silakan masuk akun guru terverifikasi terlebih dahulu.');
+    }
+    await saveCloudClassSettingsOverride(targetSchoolId, rombel, patch);
+    setWorkspace((prev) => {
+      const mergedSchool = mergeClassSettingsOverrides(prev.school, {
+        [rombel]: patch,
+      });
+      return {
+        ...prev,
+        school: mergedSchool,
+      };
+    });
+  };
+
+  const handleSaveAttendanceSession = async (
+    session: ClassAttendanceSession,
+    meta?: { baseUpdatedAt?: string },
+  ): Promise<{ savedOffline?: boolean } | void> => {
+    if (!canEditClassAttendance(accessCtx, session.rombel)) {
+      throw new Error('Anda tidak memiliki izin mengubah absensi kelas ini.');
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const actorName =
+      currentMember?.displayName || user?.displayName || user?.email || 'Guru';
+    const sessionWithYear: ClassAttendanceSession = {
+      ...session,
+      id: session.id || buildAttendanceSessionId(session.semester, session.rombel, session.date),
+      academicYear: session.academicYear || workspace.school.academicYear || '2025/2026',
+    };
+
+    try {
+      let savedSession = sessionWithYear;
+      if (user && isEmailVerified && targetSchoolId) {
+        savedSession = await saveCloudAttendanceSession(targetSchoolId, sessionWithYear, {
+          origin: 'online',
+          actorName,
+          actorRole: resolveAttendanceAuditActorRole(accessCtx, 'class', session.rombel),
+          baseUpdatedAt: meta?.baseUpdatedAt,
+        });
+      }
+      setWorkspace((prev) => {
+        const next: RaporWorkspaceState = {
+          ...prev,
+          attendanceLogs: {
+            ...prev.attendanceLogs,
+            [savedSession.id]: savedSession,
+          },
+        };
+        persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+        return next;
+      });
+    } catch (err) {
+      if (user && targetSchoolId && isLikelyNetworkOfflineError(err)) {
+        const queueItem: OfflineAttendanceQueueItem = {
+          queueId: `class_${sessionWithYear.id}`,
+          kind: 'class',
+          action: 'save',
+          schoolId: targetSchoolId,
+          sessionId: sessionWithYear.id,
+          rombel: sessionWithYear.rombel,
+          date: sessionWithYear.date,
+          semester: sessionWithYear.semester,
+          academicYear: sessionWithYear.academicYear || '2025/2026',
+          records: sessionWithYear.records,
+          actorUid: user.uid,
+          actorName,
+          baseUpdatedAt: meta?.baseUpdatedAt,
+          queuedAt: new Date().toISOString(),
+          status: 'pending_sync',
+        };
+        setOfflineQueue((prev) => {
+          const next = upsertOfflineQueueItem(prev, queueItem);
+          saveOfflineAttendanceQueue(targetSchoolId, user.uid, next);
+          return next;
+        });
+        setWorkspace((prev) => ({
+          ...prev,
+          attendanceLogs: {
+            ...prev.attendanceLogs,
+            [sessionWithYear.id]: sessionWithYear,
+          },
+        }));
+        return { savedOffline: true };
+      }
+      throw err;
+    }
+  };
+
+  const handleDeleteAttendanceSession = async (
+    sessionId: string,
+    meta?: { rombel: RombelId; semester: Semester; academicYear: string; date: string },
+  ) => {
+    const existing = workspace.attendanceLogs[sessionId];
+    const targetRombel = meta?.rombel || existing?.rombel || '';
+    if (!verifiedAdmin && (!targetRombel || !canEditClassAttendance(accessCtx, targetRombel))) {
+      throw new Error('Anda tidak memiliki izin menghapus catatan absensi kelas ini.');
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const actorName =
+      currentMember?.displayName || user?.displayName || user?.email || 'Guru';
+    if (user && isEmailVerified && targetSchoolId) {
+      await deleteCloudAttendanceSession(targetSchoolId, sessionId, {
+        rombel: targetRombel || undefined,
+        semester: meta?.semester || existing?.semester,
+        academicYear: meta?.academicYear || existing?.academicYear || workspace.school.academicYear,
+        date: meta?.date || existing?.date,
+        actorName,
+        actorRole: resolveAttendanceAuditActorRole(accessCtx, 'class', targetRombel),
+      });
+    }
+    setWorkspace((prev) => {
+      const nextLogs = { ...prev.attendanceLogs };
+      delete nextLogs[sessionId];
+      const next: RaporWorkspaceState = {
+        ...prev,
+        attendanceLogs: nextLogs,
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+      return next;
+    });
+  };
+
+  const handleSaveSchedule = async (
+    schedule: Omit<TeachingSchedule, 'id'> & { id?: string },
+  ) => {
+    if (!verifiedAdmin) {
+      throw new Error('Hanya Admin Sekolah yang dapat mengelola jadwal mengajar.');
+    }
+    const subjectNameById = new Map(
+      workspace.subjects.map((s) => [s.id, s.shortName || s.name || s.code]),
+    );
+    const conflict = findScheduleTimeConflict(
+      workspace.schedules,
+      {
+        id: schedule.id,
+        rombel: schedule.rombel,
+        subjectId: schedule.subjectId,
+        teacherUid: schedule.teacherUid,
+        dayOfWeek: schedule.dayOfWeek,
+        startTime: schedule.startTime,
+        endTime: schedule.endTime,
+        semester: schedule.semester,
+        academicYear: schedule.academicYear,
+        isActive: schedule.isActive,
+      },
+      { subjectNameById },
+    );
+    if (conflict?.blocking) {
+      throw new Error(conflict.message);
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const saved = await saveCloudSchedule(targetSchoolId, schedule);
+    setWorkspace((prev) => ({
+      ...prev,
+      schedules: {
+        ...prev.schedules,
+        [saved.id]: saved,
+      },
+    }));
+  };
+
+  const handleDeleteSchedule = async (scheduleId: string) => {
+    if (!verifiedAdmin) {
+      throw new Error('Hanya Admin Sekolah yang dapat menghapus jadwal mengajar.');
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    await deleteCloudSchedule(targetSchoolId, scheduleId);
+    setWorkspace((prev) => {
+      const nextSchedules = { ...prev.schedules };
+      delete nextSchedules[scheduleId];
+      return {
+        ...prev,
+        schedules: nextSchedules,
+      };
+    });
+  };
+
+  const handleSaveSubjectAttendanceSession = async (
+    session: Omit<SubjectAttendanceSession, 'dayOfWeek'> & {
+      dayOfWeek?: SubjectAttendanceSession['dayOfWeek'];
+    },
+    meta?: { baseUpdatedAt?: string },
+  ): Promise<{ savedOffline?: boolean } | void> => {
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const scheduleObj = workspace.schedules[session.scheduleId] || null;
+    const existingSession =
+      workspace.subjectAttendanceSessions[session.id] ||
+      Object.values(workspace.subjectAttendanceSessions).find(
+        (s) => s.scheduleId === session.scheduleId && s.date === session.date,
+      ) ||
+      null;
+
+    const editCheck = canEditSubjectAttendanceSession(accessCtx, {
+      rombel: session.rombel,
+      subjectId: session.subjectId,
+      schedule: scheduleObj,
+      date: session.date,
+      semester: session.semester,
+      academicYear: session.academicYear,
+      existingSession,
+    });
+    if (!editCheck.allowed) {
+      throw new Error(editCheck.reason || 'Anda tidak memiliki izin mengisi sesi absensi mapel ini.');
+    }
+
+    const sessionId =
+      session.id ||
+      buildSubjectAttendanceSessionId({
+        semester: session.semester,
+        rombel: session.rombel,
+        subjectId: session.subjectId,
+        scheduleId: session.scheduleId,
+        date: session.date,
+        academicYear: session.academicYear,
+      });
+    const actorName =
+      currentMember?.displayName || user?.displayName || user?.email || 'Guru';
+
+    try {
+      const saved = await saveCloudSubjectAttendanceSession(
+        targetSchoolId,
+        {
+          ...session,
+          id: sessionId,
+        },
+        {
+          origin: 'online',
+          actorName,
+          actorRole: resolveAttendanceAuditActorRole(accessCtx, 'subject', session.rombel),
+          baseUpdatedAt: meta?.baseUpdatedAt,
+          isAdmin: verifiedAdmin,
+        },
+      );
+      setWorkspace((prev) => ({
+        ...prev,
+        subjectAttendanceSessions: {
+          ...prev.subjectAttendanceSessions,
+          [saved.id]: saved,
+        },
+      }));
+    } catch (err) {
+      if (user && targetSchoolId && isLikelyNetworkOfflineError(err)) {
+        const queueItem: OfflineAttendanceQueueItem = {
+          queueId: `subject_${sessionId}`,
+          kind: 'subject',
+          action: 'save',
+          schoolId: targetSchoolId,
+          sessionId,
+          rombel: session.rombel,
+          subjectId: session.subjectId,
+          scheduleId: session.scheduleId,
+          date: session.date,
+          semester: session.semester,
+          academicYear: session.academicYear,
+          records: session.records,
+          sessionStatus: session.status,
+          startTime: session.startTime,
+          endTime: session.endTime,
+          actorUid: user.uid,
+          actorName,
+          baseUpdatedAt: meta?.baseUpdatedAt,
+          queuedAt: new Date().toISOString(),
+          status: 'pending_sync',
+        };
+        setOfflineQueue((prev) => {
+          const next = upsertOfflineQueueItem(prev, queueItem);
+          saveOfflineAttendanceQueue(targetSchoolId, user.uid, next);
+          return next;
+        });
+        return { savedOffline: true };
+      }
+      throw err;
+    }
+  };
+
+  const handleSetSubjectAttendanceLock = async (
+    session: SubjectAttendanceSession,
+    locked: boolean,
+  ) => {
+    if (!verifiedAdmin) {
+      throw new Error('Hanya Admin Sekolah yang dapat mengunci atau membuka kunci sesi absensi.');
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const actorName =
+      currentMember?.displayName || user?.displayName || user?.email || 'Admin';
+    const updatedSession = await setCloudSubjectAttendanceLock(
+      targetSchoolId,
+      session,
+      locked,
+      actorName,
+    );
+    setWorkspace((prev) => ({
+      ...prev,
+      subjectAttendanceSessions: {
+        ...prev.subjectAttendanceSessions,
+        [session.id]: updatedSession,
+      },
+    }));
+  };
+
+  const handleDeleteSubjectAttendanceSession = async (session: SubjectAttendanceSession) => {
+    if (!verifiedAdmin) {
+      throw new Error('Hanya Admin Sekolah yang dapat menghapus sesi absensi mata pelajaran.');
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const actorName =
+      currentMember?.displayName || user?.displayName || user?.email || 'Admin';
+    await deleteCloudSubjectAttendanceSession(targetSchoolId, session, actorName);
+    setWorkspace((prev) => {
+      const nextSessions = { ...prev.subjectAttendanceSessions };
+      delete nextSessions[session.id];
+      return {
+        ...prev,
+        subjectAttendanceSessions: nextSessions,
+      };
+    });
+  };
+
+  const handleLoadAuditLogs = async () => {
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    if (!user || !isEmailVerified || !targetSchoolId) return;
+    const logs = await listCloudAttendanceAuditLogs(targetSchoolId, {
+      isAdmin: verifiedAdmin,
+      homeroomRombels: getHomeroomRombelsForUser(accessCtx),
+    });
+    setWorkspace((prev) => ({
+      ...prev,
+      attendanceAuditLogs: logs,
+    }));
+  };
+
+  const handleSyncOfflineQueue = useCallback(
+    async (forceOverwriteQueueId?: string) => {
+      const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+      if (!user || !isEmailVerified || !targetSchoolId || offlineSyncInFlightRef.current) return;
+      offlineSyncInFlightRef.current = true;
+      setIsSyncingOffline(true);
+      try {
+        const actorName =
+          currentMember?.displayName || user.displayName || user.email || 'Guru';
+        const summary = await processOfflineAttendanceQueue({
+          schoolId: targetSchoolId,
+          actorUid: user.uid,
+          actorName,
+          accessCtx,
+          forceOverwriteQueueId,
+        });
+        setOfflineQueue(summary.remainingQueue);
+        if (
+          summary.syncedClassSessions.length > 0 ||
+          summary.syncedSubjectSessions.length > 0
+        ) {
+          setWorkspace((prev) => {
+            const nextAttendance = { ...prev.attendanceLogs };
+            for (const s of summary.syncedClassSessions) nextAttendance[s.id] = s;
+            const nextSubjectSessions = { ...prev.subjectAttendanceSessions };
+            for (const s of summary.syncedSubjectSessions) nextSubjectSessions[s.id] = s;
+            return {
+              ...prev,
+              attendanceLogs: nextAttendance,
+              subjectAttendanceSessions: nextSubjectSessions,
+            };
+          });
+        }
+        if (summary.syncedCount > 0) {
+          notifySuccess(
+            `${summary.syncedCount} draf absensi offline berhasil disinkronkan ke server.`,
+          );
+        }
+        if (summary.conflictCount > 0) {
+          notifyWarning(
+            `${summary.conflictCount} draf absensi mengalami konflik versi. Tinjau di halaman Kelas.`,
+          );
+        }
+        if (summary.rejectedCount > 0) {
+          notifyError(
+            `${summary.rejectedCount} draf absensi ditolak server karena hak akses/jadwal berubah.`,
+          );
+        }
+      } catch (err) {
+        notifyError(`Gagal menyinkronkan antrean offline: ${formatCloudErrorMessage(err)}`);
+      } finally {
+        offlineSyncInFlightRef.current = false;
+        setIsSyncingOffline(false);
+      }
+    },
+    [activeSchoolId, user, isEmailVerified, currentMember, accessCtx],
+  );
+
+  const handleDiscardOfflineItem = (queueId: string) => {
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    if (!user?.uid) return;
+    setOfflineQueue((prev) => {
+      const next = removeOfflineQueueItem(prev, queueId);
+      saveOfflineAttendanceQueue(targetSchoolId, user.uid, next);
+      return next;
+    });
+    notifyNotice('Draf absensi offline telah dibuang.');
+  };
+
+  useEffect(() => {
+    if (
+      !isOnline ||
+      !cloudSyncedReady ||
+      !user ||
+      !isEmailVerified ||
+      offlineSyncInFlightRef.current
+    ) {
+      return;
+    }
+    const hasPending = offlineQueue.some((item) => item.status === 'pending_sync');
+    if (hasPending) {
+      void handleSyncOfflineQueue();
+    }
+  }, [isOnline, cloudSyncedReady, user, isEmailVerified, offlineQueue, handleSyncOfflineQueue]);
 
   const handleResetDemo = () => {
     if (!verifiedAdmin) return;
@@ -1280,10 +2041,13 @@ function AppShell() {
     { id: 'analytics', label: 'Analisis Nilai' },
     { id: 'subjects', label: 'Atur Mapel' },
     { id: 'rapor', label: 'Rapor PDF' },
+    ...(verifiedAdmin || canOpenClasses
+      ? [{ id: 'classes' as const, label: 'Kelas' }]
+      : []),
     ...(verifiedAdmin
       ? [
-          { id: 'dapodik' as const, label: 'Data Pokok' },
           { id: 'students' as const, label: 'Siswa' },
+          { id: 'dapodik' as const, label: 'Data Pokok' },
           { id: 'settings' as const, label: 'Pengaturan' },
           { id: 'teachers' as const, label: 'Kelola Guru' },
           { id: 'admin' as const, label: 'Panel Admin' },
@@ -1329,6 +2093,9 @@ function AppShell() {
     if (isAdminOnlyTab(targetTab) && !verifiedAdmin) {
       return;
     }
+    if (targetTab === 'classes' && !verifiedAdmin && !canOpenClasses) {
+      return;
+    }
     setActiveTab(targetTab);
     setIsMobileMenuOpen(false);
   };
@@ -1337,36 +2104,60 @@ function AppShell() {
     navigateTab(targetTab);
   };
 
-  if (authGateState === 'loading') {
-    return <LoginLoadingScreen />;
-  }
-
-  if (authGateState === 'login' || authGateState === 'verify-email') {
-    return (
-      <>
-        <LoginPage
-          modeGate={authGateState}
-          pendingEmail={user?.email}
-          isAuthenticating={isAuthenticating}
-          onEmailSignIn={handleEmailSignIn}
-          onEmailSignUp={handleEmailSignUp}
-          onPasswordReset={handlePasswordReset}
-          onGoogleSignIn={handleGoogleSignInForLogin}
-          onResendVerification={handleResendVerification}
-          onCheckVerification={handleCheckVerification}
-          onSignOutPending={handleSignOutOnly}
-        />
-        <TeacherAssistantChat context={assistantContext} />
-      </>
-    );
-  }
+  const authViewKey =
+    authGateState === 'loading'
+      ? 'gate-loading'
+      : authGateState === 'authenticated'
+        ? 'gate-authenticated'
+        : 'gate-login';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <AnimatePresence mode="wait" initial={false}>
+      {authGateState === 'loading' ? (
+        <motion.div
+          key={authViewKey}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, ease: EASE_SMOOTH }}
+        >
+          <LoginLoadingScreen />
+        </motion.div>
+      ) : authGateState === 'login' || authGateState === 'verify-email' ? (
+        <motion.div
+          key={authViewKey}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+        >
+          <LoginPage
+            modeGate={authGateState}
+            pendingEmail={user?.email}
+            isAuthenticating={isAuthenticating}
+            onEmailSignIn={handleEmailSignIn}
+            onEmailSignUp={handleEmailSignUp}
+            onPasswordReset={handlePasswordReset}
+            onGoogleSignIn={handleGoogleSignInForLogin}
+            onResendVerification={handleResendVerification}
+            onCheckVerification={handleCheckVerification}
+            onSignOutPending={handleSignOutOnly}
+          />
+          <TeacherAssistantChat context={assistantContext} />
+        </motion.div>
+      ) : (
+        <motion.div
+          key={authViewKey}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+          className="min-h-screen bg-slate-50 text-slate-900 flex flex-col"
+        >
       {/* Desktop 3-Zone Top Bar (lg+) with Hamburger Menu for Tablet & Mobile (<lg) */}
-      <header className="no-print sticky top-0 z-40 bg-white/85 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 xl:gap-6">
-          {/* Zone 1: Bespoke geometric crest + brand wordmark */}
+      <header className="no-print sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200/80">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 xl:gap-8">
+          {/* Zone 1: Minimal crest + brand wordmark */}
           <a
             href="#top"
             onClick={(e) => {
@@ -1376,12 +2167,12 @@ function AppShell() {
             }}
             className="group inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700"
           >
-            <span className="w-8 h-8 rounded-xl bg-sky-900 text-white inline-flex items-center justify-center shadow-xs ring-1 ring-sky-950/10 transition-transform duration-200 group-hover:scale-[1.03] shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-sky-900 text-white inline-flex items-center justify-center shrink-0">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
                 aria-hidden="true"
-                className="w-4 h-4"
+                className="w-3.5 h-3.5"
               >
                 <path
                   d="M4.5 6.25C4.5 5.28 5.28 4.5 6.25 4.5H11V19.5H6.25C5.28 19.5 4.5 18.72 4.5 17.75V6.25Z"
@@ -1403,20 +2194,15 @@ function AppShell() {
                 />
               </svg>
             </span>
-            <span className="flex flex-col leading-none">
-              <span className="font-display text-[15px] sm:text-base font-bold tracking-tight text-slate-900">
-                e-Rapor SD
-              </span>
-              <span className="block lg:hidden xl:block text-[10px] font-medium tracking-wide text-slate-500 mt-0.5">
-                Kurikulum Merdeka
-              </span>
+            <span className="font-display text-[15px] font-bold tracking-tight text-slate-900">
+              e-Rapor SD
             </span>
           </a>
 
-          {/* Zone 2: Floating segmented navigation rail (desktop lg+) */}
+          {/* Zone 2: Crisp underline navigation tabs (desktop lg+) */}
           <nav
             aria-label="Navigasi Utama"
-            className="hidden lg:flex items-center gap-0.5 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl overflow-x-auto max-w-full"
+            className="hidden lg:flex items-center h-full gap-1 xl:gap-2 overflow-x-auto no-scrollbar max-w-full"
           >
             {navTabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -1425,39 +2211,39 @@ function AppShell() {
                   key={tab.id}
                   type="button"
                   onClick={() => navigateTab(tab.id)}
-                  className={`relative px-2 xl:px-3.5 py-1.5 rounded-lg text-xs xl:text-[13px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
+                  className={`relative h-full px-2.5 xl:px-3.5 inline-flex items-center text-[13px] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-700 ${
                     isActive
-                      ? 'text-sky-950 font-semibold'
-                      : 'text-slate-600 hover:text-slate-900 font-medium'
+                      ? 'text-sky-900 font-semibold'
+                      : 'text-slate-500 hover:text-slate-900 font-medium'
                   }`}
                 >
+                  <span>{tab.label}</span>
                   {isActive && (
                     <motion.span
                       layoutId="desktop-nav-indicator"
                       transition={TAB_INDICATOR_SPRING}
-                      className="absolute inset-0 bg-white rounded-lg shadow-xs border border-slate-200/80"
+                      className="absolute inset-x-1 bottom-0 h-[2px] bg-sky-800 rounded-full"
                     />
                   )}
-                  <span className="relative z-10">{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Refined account control (desktop lg+) */}
+          {/* Zone 3: Minimal account trigger (desktop lg+) */}
           <div className="hidden lg:flex items-center shrink-0">
             <button
               type="button"
               onClick={handleGoogleAuth}
               disabled={isAuthenticating}
-              className={`inline-flex items-center gap-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 disabled:opacity-60 ${
+              className={`inline-flex items-center gap-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 disabled:opacity-60 ${
                 user
-                  ? 'pl-1.5 pr-3 py-1.5 text-slate-700 bg-slate-50/90 border border-slate-200/90 hover:bg-white hover:border-slate-300 hover:text-slate-900'
-                  : 'px-3.5 py-2 text-white bg-sky-800 hover:bg-sky-900 shadow-xs'
+                  ? 'pl-1.5 pr-2.5 py-1.5 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  : 'px-3.5 py-2 text-white bg-sky-800 hover:bg-sky-900'
               }`}
             >
               {user && (
-                <span className="w-6 h-6 rounded-lg bg-sky-900 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                <span className="w-6 h-6 rounded-md bg-sky-900 text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
                   {userInitials}
                 </span>
               )}
@@ -1474,13 +2260,24 @@ function AppShell() {
             aria-controls="mobile-hamburger-menu"
             data-testid="hamburger-menu-button"
             onClick={() => setIsMobileMenuOpen((prev) => !prev)}
-            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200/90 bg-slate-50/80 text-slate-700 hover:text-slate-900 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 shrink-0"
+            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-200/80 bg-white text-slate-700 hover:text-slate-900 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 shrink-0"
           >
-            {isMobileMenuOpen ? (
-              <X className="w-5 h-5" aria-hidden="true" />
-            ) : (
-              <Menu className="w-5 h-5" aria-hidden="true" />
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={isMobileMenuOpen ? 'close' : 'menu'}
+                initial={{ opacity: 0, rotate: -90, scale: 0.7 }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                exit={{ opacity: 0, rotate: 90, scale: 0.7 }}
+                transition={{ duration: 0.14, ease: EASE_SMOOTH }}
+                className="inline-flex items-center justify-center"
+              >
+                {isMobileMenuOpen ? (
+                  <X className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <Menu className="w-5 h-5" aria-hidden="true" />
+                )}
+              </motion.span>
+            </AnimatePresence>
           </button>
         </div>
 
@@ -1496,7 +2293,7 @@ function AppShell() {
                 transition={{ duration: 0.18, ease: EASE_SMOOTH }}
                 onClick={() => setIsMobileMenuOpen(false)}
                 aria-hidden="true"
-                className="lg:hidden fixed inset-x-0 top-14 sm:top-16 bottom-0 bg-slate-900/30 backdrop-blur-[1px] z-30"
+                className="lg:hidden fixed inset-x-0 top-14 bottom-0 bg-slate-900/25 backdrop-blur-[1px] z-30"
               />
               <motion.div
                 key="mobile-menu-panel"
@@ -1509,13 +2306,20 @@ function AppShell() {
                 className="lg:hidden absolute inset-x-0 top-full bg-white border-b border-slate-200 shadow-lg z-40"
               >
                 <div className="px-4 sm:px-6 py-3.5 space-y-3">
-                  <nav aria-label="Navigasi Mobile" className="flex flex-col gap-1">
-                    {navTabs.map((tab) => {
+                  <nav aria-label="Navigasi Mobile" className="flex flex-col gap-0.5">
+                    {navTabs.map((tab, idx) => {
                       const isActive = activeTab === tab.id;
                       return (
-                        <button
+                        <motion.button
                           key={tab.id}
                           type="button"
+                          initial={{ opacity: 0, x: -8 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{
+                            duration: 0.18,
+                            delay: idx * 0.02,
+                            ease: EASE_SMOOTH,
+                          }}
                           onClick={() => navigateTab(tab.id)}
                           className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-left text-sm flex items-center justify-between transition-colors ${
                             isActive
@@ -1527,12 +2331,59 @@ function AppShell() {
                           {isActive && (
                             <span className="text-xs font-medium text-sky-700">Aktif</span>
                           )}
-                        </button>
+                        </motion.button>
                       );
                     })}
                   </nav>
 
-                  <div className="pt-3 border-t border-slate-200">
+                  {verifiedAdmin && (
+                    <div className="pt-2.5 border-t border-slate-200/80 grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(activeTab === 'dapodik' ? 'gradebook' : 'dapodik');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`min-h-[40px] px-2 text-xs font-medium rounded-lg border transition-colors ${
+                          activeTab === 'dapodik'
+                            ? 'bg-sky-900 text-white border-sky-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Data Pokok
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(activeTab === 'teachers' ? 'gradebook' : 'teachers');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`min-h-[40px] px-2 text-xs font-medium rounded-lg border transition-colors ${
+                          activeTab === 'teachers'
+                            ? 'bg-sky-900 text-white border-sky-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Kelola Guru
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(activeTab === 'admin' ? 'gradebook' : 'admin');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`min-h-[40px] px-2 text-xs font-medium rounded-lg border transition-colors ${
+                          activeTab === 'admin'
+                            ? 'bg-sky-900 text-white border-sky-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Panel Admin
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-slate-200/80">
                     <button
                       type="button"
                       onClick={() => {
@@ -1552,119 +2403,104 @@ function AppShell() {
         </AnimatePresence>
       </header>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5 sm:space-y-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
         <motion.div
-          initial={{ opacity: 0, y: -6 }}
+          initial={{ opacity: 0, y: -4 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, ease: EASE_SMOOTH }}
-          className="no-print flex flex-col sm:flex-row sm:items-baseline justify-between gap-2.5"
+          transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+          data-testid={verifiedAdmin ? 'admin-mode-bar' : undefined}
+          className="no-print pb-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
         >
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-tight text-balance">
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight leading-snug text-balance">
               {workspace.school.schoolName}
             </h1>
-            <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] text-slate-500 leading-relaxed">
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span className="text-slate-500">Tahun Ajaran</span>
-                <span className="font-semibold text-slate-800 tabular-nums">
-                  {workspace.school.academicYear}
-                </span>
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 leading-relaxed">
+              <span className="tabular-nums whitespace-nowrap">
+                TA {workspace.school.academicYear} · Sem {selectedSemester}
               </span>
               <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span className="text-slate-500">Semester</span>
-                <span className="font-semibold text-slate-800 tabular-nums">
-                  {selectedSemester}
-                </span>
-              </span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="font-medium text-slate-700 tabular-nums whitespace-nowrap">
+              <span className="tabular-nums whitespace-nowrap">
                 {formatRombelRangeLabel(schoolRombels)}
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="tabular-nums whitespace-nowrap">
+                {workspace.students.length} siswa
               </span>
               {user && user.emailVerified && (
                 <>
-                  <span className="text-slate-300" aria-hidden="true">|</span>
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <span className="font-semibold text-sky-900 whitespace-nowrap">
-                      {verifiedAdmin
-                        ? 'Admin Sekolah'
-                        : visibleSubjects.length > 0
-                          ? `Guru (${visibleSubjects.length} Mapel)`
-                          : 'Guru · Belum Ada Mapel'}
-                    </span>
-                    {user.email && (
-                      <>
-                        <span className="text-slate-300" aria-hidden="true">·</span>
-                        <span className="text-slate-500 truncate max-w-[220px] sm:max-w-xs">
-                          {user.email}
-                        </span>
-                      </>
-                    )}
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className="font-medium text-sky-900 whitespace-nowrap">
+                    {verifiedAdmin
+                      ? `Admin (${schoolMembers.length} guru)`
+                      : visibleSubjects.length > 0
+                        ? `Guru · ${visibleSubjects.length} mapel`
+                        : 'Guru · Belum ada mapel'}
                   </span>
                 </>
               )}
             </p>
           </div>
-          {user && user.emailVerified && (
-            <button
-              type="button"
-              onClick={() => void handleManualCloudSync()}
-              disabled={isSyncingCloud}
-              className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-            >
-              {isSyncingCloud ? 'Menyinkronkan...' : 'Sinkronkan Cloud'}
-            </button>
-          )}
-        </motion.div>
 
-        <AnimatePresence initial={false}>
-          {verifiedAdmin && (
-            <motion.div
-              key="admin-mode-bar"
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2, ease: EASE_SMOOTH }}
-              data-testid="admin-mode-bar"
-              className="no-print bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 sm:py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs sm:text-[13px]"
-            >
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sky-950 leading-relaxed">
-                <span className="font-semibold">Mode Admin</span>
-                <span className="text-sky-700" aria-hidden="true">·</span>
-                <span className="text-slate-700">
-                  1 Sekolah ({workspace.school.schoolName}) · {workspace.students.length} Siswa · {schoolMembers.length} Akun Guru
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {verifiedAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(activeTab === 'dapodik' ? 'gradebook' : 'dapodik')}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === 'dapodik'
+                      ? 'bg-sky-900 text-white border-sky-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Data Pokok
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab(activeTab === 'teachers' ? 'gradebook' : 'teachers')}
-                  className={`flex-1 sm:flex-initial min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeTab === 'teachers'
-                      ? 'bg-sky-950 text-white'
-                      : 'text-sky-900 bg-white border border-sky-300 hover:bg-sky-50'
+                      ? 'bg-sky-900 text-white border-sky-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  {activeTab === 'teachers' ? 'Kembali ke Input Nilai' : 'Kelola Guru'}
+                  Kelola Guru
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab(activeTab === 'admin' ? 'gradebook' : 'admin')}
-                  className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap shrink-0"
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === 'admin'
+                      ? 'bg-sky-900 text-white border-sky-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
                 >
-                  {activeTab === 'admin' ? 'Kembali ke Input Nilai' : 'Panel Admin'}
+                  Panel Admin
                 </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              </>
+            )}
+            {user && user.emailVerified && (
+              <button
+                type="button"
+                onClick={() => void handleManualCloudSync()}
+                disabled={isSyncingCloud}
+                className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isSyncingCloud ? 'Menyinkronkan...' : 'Sinkronkan Cloud'}
+              </button>
+            )}
+          </div>
+        </motion.div>
 
-        <motion.div
-          key={activeTab}
-          variants={pageVariants}
-          initial="initial"
-          animate="animate"
-        >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={activeTab}
+            variants={pageVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
             {activeTab === 'gradebook' && (
               <GradebookSheet
                 students={workspace.students}
@@ -1728,6 +2564,13 @@ function AppShell() {
                 currentMember={isSignedIn ? currentMember : null}
                 currentUserUid={user?.uid}
                 teacherName={currentMember?.displayName || user?.displayName || user?.email}
+                schedules={workspace.schedules}
+                schoolMembers={schoolMembers}
+                adminUsers={adminUsers}
+                defaultSemester={selectedSemester}
+                academicYear={workspace.school.academicYear}
+                onSaveSchedule={handleSaveSchedule}
+                onDeleteSchedule={handleDeleteSchedule}
                 onBackToGradebook={() => navigateTab('gradebook')}
                 onSaveSubjects={handleSaveSubjects}
               />
@@ -1748,30 +2591,9 @@ function AppShell() {
                 onSelectStudent={setSelectedStudentId}
                 onChangeSemester={setSelectedSemester}
                 onUpdateNote={handleUpdateNote}
-              />
-            )}
-
-            {activeTab === 'dapodik' && verifiedAdmin && user && (
-              <DapodikHub
-                schoolId={activeSchoolId || SINGLE_SCHOOL_ID}
-                school={workspace.school}
-                config={workspace.config}
-                students={workspace.students}
-                subjects={workspace.subjects}
-                grades={workspace.grades}
-                selectedSemester={selectedSemester}
-                userName={currentMember?.displayName || user.displayName || user.email || 'Admin'}
-                userEmail={user.email || ''}
                 isAdmin={verifiedAdmin}
-                isSyncingCloud={isSyncingCloud}
-                onSyncCloud={handleManualCloudSync}
-                onSaveSchoolProfile={async (patch) => {
-                  await handleSaveSettings(
-                    { ...workspace.school, ...patch },
-                    workspace.config,
-                  );
-                }}
-                onUpdateStudent={handleUpdateStudent}
+                onSaveSchool={handleSaveSchoolClasses}
+                onOpenClasses={() => navigateTab('classes')}
               />
             )}
 
@@ -1796,6 +2618,47 @@ function AppShell() {
               />
             )}
 
+            {activeTab === 'classes' && user && (verifiedAdmin || canOpenClasses) && (
+              <ClassesView
+                students={workspace.students}
+                subjects={workspace.subjects}
+                grades={workspace.grades}
+                config={workspace.config}
+                school={workspace.school}
+                selectedRombel={selectedRombel}
+                selectedSemester={selectedSemester}
+                attendanceLogs={workspace.attendanceLogs}
+                schedules={workspace.schedules}
+                subjectAttendanceSessions={workspace.subjectAttendanceSessions}
+                attendanceAuditLogs={workspace.attendanceAuditLogs}
+                offlineQueue={offlineQueue}
+                isOnline={isOnline}
+                isSyncingOffline={isSyncingOffline}
+                schoolMembers={schoolMembers}
+                adminUsers={adminUsers}
+                currentUserUid={user.uid}
+                currentMember={currentMember}
+                onChangeRombel={handleChangeRombel}
+                onChangeSemester={setSelectedSemester}
+                onSaveSchool={handleSaveSchoolClasses}
+                onSaveClassSettingsOverride={handleSaveClassSettingsOverride}
+                onSaveAttendanceSession={handleSaveAttendanceSession}
+                onDeleteAttendanceSession={handleDeleteAttendanceSession}
+                onSaveSchedule={handleSaveSchedule}
+                onDeleteSchedule={handleDeleteSchedule}
+                onSaveSubjectAttendanceSession={handleSaveSubjectAttendanceSession}
+                onSetSubjectAttendanceLock={handleSetSubjectAttendanceLock}
+                onDeleteSubjectAttendanceSession={handleDeleteSubjectAttendanceSession}
+                onLoadAuditLogs={handleLoadAuditLogs}
+                onSyncOfflineQueue={() => handleSyncOfflineQueue()}
+                onForceOverwriteOfflineItem={(queueId) => handleSyncOfflineQueue(queueId)}
+                onDiscardOfflineItem={handleDiscardOfflineItem}
+                onApplyAttendanceToGrades={handleSaveGradesBatch}
+                onNavigateTab={(tab) => navigateTab(tab)}
+                isAdmin={verifiedAdmin}
+              />
+            )}
+
             {activeTab === 'settings' && verifiedAdmin && user && (
               <SettingsView
                 students={workspace.students}
@@ -1803,8 +2666,6 @@ function AppShell() {
                 visibleSubjects={visibleSubjects}
                 config={workspace.config}
                 school={workspace.school}
-                selectedRombel={selectedRombel}
-                onChangeRombel={handleChangeRombel}
                 onSaveSettings={handleSaveSettings}
                 onOpenSubjectModal={() => navigateTab('subjects')}
                 onResetDemoData={handleResetDemo}
@@ -1823,6 +2684,7 @@ function AppShell() {
               <TeacherManagementView
                 currentUserEmail={user.email || ''}
                 schoolName={workspace.school.schoolName}
+                school={workspace.school}
                 schoolRombels={schoolRombels}
                 isRefreshingMembers={isRefreshingMembers}
                 schoolMembers={schoolMembers}
@@ -1842,6 +2704,7 @@ function AppShell() {
                 currentUserUid={user.uid}
                 currentUserEmail={user.email || ''}
                 schoolName={workspace.school.schoolName}
+                school={workspace.school}
                 students={workspace.students}
                 subjects={workspace.subjects}
                 grades={workspace.grades}
@@ -1863,13 +2726,45 @@ function AppShell() {
                 onRemoveAdminUser={handleRemoveAdminUser}
               />
             )}
-        </motion.div>
+
+            {activeTab === 'dapodik' && verifiedAdmin && user && (
+              <DapodikHub
+                schoolId={activeSchoolId || SINGLE_SCHOOL_ID}
+                school={workspace.school}
+                config={workspace.config}
+                students={workspace.students}
+                subjects={workspace.subjects}
+                grades={workspace.grades}
+                schedules={Object.values(workspace.schedules || {})}
+                schoolMembers={schoolMembers}
+                selectedSemester={selectedSemester}
+                userName={currentMember?.displayName || user.displayName || user.email || 'Admin'}
+                userEmail={user.email || ''}
+                isAdmin={verifiedAdmin}
+                isSyncingCloud={isSyncingCloud}
+                onSyncCloud={() => handleManualCloudSync()}
+                onSaveSchoolProfile={async (patch) => {
+                  const syncedSchool = syncHomeroomTeachersAndClassProfiles({
+                    ...workspaceRef.current.school,
+                    ...patch,
+                  });
+                  await handleSaveSettings(syncedSchool, workspaceRef.current.config);
+                }}
+                onUpdateStudent={handleUpdateStudent}
+                onBatchUpdateStudents={handleBatchUpdateStudents}
+                onImportStudents={handleImportStudentsBatch}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </main>
       <TeacherAssistantChat
         context={assistantContext}
         onNavigateTab={handleAssistantNavigateTab}
       />
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 

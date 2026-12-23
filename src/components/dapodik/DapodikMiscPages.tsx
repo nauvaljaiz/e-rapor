@@ -22,7 +22,16 @@ import type { SchoolProfile } from '../../types/rapor';
 import type { DapodikSettings, DapodikState } from '../../types/dapodik';
 import { downloadTextFile } from '../../utils/dapodikEngine';
 import { downloadStudentsXlsxTemplate } from '../../utils/xlsxImport';
-import { DapodikFormField, DAPODIK_INPUT_CLS } from './DapodikFormField';
+import { DapodikFormField, DAPODIK_INPUT_CLS, DAPODIK_SELECT_CLS } from './DapodikFormField';
+import {
+  DAPODIK_BTN_DANGER,
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_BTN_SUBTLE,
+  DAPODIK_CARD_CLS,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+} from './DapodikPageHeader';
 
 /* ── Pusat Unduhan ── */
 export const DapodikUnduhanPage: React.FC<{
@@ -56,7 +65,7 @@ export const DapodikUnduhanPage: React.FC<{
             '3. Pastikan NIK setiap GTK aktif & Peserta Didik aktif tepat 16 digit.',
             '4. Lengkapi Status Hidup Ayah & Ibu pada Peserta Didik (pembaruan v2027).',
             '5. Periksa kondisi bangunan & ruang kelas pada menu Sarpras.',
-            '6. Jalankan Sinkronisasi setelah jumlah Invalid = 0.',
+            '6. Periksa hasil validasi internal sebelum ekspor paket kesiapan Dapodik.',
           ].join('\r\n'),
         );
         onNotify('Checklist Validasi berhasil diunduh.');
@@ -92,20 +101,14 @@ export const DapodikUnduhanPage: React.FC<{
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-          <Download className="w-5 h-5" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Pusat Unduhan</h2>
-          <p className="text-xs text-slate-500">
-            Template, checklist validasi, backup JSON, tautan regulasi, & changelog v2027
-          </p>
-        </div>
-      </div>
+      <DapodikPageHeader
+        title="Pusat Unduhan"
+        description="Template, checklist validasi, backup JSON, tautan regulasi, & changelog v2027"
+        icon={Download}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <FileText className="w-4 h-4 text-sky-700" /> Unduhan & Template
           </h3>
@@ -118,13 +121,9 @@ export const DapodikUnduhanPage: React.FC<{
                 <div>
                   <div className="text-xs font-bold text-slate-900">{it.title}</div>
                   <div className="text-[11px] text-slate-500">{it.desc}</div>
-                  <div className="text-[10px] font-semibold text-slate-400 mt-1">{it.meta}</div>
+                  <div className="text-[10px] font-medium text-slate-400 mt-1">{it.meta}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={it.action}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shrink-0 cursor-pointer"
-                >
+                <button type="button" onClick={it.action} className={DAPODIK_BTN_PRIMARY}>
                   <Download className="w-3.5 h-3.5" /> Unduh
                 </button>
               </div>
@@ -133,7 +132,7 @@ export const DapodikUnduhanPage: React.FC<{
         </div>
 
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
+          <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Scale className="w-4 h-4 text-sky-700" /> Tautan Regulasi Resmi
             </h3>
@@ -151,7 +150,7 @@ export const DapodikUnduhanPage: React.FC<{
                     href={it.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold hover:bg-sky-100 shrink-0"
+                    className={DAPODIK_BTN_SUBTLE}
                   >
                     Buka
                   </a>
@@ -160,9 +159,9 @@ export const DapodikUnduhanPage: React.FC<{
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-2">
+          <div className={`${DAPODIK_CARD_CLS} p-5 space-y-2`}>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-500" /> Ringkasan Perubahan (
+              <Sparkles className="w-4 h-4 text-amber-600" /> Ringkasan Perubahan (
               {DAPODIK_CHANGELOG[0].version})
             </h3>
             <ul className="space-y-1.5 text-xs text-slate-600 list-disc pl-5">
@@ -198,43 +197,44 @@ export const DapodikProfilPage: React.FC<{
 
   return (
     <div className="space-y-4 max-w-4xl">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="h-24 bg-gradient-to-r from-slate-900 via-slate-800 to-sky-900" />
-        <div className="px-6 pb-6 -mt-12 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="flex items-end gap-4">
-            <img
-              src="/images/dapodik/pengguna/nophoto.jpg"
-              alt={userName}
-              className="w-24 h-24 rounded-2xl object-cover border-4 border-white shadow-md"
-            />
-            <div className="pb-1">
-              <h2 className="text-xl font-bold text-slate-900">{userName}</h2>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-900 border border-sky-200 mt-1">
-                <Shield className="w-3.5 h-3.5 text-sky-700" />
-                {isAdmin ? 'Admin Sekolah / Operator' : 'Guru / PTK'}
-              </span>
+      <div className={`${DAPODIK_CARD_CLS} p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
+        <div className="flex items-center gap-4">
+          <img
+            src="/images/dapodik/pengguna/nophoto.jpg"
+            alt={userName}
+            className="w-16 h-16 rounded-xl object-cover border border-slate-200"
+          />
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">{userName}</h2>
+            <div className="mt-1">
+              <DapodikStatusBadge tone="sky">
+                <span className="inline-flex items-center gap-1">
+                  <Shield className="w-3 h-3 text-sky-700" />
+                  {isAdmin ? 'Admin Sekolah / Operator' : 'Guru / PTK'}
+                </span>
+              </DapodikStatusBadge>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-slate-500" />
-            <select
-              value={activePreview?.id || ''}
-              onChange={(e) => onSelectPreviewRole(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800"
-              aria-label="Pilih label peran tampilan"
-            >
-              {state.roles.map((r) => (
-                <option key={r.id} value={r.id}>
-                  Label Peran: {r.peran_id_str}
-                </option>
-              ))}
-            </select>
-          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Users className="w-4 h-4 text-slate-500" />
+          <select
+            value={activePreview?.id || ''}
+            onChange={(e) => onSelectPreviewRole(e.target.value)}
+            className={`${DAPODIK_SELECT_CLS} w-auto`}
+            aria-label="Pilih label peran tampilan"
+          >
+            {state.roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                Label Peran: {r.peran_id_str}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <User className="w-4 h-4 text-sky-700" /> Informasi Akun
           </h3>
@@ -251,14 +251,14 @@ export const DapodikProfilPage: React.FC<{
             </div>
             <div className="flex justify-between py-2">
               <span className="text-slate-500">Peran Aktif</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+              <DapodikStatusBadge tone="emerald">
                 {activePreview?.peran_id_str || 'Operator Sekolah'}
-              </span>
+              </DapodikStatusBadge>
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Building2 className="w-4 h-4 text-sky-700" /> Satuan Pendidikan
           </h3>
@@ -331,20 +331,14 @@ export const DapodikPengaturanPage: React.FC<{
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-          <Settings className="w-5 h-5" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Pengaturan Modul Dapodik</h2>
-          <p className="text-xs text-slate-500">
-            Kebijakan kunci fitur, backup/restore JSON, gambar kop sekolah, dan web service lokal
-          </p>
-        </div>
-      </div>
+      <DapodikPageHeader
+        title="Pengaturan Modul Dapodik"
+        description="Kebijakan kunci fitur, backup/restore JSON, gambar kop sekolah, dan web service lokal"
+        icon={Settings}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-4">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-4`}>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Lock className="w-4 h-4 text-amber-600" /> Kebijakan & Fitur Aplikasi
           </h3>
@@ -362,16 +356,12 @@ export const DapodikPengaturanPage: React.FC<{
               type="checkbox"
               checked={s.lockTanahBangunan}
               onChange={(e) => onUpdateSettings({ lockTanahBangunan: e.target.checked })}
-              className="mt-1 w-4 h-4 rounded text-slate-900"
+              className="mt-1 w-4 h-4 rounded accent-sky-800"
             />
           </label>
 
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onLoadSampleData}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-xs font-bold hover:bg-sky-100 cursor-pointer"
-            >
+            <button type="button" onClick={onLoadSampleData} className={DAPODIK_BTN_SUBTLE}>
               <Database className="w-3.5 h-3.5" /> Muat Contoh Data Dapodik
             </button>
             <button
@@ -383,14 +373,14 @@ export const DapodikPengaturanPage: React.FC<{
                   'application/json;charset=utf-8;',
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold hover:bg-emerald-100 cursor-pointer"
+              className={DAPODIK_BTN_SECONDARY}
             >
               <Download className="w-3.5 h-3.5" /> Ekspor Backup JSON
             </button>
             <button
               type="button"
               onClick={() => backupInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold hover:bg-slate-200 cursor-pointer"
+              className={DAPODIK_BTN_SECONDARY}
             >
               <Upload className="w-3.5 h-3.5" /> Pulihkan JSON
             </button>
@@ -404,47 +394,49 @@ export const DapodikPengaturanPage: React.FC<{
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              onClick={onResetDapodikData}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
-            >
+            <button type="button" onClick={onResetDapodikData} className={DAPODIK_BTN_DANGER}>
               <RotateCcw className="w-3.5 h-3.5" /> Kosongkan Data Dapodik
             </button>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3.5">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3.5`}>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Server className="w-4 h-4 text-sky-700" /> Web Service Lokal & Konfigurasi
+            <Server className="w-4 h-4 text-sky-700" /> Integrasi Lanjutan & Keamanan
           </h3>
-          <DapodikFormField label="Mode Koneksi Referensi">
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
+            Aplikasi ini <strong>tidak pernah meminta atau menyimpan kata sandi akun operator Dapodik</strong>. Proses kirim resmi tetap dilakukan melalui aplikasi Dapodik resmi Kemendikdasmen.
+          </div>
+          <DapodikFormField label="Mode Penyimpanan">
             <select
-              className={DAPODIK_INPUT_CLS}
+              className={DAPODIK_SELECT_CLS}
               value={s.mode}
               onChange={(e) => onUpdateSettings({ mode: e.target.value as 'demo' | 'cloud' })}
             >
-              <option value="cloud">Terintegrasi e-Rapor Cloud + Penyimpanan Lokal</option>
-              <option value="demo">Mode Demo Standalone (localStorage)</option>
+              <option value="cloud">Terintegrasi e-Rapor Cloud + Cache Lokal</option>
+              <option value="demo">Mode Demo Lokal (localStorage)</option>
             </select>
           </DapodikFormField>
-          <DapodikFormField label="URL Proxy Dev" hint="Opsional untuk pengujian lokal localhost:5774">
+          <DapodikFormField label="URL Proxy Lokal (Opsional / Lanjutan)" hint="Biarkan kosong jika tidak menjalankan bridge lokal">
             <input
               className={DAPODIK_INPUT_CLS}
+              placeholder="Kosongkan secara default"
               value={s.proxyUrl}
               onChange={(e) => onUpdateSettings({ proxyUrl: e.target.value })}
             />
           </DapodikFormField>
-          <DapodikFormField label="Token Web Service Lokal">
+          <DapodikFormField label="Token Web Service Lokal (Opsional / Lanjutan)" hint="Hanya untuk pengujian mesin lokal — bukan kata sandi Dapodik">
             <input
+              type="password"
               className={DAPODIK_INPUT_CLS}
+              placeholder="Biarkan kosong jika tidak digunakan"
               value={s.webServiceToken}
               onChange={(e) => onUpdateSettings({ webServiceToken: e.target.value })}
             />
           </DapodikFormField>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3">
+        <div className={`lg:col-span-2 ${DAPODIK_CARD_CLS} p-5 space-y-3`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Image className="w-4 h-4 text-sky-700" /> Gambar Kop Sekolah
@@ -453,7 +445,7 @@ export const DapodikPengaturanPage: React.FC<{
               <button
                 type="button"
                 onClick={() => kopInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                className={DAPODIK_BTN_PRIMARY}
               >
                 <Upload className="w-3.5 h-3.5" /> Unggah Kop Custom
               </button>
@@ -461,7 +453,7 @@ export const DapodikPengaturanPage: React.FC<{
                 <button
                   type="button"
                   onClick={() => onUpdateSettings({ customKopDataUrl: undefined })}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+                  className={DAPODIK_BTN_SECONDARY}
                 >
                   Reset ke Contoh
                 </button>
@@ -493,36 +485,34 @@ export const DapodikPengaturanPage: React.FC<{
 
 /* ── Tentang & Changelog ── */
 export const DapodikTentangPage: React.FC<{ state: DapodikState }> = ({ state }) => (
-  <div className="space-y-5">
-    <div className="rounded-2xl p-6 text-white shadow-sm flex items-center gap-5 bg-gradient-to-br from-slate-900 to-slate-800">
-      <div className="bg-white/15 p-3.5 rounded-2xl shrink-0">
+  <div className="space-y-4">
+    <div className={`${DAPODIK_CARD_CLS} p-5 flex items-center gap-4`}>
+      <div className="bg-sky-50 border border-sky-200 p-2.5 rounded-xl shrink-0">
         <img
           src="/images/dapodik/logo_dapodik_kotak.png"
           alt="Dapodik"
-          className="w-14 h-14 object-contain"
+          className="w-12 h-12 object-contain"
         />
       </div>
       <div>
-        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-wide leading-none">DAPODIK</h2>
-        <p className="text-sm text-white/90 mt-2">
-          Modul Data Pokok Pendidikan · Versi {state.appVersion} (Terintegrasi di e-Rapor SD)
+        <h2 className="text-xl font-bold text-slate-900 leading-tight">Tentang Modul Data Pokok</h2>
+        <p className="text-xs text-slate-600 mt-1">
+          Versi {state.appVersion} · Terintegrasi di e-Rapor SD Kurikulum Merdeka
         </p>
-        <p className="text-xs text-slate-300 mt-1">
-          Direktorat Jenderal PAUD, Pendidikan Dasar dan Pendidikan Menengah — Kemendikdasmen
+        <p className="text-[11px] text-slate-500 mt-0.5">
+          Acuan: Direktorat Jenderal PAUD, Pendidikan Dasar dan Pendidikan Menengah — Kemendikdasmen
         </p>
       </div>
     </div>
 
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-      <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 space-y-4">
-        <h3 className="text-base font-bold text-slate-900">Catatan Perubahan (Changelog)</h3>
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className={`lg:col-span-2 ${DAPODIK_CARD_CLS} p-5 space-y-4`}>
+        <h3 className="text-sm font-bold text-slate-900">Catatan Perubahan (Changelog)</h3>
         {DAPODIK_CHANGELOG.map((rel) => (
           <div key={rel.version} className="border border-slate-200 rounded-xl p-4 space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">{rel.version}</h4>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                {rel.date}
-              </span>
+              <DapodikStatusBadge tone="neutral">{rel.date}</DapodikStatusBadge>
             </div>
             <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-700">
               {rel.items.map((it, idx) => (
@@ -540,8 +530,8 @@ export const DapodikTentangPage: React.FC<{ state: DapodikState }> = ({ state })
         ))}
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 space-y-4 h-fit">
-        <h3 className="text-base font-bold text-slate-900">Tautan Resmi Kemendikdasmen</h3>
+      <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3 h-fit`}>
+        <h3 className="text-sm font-bold text-slate-900">Tautan Resmi Kemendikdasmen</h3>
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5">
           <div>
             <a

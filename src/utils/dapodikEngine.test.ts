@@ -159,7 +159,7 @@ test('dapodik cloud section diffing, undefined stripping, and merge preserve int
     stripUndefinedForFirestore,
   } = await import('./dapodikEngine');
 
-  assert.equal(DAPODIK_SECTIONS.length, 10);
+  assert.equal(DAPODIK_SECTIONS.length, 12);
 
   const cleaned = stripUndefinedForFirestore({ a: 1, b: undefined, nested: { c: 'ok', d: undefined } });
   assert.deepEqual(cleaned, { a: 1, nested: { c: 'ok' } });
@@ -195,4 +195,24 @@ test('dapodik cloud section diffing, undefined stripping, and merge preserve int
   assert.equal(merged.ruang.length, 1);
   assert.equal(merged.ruang[0].nama, 'Kelas 1A');
   assert.equal(merged.pesan.length, base.pesan.length);
+
+  // Akademik & audit sections diff and merge accurately
+  const withAkademik = createDefaultDapodikState();
+  withAkademik.auditLogs = [
+    {
+      id: 'aud-1',
+      waktu: '2026-12-23 09:00:00',
+      modul: 'Sekolah',
+      aksi: 'Ubah',
+      entitas: 'Profil',
+      ringkasan: 'Perbarui alamat',
+      aktor: 'Admin',
+    },
+  ];
+  assert.deepEqual(diffChangedDapodikSections(base, withAkademik), ['audit']);
+  const mergedAudit = mergeDapodikCloudDocsIntoState(base, {
+    audit: extractDapodikSectionPayload(withAkademik, 'audit'),
+  });
+  assert.equal(mergedAudit.auditLogs.length, 1);
+  assert.equal(mergedAudit.auditLogs[0].aktor, 'Admin');
 });

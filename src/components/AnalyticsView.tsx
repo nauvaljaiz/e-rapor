@@ -7,7 +7,7 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
-import { AnimatedSection } from './MotionPrimitives';
+import { AnimatedSection, AnimatedTabPanel, SlidingTabIndicator } from './MotionPrimitives';
 import type {
   GradeLevel,
   GradingConfig,
@@ -233,11 +233,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       {/* Header & Filter Bar */}
       <AnimatedSection
         delay={0.02}
-        className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+        className="bg-white border border-slate-200/80 rounded-lg p-5 space-y-4"
       >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3.5">
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+            <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
               Analisis Nilai &amp; Capaian Belajar
             </h2>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
@@ -499,13 +499,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </AnimatedSection>
           )}
 
-          {/* 8-Metric Statistical KPI Strip */}
+          {/* 8-Metric Statistical KPI Matrix */}
           <AnimatedSection
             delay={0.06}
-            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+            className="bg-white border border-slate-200/80 rounded-lg overflow-hidden"
           >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-base sm:text-[17px] font-semibold text-slate-900">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Ringkasan Statistik Utama
               </h3>
               <span className="text-xs text-slate-500 tabular-nums">
@@ -513,17 +513,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80">
               {/* 1. Mean */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Rata-rata Nilai Akhir</span>
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-slate-900">
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Rata-rata Nilai Akhir</span>
+                <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 leading-none">
                   {formatScore(report.meanScore)}
                 </span>
                 <span
-                  className={`text-xs leading-snug tabular-nums ${
+                  className={`text-[11px] leading-snug tabular-nums ${
                     report.deltaFromKkm === null
-                      ? 'text-slate-500'
+                      ? 'text-slate-400'
                       : report.deltaFromKkm >= 0
                         ? 'text-emerald-700'
                         : 'text-rose-700'
@@ -538,10 +538,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
 
               {/* 2. Ketuntasan */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Ketuntasan Belajar</span>
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Ketuntasan Belajar</span>
                 <span
-                  className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
+                  className={`font-mono tabular-nums text-2xl font-semibold leading-none ${
                     report.passRate === null
                       ? 'text-slate-900'
                       : report.passRate >= 80
@@ -553,18 +553,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 >
                   {formatScore(report.passRate, '%')}
                 </span>
-                <span className="text-xs text-slate-600 leading-snug tabular-nums">
+                <span className="text-[11px] text-slate-400 leading-snug tabular-nums">
                   {report.passedEntriesCount} tuntas · {report.remedialEntriesCount} belum tuntas
                 </span>
               </div>
 
               {/* 3. Median & Kuartil */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Median &amp; Kuartil</span>
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-slate-900">
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Median &amp; Kuartil</span>
+                <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 leading-none">
                   {formatScore(report.medianScore)}
                 </span>
-                <span className="text-xs text-slate-600 leading-snug tabular-nums">
+                <span className="text-[11px] text-slate-400 leading-snug tabular-nums">
                   {report.q1Score !== null && report.q3Score !== null
                     ? `Q1 ${report.q1Score} · Q3 ${report.q3Score} · IQR ${iqrValue}`
                     : 'Menunggu data nilai'}
@@ -572,62 +572,62 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
 
               {/* 4. Rentang & Std Dev */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Rentang &amp; Sebaran</span>
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-slate-900">
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Rentang &amp; Sebaran</span>
+                <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 leading-none">
                   {report.minScore !== null && report.maxScore !== null
                     ? `${report.minScore}–${report.maxScore}`
                     : '—'}
                 </span>
-                <span className="text-xs text-slate-600 leading-snug tabular-nums">
+                <span className="text-[11px] text-slate-400 leading-snug tabular-nums">
                   Simpangan baku (σ): {formatScore(report.stdDevScore)}
                 </span>
               </div>
 
               {/* 5. Kelengkapan Input */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Kelengkapan Penilaian</span>
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-sky-900">
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Kelengkapan Penilaian</span>
+                <span className="font-mono tabular-nums text-2xl font-semibold text-sky-900 leading-none">
                   {report.completionRate}%
                 </span>
-                <span className="text-xs text-slate-600 leading-snug tabular-nums">
+                <span className="text-[11px] text-slate-400 leading-snug tabular-nums">
                   {report.gradedStudentsCount}/{report.totalStudentsInScope} siswa dinilai
                 </span>
               </div>
 
               {/* 6. Rata-rata Kehadiran */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Rata-rata Kehadiran</span>
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-emerald-700">
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Rata-rata Kehadiran</span>
+                <span className="font-mono tabular-nums text-2xl font-semibold text-emerald-700 leading-none">
                   {formatScore(report.attendanceRatePct, '%')}
                 </span>
-                <span className="text-xs text-slate-600 leading-snug tabular-nums">
+                <span className="text-[11px] text-slate-400 leading-snug tabular-nums">
                   Sakit {report.totalSakit} · Ijin {report.totalIjin} · Alfa {report.totalAlfa}
                 </span>
               </div>
 
               {/* 7. Siswa Perlu Remedial */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Prioritas Remedial</span>
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Prioritas Remedial</span>
                 <span
-                  className={`font-mono tabular-nums text-xl sm:text-2xl font-bold ${
+                  className={`font-mono tabular-nums text-2xl font-semibold leading-none ${
                     report.remedialStudentsCount > 0 ? 'text-rose-700' : 'text-emerald-700'
                   }`}
                 >
-                  {report.remedialStudentsCount} Siswa
+                  {report.remedialStudentsCount}
                 </span>
-                <span className="text-xs text-slate-600 leading-snug">
-                  Memiliki nilai di bawah KKM {report.kkm}
+                <span className="text-[11px] text-slate-400 leading-snug">
+                  Siswa di bawah KKM {report.kkm}
                 </span>
               </div>
 
               {/* 8. Siswa Pengayaan */}
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-lg p-3.5 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-600">Kategori Pengayaan</span>
-                <span className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-sky-800">
-                  {report.enrichmentStudentsCount} Siswa
+              <div className="bg-white p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="text-xs font-medium text-slate-500">Kategori Pengayaan</span>
+                <span className="font-mono tabular-nums text-2xl font-semibold text-sky-800 leading-none">
+                  {report.enrichmentStudentsCount}
                 </span>
-                <span className="text-xs text-slate-600 leading-snug">
+                <span className="text-[11px] text-slate-400 leading-snug">
                   Rata-rata ≥ 90 (Predikat A)
                 </span>
               </div>
@@ -1401,13 +1401,16 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       key={mode.id}
                       type="button"
                       onClick={() => setStudentMode(mode.id)}
-                      className={`min-h-[40px] sm:min-h-0 px-2 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap truncate ${
+                      className={`relative min-h-[40px] sm:min-h-0 px-2 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap truncate ${
                         studentMode === mode.id
-                          ? 'bg-white text-slate-900 shadow-xs'
+                          ? 'text-slate-900 font-semibold'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      {mode.label}
+                      {studentMode === mode.id && (
+                        <SlidingTabIndicator layoutId="analytics-student-mode-indicator" />
+                      )}
+                      <span className="relative z-10">{mode.label}</span>
                     </button>
                   ))}
                 </div>
@@ -1429,6 +1432,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
 
+            <AnimatedTabPanel panelKey={studentMode}>
             {displayedStudents.length === 0 ? (
               <div className="border border-slate-200 rounded-lg bg-slate-50/50 px-4 py-8 text-center text-xs sm:text-[13px] text-slate-600">
                 {studentMode === 'remedial' && !studentSearch.trim()
@@ -1541,6 +1545,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </table>
               </div>
             )}
+            </AnimatedTabPanel>
           </AnimatedSection>
         </>
       )}

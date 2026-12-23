@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
-import { AnimatedBanner, AnimatedCard, AnimatedSection } from './MotionPrimitives';
+import {
+  AnimatedBanner,
+  AnimatedCard,
+  AnimatedCollapse,
+  AnimatedSection,
+} from './MotionPrimitives';
 import type {
   Gender,
   GradingConfig,
@@ -15,7 +20,7 @@ import type {
 } from '../types/rapor';
 import {
   getAssignedRombels,
-  getSchoolRombelsFromStudents,
+  getEffectiveSchoolRombels,
   normalizeRombelLabel,
   parseAttendanceCsv,
   sortStudentsAlphabetically,
@@ -103,7 +108,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     }
   }, [selectedRombel]);
 
-  const schoolRombels = useMemo(() => getSchoolRombelsFromStudents(students), [students]);
+  const schoolRombels = useMemo(
+    () => getEffectiveSchoolRombels(students, school),
+    [students, school],
+  );
 
   const assignedRombels = useMemo(() => {
     if (schoolRombels.length > 0) return schoolRombels;
@@ -389,7 +397,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Kolom Kiri: Daftar Murid per Rombel & Form Tambah Manual */}
-        <AnimatedSection delay={0.02} className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-5">
+        <AnimatedSection delay={0.02} className="lg:col-span-7 bg-white border border-slate-200/80 rounded-lg p-4 sm:p-5 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-[17px] font-semibold text-slate-900 leading-snug">
@@ -899,10 +907,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 </label>
               </div>
 
-              {xlsxPreview && (
+              <AnimatedCollapse show={Boolean(xlsxPreview)} collapseKey="xlsx-import-preview">
+                {xlsxPreview && (
                 <div
                   data-testid="xlsx-import-preview"
-                  className="animate-fade-slide bg-slate-50 border border-sky-200 rounded-lg p-3.5 space-y-3"
+                  className="bg-slate-50 border border-sky-200 rounded-lg p-3.5 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="font-semibold text-slate-900">
@@ -1002,7 +1011,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     </div>
                   </div>
                 </div>
-              )}
+                )}
+              </AnimatedCollapse>
             </AnimatedCard>
           )}
 

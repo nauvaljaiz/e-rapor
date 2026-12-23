@@ -90,6 +90,10 @@
           "type": "object",
           "description": "Map of rombel ID to homeroom teacher name (max 60 entries)"
         },
+        "classProfiles": {
+          "type": "object",
+          "description": "Map of rombel ID to class metadata including homeroomTeacher, assistantTeacher, room, capacity, and notes (max 60 entries)"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -131,6 +135,27 @@
         "role": {
           "type": "string",
           "enum": ["admin", "teacher"]
+        },
+        "assignedSubjectIds": {
+          "type": "array",
+          "description": "Assigned subject IDs managed by Admin",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignedRombels": {
+          "type": "array",
+          "description": "Assigned class rombels for grading managed by Admin",
+          "items": {
+            "type": "string"
+          }
+        },
+        "homeroomRombels": {
+          "type": "array",
+          "description": "Homeroom class rombels assigned to this teacher by Admin",
+          "items": {
+            "type": "string"
+          }
         },
         "createdAt": {
           "type": "string",
@@ -504,6 +529,441 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ClassSettings": {
+      "title": "ClassSettings",
+      "description": "Operational class profile settings editable by Admin or assigned homeroom teacher",
+      "type": "object",
+      "properties": {
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "assistantTeacher": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "room": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "capacity": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["rombel", "authorId", "createdAt", "updatedAt"]
+    },
+    "ClassAttendance": {
+      "title": "ClassAttendance",
+      "description": "Daily class-wide student attendance sheet for a specific rombel, semester, academicYear, and calendar date",
+      "type": "object",
+      "properties": {
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "records": {
+          "type": "object",
+          "description": "Map of studentId to { status: 'H'|'S'|'I'|'A', note?: string } (max 100 entries)"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "rombel",
+        "semester",
+        "date",
+        "records",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeachingSchedule": {
+      "title": "TeachingSchedule",
+      "description": "Authoritative subject teaching schedule binding class, subject, teacher UID, weekday, and time",
+      "type": "object",
+      "properties": {
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "dayOfWeek": {
+          "type": "integer",
+          "description": "ISO weekday 1 (Senin) through 7 (Minggu)"
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "effectiveFrom": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "effectiveTo": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "rombel",
+        "subjectId",
+        "teacherUid",
+        "teacherName",
+        "dayOfWeek",
+        "startTime",
+        "endTime",
+        "semester",
+        "academicYear",
+        "isActive",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubjectAttendanceSession": {
+      "title": "SubjectAttendanceSession",
+      "description": "Separated subject-level attendance session bound to teaching schedule, teacher UID, date, and student records",
+      "type": "object",
+      "properties": {
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scheduleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dateYear": {
+          "type": "integer"
+        },
+        "dateMonth": {
+          "type": "integer"
+        },
+        "dateDay": {
+          "type": "integer"
+        },
+        "dayOfWeek": {
+          "type": "integer"
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "submitted", "locked"]
+        },
+        "records": {
+          "type": "object",
+          "description": "Map of studentId to { status: 'H'|'S'|'I'|'A', note?: string } (max 100 entries)"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "rombel",
+        "subjectId",
+        "scheduleId",
+        "teacherUid",
+        "teacherName",
+        "semester",
+        "academicYear",
+        "date",
+        "dateYear",
+        "dateMonth",
+        "dateDay",
+        "dayOfWeek",
+        "status",
+        "records",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceAuditLog": {
+      "title": "AttendanceAuditLog",
+      "description": "Immutable append-only audit log for class and subject attendance actions",
+      "type": "object",
+      "properties": {
+        "attendanceType": {
+          "type": "string",
+          "enum": ["class", "subject"]
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rombel": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[1-6][A-Z0-9]{1,9}$"
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "scheduleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "action": {
+          "type": "string",
+          "enum": ["create", "update", "delete", "lock", "unlock"]
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["online", "offline_sync"]
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "homeroom", "subject_teacher"]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "attendanceType",
+        "sessionId",
+        "rombel",
+        "semester",
+        "academicYear",
+        "date",
+        "action",
+        "origin",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "summary",
+        "createdAt"
+      ]
+    },
+    "DapodikSectionDoc": {
+      "title": "DapodikSectionDoc",
+      "description": "Admin-managed Data Pokok Sekolah section document aligned with Dapodik v2027",
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string",
+          "enum": [
+            "sekolah",
+            "sarpras",
+            "gtk",
+            "peserta_didik",
+            "rombel",
+            "nilai",
+            "jadwal",
+            "pesan",
+            "sync",
+            "settings",
+            "akademik",
+            "audit"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured section payload (kept under 1MB Firestore limit)"
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["section", "payload", "schemaVersion", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -548,6 +1008,42 @@
         "$ref": "#/entities/RaporNote"
       },
       "description": "Homeroom teacher notes and extracurricular records per student"
+    },
+    "/schools/{schoolId}/classSettings/{rombel}": {
+      "schema": {
+        "$ref": "#/entities/ClassSettings"
+      },
+      "description": "Operational class settings editable by Admin or assigned homeroom teacher"
+    },
+    "/schools/{schoolId}/attendance/{attendanceId}": {
+      "schema": {
+        "$ref": "#/entities/ClassAttendance"
+      },
+      "description": "Daily class-wide attendance sheets restricted to Admin and assigned homeroom teacher"
+    },
+    "/schools/{schoolId}/schedules/{scheduleId}": {
+      "schema": {
+        "$ref": "#/entities/TeachingSchedule"
+      },
+      "description": "Authoritative subject teaching schedules per rombel, subject, teacher UID, and weekday"
+    },
+    "/schools/{schoolId}/subjectAttendanceSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/SubjectAttendanceSession"
+      },
+      "description": "Separated subject-level attendance sessions validated against active schedules"
+    },
+    "/schools/{schoolId}/attendanceAuditLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/AttendanceAuditLog"
+      },
+      "description": "Immutable append-only audit trail for class and subject attendance actions"
+    },
+    "/schools/{schoolId}/dapodik/{section}": {
+      "schema": {
+        "$ref": "#/entities/DapodikSectionDoc"
+      },
+      "description": "Admin/operator Data Pokok Sekolah documents (restricted from non-admin reads because sections carry PII)"
     },
     "/userWorkspaces/{uid}": {
       "description": "Maps a verified user UID to a shared school workspace ID"

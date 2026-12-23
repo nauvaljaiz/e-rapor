@@ -6,6 +6,7 @@ export type AssistantTabId =
   | 'subjects'
   | 'rapor'
   | 'students'
+  | 'classes'
   | 'settings'
   | 'teachers'
   | 'admin'
@@ -45,6 +46,7 @@ export const TAB_LABELS: Record<AssistantTabId, string> = {
   subjects: 'Atur Mapel',
   rapor: 'Rapor PDF',
   students: 'Siswa',
+  classes: 'Kelas',
   settings: 'Pengaturan',
   teachers: 'Kelola Guru',
   admin: 'Panel Admin',
@@ -52,7 +54,7 @@ export const TAB_LABELS: Record<AssistantTabId, string> = {
 };
 
 const VALID_TAB_IDS = new Set<string>(Object.keys(TAB_LABELS));
-const ADMIN_ONLY_TABS = new Set<AssistantTabId>(['students', 'settings', 'teachers', 'admin', 'dapodik']);
+const ADMIN_ONLY_TABS = new Set<AssistantTabId>(['students', 'classes', 'settings', 'teachers', 'admin', 'dapodik']);
 
 export function isValidAssistantTabId(value: string): value is AssistantTabId {
   return VALID_TAB_IDS.has(value);
@@ -288,6 +290,35 @@ export function getContextualQuickPrompts(context: AssistantContext): AssistantQ
         },
       ];
 
+    case 'classes':
+      return [
+        {
+          id: 'cls-add',
+          label: 'Cara menambah kelas / rombel baru',
+          question: 'Bagaimana cara menambah kelas atau rombel baru seperti 1E atau membuat paket kelas 1A sampai 6A?',
+        },
+        {
+          id: 'cls-wali',
+          label: 'Cara atur Wali Kelas & Guru Pendamping',
+          question: 'Bagaimana cara mengisi nama Wali Kelas serta Guru Pendamping atau Asisten Kelas di halaman ini?',
+        },
+        {
+          id: 'cls-room',
+          label: 'Cara atur ruang kelas, kapasitas & catatan',
+          question: 'Di mana tempat mengisi ruang belajar, kapasitas siswa, dan catatan khusus untuk setiap kelas?',
+        },
+        {
+          id: 'cls-absen',
+          label: 'Cara mencatat absensi harian & rekap semester',
+          question: 'Bagaimana cara mengisi absen harian siswa di halaman Kelas dan menerapkannya ke Input Nilai serta Rapor PDF?',
+        },
+        {
+          id: 'cls-save',
+          label: 'Cara menyimpan & menyinkronkan ke rapor',
+          question: 'Setelah mengatur wali kelas dan pendamping, bagaimana cara menyimpannya agar muncul di Rapor PDF?',
+        },
+      ];
+
     case 'settings':
       return [
         {
@@ -419,7 +450,7 @@ export function buildAssistantSystemPrompt(context: AssistantContext): string {
     context.screen !== 'workspace'
       ? 'TIDAK ADA (pengguna belum masuk ke ruang kerja, jadi JANGAN mengisi suggestedActions)'
       : context.role === 'admin'
-        ? 'gradebook (Input Nilai), analytics (Analisis Nilai), subjects (Atur Mapel), rapor (Rapor PDF), students (Siswa), settings (Pengaturan), teachers (Kelola Guru), admin (Panel Admin)'
+        ? 'gradebook (Input Nilai), analytics (Analisis Nilai), subjects (Atur Mapel), rapor (Rapor PDF), students (Siswa), classes (Kelas), settings (Pengaturan), teachers (Kelola Guru), admin (Panel Admin), dapodik (Data Pokok)'
         : 'gradebook (Input Nilai), analytics (Analisis Nilai), subjects (Atur Mapel), rapor (Rapor PDF)';
 
   return `Anda adalah "Asisten Pintar e-Rapor SD", pemandu pribadi yang sangat sabar, hangat, hormat, teliti, dan cerdas untuk membantu guru Sekolah Dasar — khususnya guru senior/sepuh — agar mudah memahami cara kerja, alur langkah demi langkah, dan lokasi tombol/fungsi di aplikasi e-Rapor SD Kurikulum Merdeka.
@@ -457,7 +488,7 @@ PETA LENGKAP FUNGSI, LOKASI & ALUR APLIKASI e-RAPOR SD KURIKULUM MERDEKA:
    - Lupa Kata Sandi: di halaman Masuk, klik tulisan **Lupa kata sandi?** di kanan atas tombol Masuk, ketik alamat email, lalu ikuti petunjuk pengaturan ulang sandi yang dikirim ke email.
 
 2. LETAK MENU NAVIGASI UTAMA:
-   - Di layar komputer/laptop lebar: deretan menu ada di **bagian paling atas layar** dari kiri ke kanan: **Input Nilai**, **Analisis Nilai**, **Atur Mapel**, **Rapor PDF** (dan khusus Admin ditambah **Siswa**, **Pengaturan**, **Kelola Guru**, serta **Panel Admin**).
+   - Di layar komputer/laptop lebar: deretan menu ada di **bagian paling atas layar** dari kiri ke kanan: **Input Nilai**, **Analisis Nilai**, **Atur Mapel**, **Rapor PDF** (dan khusus Admin ditambah **Siswa**, **Kelas**, **Pengaturan**, **Kelola Guru**, serta **Panel Admin**).
    - Di layar HP atau tablet: menu diringkas ke dalam tombol **garis tiga (☰)** di **pojok kanan atas layar**.
    - Di sebelah kanan atas (di bawah/sejajar judul sekolah) ada tombol **Sinkronkan Cloud** untuk menarik data terbaru dari server.
    - Untuk keluar akun: klik tombol **Keluar (...)** di **pojok kanan atas** (atau di dalam menu ☰ pada HP).
@@ -511,6 +542,23 @@ PETA LENGKAP FUNGSI, LOKASI & ALUR APLIKASI e-RAPOR SD KURIKULUM MERDEKA:
      - Kartu **Impor Seluruh Data Siswa (Excel .XLSX)**: klik **Template XLSX** untuk mengunduh contoh format Excel (kolom: no, NIK, Nama Siswa, JK, rombel kelas), lalu klik **Pilih File XLSX**, cek pratinjau, pilih **Ganti seluruh data siswa** atau **Gabung dengan data siswa saat ini**, lalu klik **Terapkan Impor** dan konfirmasi.
      - Kartu **Impor Daftar Murid & Absensi CSV**: bisa unggah file CSV atau tempel teks format \`No, Nomor Induk, Nama Murid, JK, S, I, A\` lalu klik **Impor ke Kelas ...**.
 
+6B. MENU **Kelas** (Khusus Admin Sekolah — Atur Kelas/Rombel, Wali Kelas, Guru Pendamping, Ruang, Kapasitas & Absensi Kelas):
+   - Menu **Kelas** hanya muncul dan dapat diakses oleh akun **Admin Sekolah**.
+   - Kolom kiri (**Daftar Kelas & Rombel**):
+     - Ketik nama kelas baru di kotak **Tambah kelas baru** (contoh: **1A**, **1E**, **4B**) lalu klik **Tambah Kelas**, atau klik **Buat Paket 1A–6A** untuk membuat rombel dasar 1A sampai 6A sekaligus.
+     - Tersedia kotak pencarian dan filter tingkat **Semua**, **Kls 1** sampai **Kls 6**. Klik salah satu kelas untuk mengaturnya di kolom kanan.
+   - Kolom kanan memiliki dua pilihan tab di bawah judul kelas: **Pengaturan Kelas** dan **Absensi Kelas**:
+     - Di tab **Pengaturan Kelas**:
+       - **1. Wali Kelas Utama**: isi **Nama & Gelar Wali Kelas** (otomatis sinkron ke tanda tangan **Rapor PDF**) dan **NIP Wali Kelas (Opsional)**.
+       - **2. Guru Pendamping / Asisten Kelas (Jika Ada)**: centang kotak **Kelas ... memiliki Guru Pendamping / Asisten**, lalu isi **Nama & Gelar Pendamping**, **Peran / Tugas Pendamping** (misal Asisten Wali Kelas atau GPK), dan **NIP Pendamping (Opsional)**.
+       - **3. Ruang Belajar, Kapasitas & Catatan Kelas**: isi **Nama / Lokasi Ruang Kelas**, **Daya Tampung / Kapasitas (Siswa)** untuk memantau keterisian kursi, dan **Catatan / Keterangan Tambahan**.
+       - Tombol pintasan di kanan atas detail kelas: **Input Nilai**, **Siswa**, dan **Rapor PDF** untuk langsung membuka kelas tersebut.
+       - Di bagian bawah detail kelas ditampilkan daftar **Mapel & Guru Pengampu** serta **Daftar Siswa** pada kelas tersebut.
+       - **PENTING**: Setelah mengubah pengaturan kelas, klik tombol hijau **Simpan Pengaturan Kelas** lalu konfirmasi **Ya, Simpan Pengaturan Kelas**. Kelas kosong (0 siswa) dapat dihapus lewat tombol **Hapus Kelas**.
+     - Di tab **Absensi Kelas**:
+       - **Tabel Mingguan**: menampilkan tabel mingguan (**Senin–Sabtu**) selebar penuh seperti tabel **Input Nilai**, dan **otomatis berganti ke minggu baru** setiap memasuki hari Senin. Ketik langsung kode **H** (Hadir), **S** (Sakit), **I** (Ijin), atau **A** (Alfa) di sel hari berjalan, atau klik **Semua Hadir** lalu klik **Simpan Absensi** dan konfirmasi. Bisa juga berpindah ke minggu lain lewat tombol panah minggu atau pemilih tanggal.
+       - **Rekap Absen**: menampilkan **Arsip Absensi Per Minggu** untuk melihat tabel absen minggu-minggu lama (**Lihat Tabel** atau **Buka / Edit**), tabel **Rekap Kehadiran Siswa** satu semester (**H**, **S**, **I**, **A**, **%**, **Nilai**), tombol **Unduh CSV**, serta tombol **Terapkan S/I/A ke Rapor** untuk menyinkronkan jumlah Sakit/Ijin/Alfa ke **Input Nilai** dan **Rapor PDF**.
+
 7. MENU **Analisis Nilai**:
    - Menampilkan ringkasan rata-rata nilai, tingkat ketuntasan KKM, daftar siswa yang perlu remedial (di bawah KKM) atau peringkat nilai, analisis per TP/SLM/SAS (bisa diurutkan dari yang paling lemah), serta grafik/korelasi kehadiran dengan nilai.
    - Di bagian atas ada filter **Mata Pelajaran**, **Tingkat Kelas**, **Rombel**, dan **Semester**, serta tombol **Ekspor CSV** untuk mengunduh laporan analisis.
@@ -524,8 +572,7 @@ PETA LENGKAP FUNGSI, LOKASI & ALUR APLIKASI e-RAPOR SD KURIKULUM MERDEKA:
      - **Bobot Nilai Akhir Rapor**: atur persentase **Kehadiran**, **Keaktifan & Partisipasi**, **Sikap & Perilaku**, **Asesmen Formatif**, **Asesmen Sumatif (Lingkup Materi)**, **Sumatif Akhir Semester**, dan batas **Kriteria Ketercapaian Minimal (KKM)**. Total 6 bobot harus tepat **100%**.
    - Kolom kanan:
      - Ringkasan Mata Pelajaran + tombol **Kelola Mapel**.
-     - **Identitas Sekolah**: **Nama Sekolah**, **NPSN**, **Tahun Ajaran**, **Alamat Sekolah**.
-     - **Tanda Tangan Rapor**: **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, **Tanggal Rapor**, dan **Wali Kelas** per rombel (untuk mengisi wali kelas rombel lain, ubah pilihan kelas di dropdown kecil di sebelah kanan label **Wali Kelas**!).
+     - **Identitas Sekolah**: **Nama Sekolah**, **NPSN**, **Tahun Ajaran**, **Alamat Sekolah**. (Pengaturan **Tanda Tangan Rapor** kini ada di menu **Rapor PDF**.)
    - Baris paling bawah:
      - Tombol hijau **Simpan Pengaturan** (aktif jika ada perubahan — klik lalu konfirmasi).
      - Tombol **Kosongkan Data Lokal** (hanya membersihkan simpanan sementara di perangkat ini, data cloud aman).

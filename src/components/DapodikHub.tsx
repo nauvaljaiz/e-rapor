@@ -11,24 +11,34 @@ import {
   RefreshCw,
   Search,
   X,
-  XCircle,
 } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 import type {
   GradingConfig,
+  SchoolMemberRecord,
   SchoolProfile,
   Semester,
   Student,
   StudentSubjectGrade,
   SubjectInfo,
+  TeachingSchedule,
 } from '../types/rapor';
 import type {
+  DapodikAuditLogItem,
   DapodikBangunanItem,
+  DapodikEkskulMasterItem,
+  DapodikImportExportJobItem,
   DapodikJadwalItem,
+  DapodikKurikulumItem,
   DapodikNilaiItem,
   DapodikPdExtended,
+  DapodikPdHistoryEntry,
   DapodikPdKeluarItem,
+  DapodikPembelajaranItem,
+  DapodikPenugasanItem,
   DapodikPesanItem,
   DapodikPtkItem,
+  DapodikReferensiItem,
   DapodikRombelItem,
   DapodikRouteId,
   DapodikRuangItem,
@@ -40,6 +50,7 @@ import type {
   DapodikTanahItem,
 } from '../types/dapodik';
 import {
+  DAPODIK_NAV_SECTIONS,
   DAPODIK_NAVIGATION_TREE,
   DAPODIK_NILAI_ROUTE_MAP,
   DAPODIK_ROMBEL_ROUTE_MAP,
@@ -52,6 +63,26 @@ import {
   parseDapodikBackupJson,
   saveDapodikState,
 } from '../utils/dapodikEngine';
+import type { PromotionPreviewItem } from '../utils/dapodikValidation';
+import {
+  buildContinueSemesterRombels,
+  buildImportedStudents,
+  buildJadwalFromTeachingSchedules,
+  cascadeClearDeletedLinks,
+  cascadeRenameBangunan,
+  cascadeRenameKurikulum,
+  cascadeRenamePtk,
+  cascadeRenameRombel,
+  cascadeRenameRuang,
+  computeRombelSchoolSyncPatch,
+  computeUnifiedEkskulRombels,
+  computeUnifiedRegulerRombels,
+  getDeleteDependentSummary,
+  normalizePdExtendedSync,
+  projectEkskulMasterToSekolah,
+  reconcileDapodikWithCore,
+  syncGraduatedStudentsToPdKeluar,
+} from '../utils/dapodikSync';
 import {
   diffChangedDapodikSections,
   loadCloudDapodikDocs,
@@ -72,11 +103,20 @@ import {
 } from './dapodik/DapodikSarprasPage';
 import { DapodikGtkPage } from './dapodik/DapodikGtkPage';
 import { DapodikPesertaDidikPage } from './dapodik/DapodikPesertaDidikPage';
+import { DapodikOrangTuaPage } from './dapodik/DapodikOrangTuaPage';
 import { DapodikRombelPage } from './dapodik/DapodikRombelPage';
+import { DapodikKurikulumPage } from './dapodik/DapodikKurikulumPage';
+import { DapodikPembelajaranPage } from './dapodik/DapodikPembelajaranPage';
+import { DapodikPenugasanPage } from './dapodik/DapodikPenugasanPage';
+import { DapodikEkskulPage } from './dapodik/DapodikEkskulPage';
+import { DapodikPeriodikRiwayatPage } from './dapodik/DapodikPeriodikRiwayatPage';
 import { DapodikNilaiPage } from './dapodik/DapodikNilaiPage';
 import { DapodikJadwalPage } from './dapodik/DapodikJadwalPage';
 import { DapodikValidasiPage } from './dapodik/DapodikValidasiPage';
 import { DapodikSinkronisasiPage } from './dapodik/DapodikSinkronisasiPage';
+import { DapodikImportExportPage } from './dapodik/DapodikImportExportPage';
+import { DapodikReferensiPage } from './dapodik/DapodikReferensiPage';
+import { DapodikAuditLogPage } from './dapodik/DapodikAuditLogPage';
 import {
   DapodikPengaturanPage,
   DapodikProfilPage,
@@ -91,6 +131,8 @@ interface DapodikHubProps {
   students: Student[];
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
+  schedules?: TeachingSchedule[];
+  schoolMembers?: SchoolMemberRecord[];
   selectedSemester: Semester;
   userName: string;
   userEmail: string;
@@ -99,7 +141,28 @@ interface DapodikHubProps {
   onSyncCloud: () => Promise<void>;
   onSaveSchoolProfile: (patch: Partial<SchoolProfile>) => Promise<void>;
   onUpdateStudent: (updated: Student) => void;
+  onBatchUpdateStudents?: (updatedList: Student[]) => void;
+  onImportStudents?: (newStudents: Student[]) => void;
 }
+
+type DapodikCollectionKey =
+  | 'tanah'
+  | 'bangunan'
+  | 'ruang'
+  | 'sarana'
+  | 'ptk'
+  | 'pdKeluar'
+  | 'rombel'
+  | 'nilai'
+  | 'jadwal'
+  | 'kurikulum'
+  | 'pembelajaran'
+  | 'penugasan'
+  | 'ekskulMaster'
+  | 'referensi'
+  | 'pesan';
+
+const MAX_AUDIT_LOGS = 150;
 
 export const DapodikHub: React.FC<DapodikHubProps> = ({
   schoolId,
@@ -108,6 +171,8 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   students,
   subjects,
   grades,
+  schedules = [],
+  schoolMembers = [],
   selectedSemester,
   userName,
   userEmail,
@@ -116,6 +181,8 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   onSyncCloud,
   onSaveSchoolProfile,
   onUpdateStudent,
+  onBatchUpdateStudents,
+  onImportStudents,
 }) => {
   const [state, setState] = useState<DapodikState>(() => loadDapodikState(schoolId));
   const [activeRoute, setActiveRoute] = useState<DapodikRouteId>('dashboard');
@@ -125,19 +192,94 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   const [cloudErrorMsg, setCloudErrorMsg] = useState<string | null>(null);
   const lastSyncedStateRef = useRef<DapodikState | null>(null);
   const skipNextCloudSaveRef = useRef(true);
+  const hasCompletedInitialPullRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
+  const pendingCloudSaveRef = useRef<{
+    snapshot: DapodikState;
+    sections?: ReturnType<typeof diffChangedDapodikSections>;
+  } | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
-    'sarpras-group': true,
-    'gtk-group': false,
     'pd-group': false,
+    'gtk-group': false,
+    'sarpras-group': false,
     'rombel-group': false,
-    'nilai-group': false,
+    'periodik-group': false,
     'validasi-group': false,
+    'nilai-group': false,
   });
+  const [pendingDelete, setPendingDelete] = useState<{
+    key: DapodikCollectionKey;
+    id: string;
+    label: string;
+    msg: string;
+    warning: string | null;
+  } | null>(null);
+
+  const actorLabel = userName || userEmail || 'Admin';
+
+  const makeAuditEntry = useCallback(
+    (
+      modul: string,
+      aksi: DapodikAuditLogItem['aksi'],
+      entitas: string,
+      ringkasan: string,
+      recordId?: string,
+    ): DapodikAuditLogItem => ({
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      waktu: formatDapodikTimestamp(),
+      modul,
+      aksi,
+      entitas,
+      record_id: recordId,
+      ringkasan,
+      aktor: actorLabel,
+    }),
+    [actorLabel],
+  );
+
+  const appendAudit = useCallback(
+    (
+      prev: DapodikState,
+      modul: string,
+      aksi: DapodikAuditLogItem['aksi'],
+      entitas: string,
+      ringkasan: string,
+      recordId?: string,
+    ): DapodikAuditLogItem[] => [
+      makeAuditEntry(modul, aksi, entitas, ringkasan, recordId),
+      ...(prev.auditLogs || []),
+    ].slice(0, MAX_AUDIT_LOGS),
+    [makeAuditEntry],
+  );
+
+  const flushPendingCloudSave = useCallback(async () => {
+    if (!schoolId || !isAdmin) return;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingCloudSaveRef.current;
+    if (!pending) return;
+    pendingCloudSaveRef.current = null;
+    setCloudStatus('saving');
+    try {
+      await saveCloudDapodikSections(schoolId, pending.snapshot, pending.sections);
+      lastSyncedStateRef.current = pending.snapshot;
+      setCloudStatus('synced');
+      setCloudErrorMsg(null);
+    } catch (err) {
+      const msg = formatCloudErrorMessage(err);
+      setCloudStatus('error');
+      setCloudErrorMsg(msg);
+      pendingCloudSaveRef.current = pending;
+      notifyWarning(`Data tersimpan di lokal; sinkron cloud tertunda (${msg}).`);
+    }
+  }, [schoolId, isAdmin]);
 
   const pullDapodikFromCloud = useCallback(
     async (silent = true) => {
       if (!schoolId || !isAdmin) {
+        hasCompletedInitialPullRef.current = true;
         setCloudStatus('error');
         return;
       }
@@ -154,7 +296,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           saveDapodikState(merged, schoolId);
           setCloudStatus('synced');
           if (!silent) {
-            notifySuccess('Data Dapodik berhasil ditarik dari Cloud Firestore.');
+            notifySuccess('Data Pokok berhasil ditarik dari Cloud Firestore.');
           }
         } else {
           lastSyncedStateRef.current = localBase;
@@ -162,7 +304,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           setState(localBase);
           setCloudStatus('synced');
           if (!silent) {
-            notifyInfo('Belum ada data Dapodik di Cloud. Perubahan Anda akan otomatis tersimpan ke Cloud.');
+            notifyInfo('Belum ada data Pokok di Cloud. Perubahan Anda akan otomatis tersimpan ke Cloud.');
           }
         }
       } catch (err) {
@@ -170,8 +312,10 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         setCloudStatus('error');
         setCloudErrorMsg(msg);
         if (!silent) {
-          notifyWarning(`Gagal menarik data Dapodik dari cloud (${msg}).`);
+          notifyWarning(`Gagal menarik data dari cloud (${msg}).`);
         }
+      } finally {
+        hasCompletedInitialPullRef.current = true;
       }
     },
     [schoolId, isAdmin],
@@ -180,6 +324,14 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   useEffect(() => {
     void pullDapodikFromCloud(true);
   }, [pullDapodikFromCloud]);
+
+  useEffect(() => {
+    if (!hasCompletedInitialPullRef.current) return;
+    const result = reconcileDapodikWithCore({ state, school, students, subjects });
+    if (result.changed) {
+      setState(result.nextState);
+    }
+  }, [state, school, students, subjects]);
 
   useEffect(() => {
     saveDapodikState(state, schoolId);
@@ -198,10 +350,14 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
 
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
-    setCloudStatus('saving');
     const snapshot = state;
+    pendingCloudSaveRef.current = { snapshot, sections: changedSections };
+    setCloudStatus('saving');
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      pendingCloudSaveRef.current = null;
       void saveCloudDapodikSections(schoolId, snapshot, changedSections)
         .then(() => {
           lastSyncedStateRef.current = snapshot;
@@ -212,13 +368,15 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           const msg = formatCloudErrorMessage(err);
           setCloudStatus('error');
           setCloudErrorMsg(msg);
-          notifyWarning(`Data Dapodik tersimpan di lokal; sinkron cloud tertunda (${msg}).`);
+          pendingCloudSaveRef.current = { snapshot, sections: changedSections };
+          notifyWarning(`Data tersimpan di lokal; sinkron cloud tertunda (${msg}).`);
         });
     }, 600);
 
     return () => {
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
       }
     };
   }, [state, schoolId, isAdmin]);
@@ -256,13 +414,19 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
 
   const activeBreadcrumb = useMemo(() => {
     for (const item of DAPODIK_NAVIGATION_TREE) {
-      if (item.id === activeRoute) return { parent: null as string | null, label: item.label };
+      const secLabel =
+        DAPODIK_NAV_SECTIONS.find((s) => s.id === item.section)?.label || 'Data Pokok Sekolah';
+      if (item.id === activeRoute) {
+        return { section: secLabel, parent: null as string | null, label: item.label };
+      }
       if (item.children) {
         const child = item.children.find((c) => c.id === activeRoute);
-        if (child) return { parent: item.label, label: child.label };
+        if (child) {
+          return { section: secLabel, parent: item.label, label: child.label };
+        }
       }
     }
-    return { parent: null, label: 'Beranda' };
+    return { section: 'Data Pokok Sekolah', parent: null, label: 'Dashboard Data Pokok' };
   }, [activeRoute]);
 
   const navigate = (route: DapodikRouteId) => {
@@ -274,31 +438,99 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     setExpandedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  type DapodikCollectionKey =
-    | 'tanah'
-    | 'bangunan'
-    | 'ruang'
-    | 'sarana'
-    | 'ptk'
-    | 'pdKeluar'
-    | 'rombel'
-    | 'nilai'
-    | 'jadwal'
-    | 'pesan';
-
   const addCollectionItem = <K extends DapodikCollectionKey>(
     key: K,
     item: Omit<DapodikState[K][number], 'id'>,
     msg = 'Data berhasil ditambahkan.',
   ) => {
+    const newId = `${key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem = {
       ...(item as Record<string, unknown>),
-      id: `${key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: newId,
     } as DapodikState[K][number];
-    setState((prev) => ({
-      ...prev,
-      [key]: [newItem, ...prev[key]] as unknown as DapodikState[K],
-    }));
+    const label = String(
+      (item as Record<string, unknown>).nama ||
+        (item as Record<string, unknown>).judul ||
+        (item as Record<string, unknown>).nama_mapel ||
+        (item as Record<string, unknown>).ptk_nama ||
+        newId,
+    );
+    setState((prev) => {
+      let next: DapodikState = {
+        ...prev,
+        [key]: [newItem, ...prev[key]] as unknown as DapodikState[K],
+        auditLogs: appendAudit(prev, key, 'Tambah', key, `Menambah data "${label}"`, newId),
+      };
+      if (key === 'rombel') {
+        const rmb = newItem as DapodikRombelItem;
+        const nama = (rmb.nama || '').trim();
+        if (rmb.jenis === 'Ekskul' && nama) {
+          const namaLower = nama.toLowerCase();
+          const pembinaRaw = (rmb.wali_kelas || '').trim();
+          const pembinaClean = pembinaRaw === '-' ? '' : pembinaRaw;
+          const ruangRaw = (rmb.ruang || '').trim();
+          const ruangClean = ruangRaw === '-' ? '' : ruangRaw;
+          const matchedPtk = pembinaClean
+            ? prev.ptk.find((p) => p.nama.trim().toLowerCase() === pembinaClean.toLowerCase())
+            : undefined;
+          const targetStatus: DapodikEkskulMasterItem['status'] =
+            rmb.status_rombel === 'Ditutup' ? 'Non-Aktif' : 'Aktif';
+          const existingIdx = prev.ekskulMaster.findIndex(
+            (e) => e.nama.trim().toLowerCase() === namaLower,
+          );
+          let nextEkskulMaster: DapodikEkskulMasterItem[];
+          if (existingIdx >= 0) {
+            nextEkskulMaster = prev.ekskulMaster.map((e, i) =>
+              i === existingIdx
+                ? {
+                    ...e,
+                    pembina_nama: pembinaClean || e.pembina_nama,
+                    pembina_ptk_id: matchedPtk?.id ?? e.pembina_ptk_id,
+                    ruang: ruangClean || e.ruang,
+                    status: targetStatus,
+                  }
+                : e,
+            );
+          } else {
+            nextEkskulMaster = [
+              {
+                id: `eks-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                nama,
+                kategori: 'Pilihan',
+                pembina_ptk_id: matchedPtk?.id || '',
+                pembina_nama: pembinaClean,
+                jadwal: '-',
+                ruang: ruangClean,
+                anggota_ids: [],
+                prestasi: [],
+                status: targetStatus,
+              },
+              ...prev.ekskulMaster,
+            ];
+          }
+          next = {
+            ...next,
+            ekskulMaster: nextEkskulMaster,
+            sekolah: {
+              ...next.sekolah,
+              ekskul: projectEkskulMasterToSekolah(nextEkskulMaster, students),
+            },
+          };
+        }
+      }
+      return next;
+    });
+
+    if (key === 'rombel') {
+      const rmb = item as Partial<DapodikRombelItem>;
+      const schoolPatch = computeRombelSchoolSyncPatch({ school, rombel: rmb });
+      if (schoolPatch) {
+        void onSaveSchoolProfile(schoolPatch).catch(() => {
+          notifyWarning('Rombel tersimpan, namun sinkron ke profil kelas/wali kelas tertunda.');
+        });
+      }
+    }
+
     notifySuccess(msg);
   };
 
@@ -308,12 +540,92 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     patch: Partial<DapodikState[K][number]>,
     msg = 'Perubahan data berhasil disimpan.',
   ) => {
-    setState((prev) => ({
-      ...prev,
-      [key]: (prev[key] as Array<{ id: string }>).map((it) =>
+    let rombelSchoolPatch: Partial<SchoolProfile> | null = null;
+    setState((prev) => {
+      const list = prev[key] as unknown as Array<Record<string, unknown>>;
+      const existing = list.find((it) => it.id === id);
+      const nextList = list.map((it) =>
         it.id === id ? { ...it, ...(patch as Record<string, unknown>) } : it,
-      ) as unknown as DapodikState[K],
-    }));
+      );
+      let next: DapodikState = {
+        ...prev,
+        [key]: nextList as unknown as DapodikState[K],
+        auditLogs: appendAudit(prev, key, 'Ubah', key, `Mengubah data ID ${id}`, id),
+      };
+
+      const oldName = typeof existing?.nama === 'string' ? existing.nama : '';
+      const newName =
+        typeof (patch as Record<string, unknown>).nama === 'string'
+          ? String((patch as Record<string, unknown>).nama)
+          : '';
+      if (oldName && newName && oldName.trim().toLowerCase() !== newName.trim().toLowerCase()) {
+        if (key === 'ptk') next = cascadeRenamePtk(next, id, oldName, newName);
+        else if (key === 'bangunan') next = cascadeRenameBangunan(next, id, oldName, newName);
+        else if (key === 'ruang') next = cascadeRenameRuang(next, id, oldName, newName);
+        else if (key === 'kurikulum') next = cascadeRenameKurikulum(next, oldName, newName);
+        else if (key === 'rombel') next = cascadeRenameRombel(next, oldName, newName);
+      }
+
+      if (key === 'rombel' && existing) {
+        const merged = { ...existing, ...(patch as Record<string, unknown>) } as Partial<DapodikRombelItem>;
+        rombelSchoolPatch = computeRombelSchoolSyncPatch({
+          school,
+          rombel: merged,
+          previousName: oldName || undefined,
+        });
+
+        if (merged.jenis === 'Ekskul') {
+          const matchKey = (oldName || merged.nama || '').trim().toLowerCase();
+          const newNama = (merged.nama || oldName || '').trim();
+          const pembinaRaw = (merged.wali_kelas || '').trim();
+          const pembinaClean = pembinaRaw === '-' ? '' : pembinaRaw;
+          const ruangRaw = (merged.ruang || '').trim();
+          const ruangClean = ruangRaw === '-' ? '' : ruangRaw;
+          const matchedPtk = pembinaClean
+            ? prev.ptk.find((p) => p.nama.trim().toLowerCase() === pembinaClean.toLowerCase())
+            : undefined;
+          const targetStatus: DapodikEkskulMasterItem['status'] =
+            merged.status_rombel === 'Ditutup' ? 'Non-Aktif' : 'Aktif';
+          let eksUpdated = false;
+          const nextEkskulMaster = prev.ekskulMaster.map((e) => {
+            if (
+              e.nama.trim().toLowerCase() === matchKey ||
+              (newNama && e.nama.trim().toLowerCase() === newNama.toLowerCase())
+            ) {
+              eksUpdated = true;
+              return {
+                ...e,
+                nama: newNama || e.nama,
+                pembina_nama: merged.wali_kelas !== undefined ? pembinaClean : e.pembina_nama,
+                pembina_ptk_id: matchedPtk?.id ?? e.pembina_ptk_id,
+                ruang: merged.ruang !== undefined ? ruangClean : e.ruang,
+                status: targetStatus,
+              };
+            }
+            return e;
+          });
+          if (eksUpdated) {
+            next = {
+              ...next,
+              ekskulMaster: nextEkskulMaster,
+              sekolah: {
+                ...next.sekolah,
+                ekskul: projectEkskulMasterToSekolah(nextEkskulMaster, students),
+              },
+            };
+          }
+        }
+      }
+
+      return next;
+    });
+
+    if (rombelSchoolPatch) {
+      void onSaveSchoolProfile(rombelSchoolPatch).catch(() => {
+        notifyWarning('Perubahan rombel tersimpan, namun sinkron ke profil kelas/wali kelas tertunda.');
+      });
+    }
+
     notifySuccess(msg);
   };
 
@@ -322,12 +634,35 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     id: string,
     msg = 'Data berhasil dihapus.',
   ) => {
-    setState((prev) => ({
-      ...prev,
-      [key]: (prev[key] as Array<{ id: string }>).filter(
-        (it) => it.id !== id,
-      ) as unknown as DapodikState[K],
-    }));
+    const existing = (state[key] as unknown as Array<Record<string, unknown>>).find(
+      (it) => it.id === id,
+    );
+    const label = String(
+      existing?.nama ||
+        existing?.judul ||
+        existing?.nama_mapel ||
+        existing?.ptk_nama ||
+        existing?.kode ||
+        'data terpilih',
+    );
+    const warning = getDeleteDependentSummary(state, key, id, label);
+    setPendingDelete({ key, id, label, msg, warning });
+  };
+
+  const confirmDeleteCollectionItem = () => {
+    if (!pendingDelete) return;
+    const { key, id, label, msg } = pendingDelete;
+    setState((prev) => {
+      const filtered: DapodikState = {
+        ...prev,
+        [key]: (prev[key] as Array<{ id: string }>).filter(
+          (it) => it.id !== id,
+        ) as unknown as DapodikState[typeof key],
+        auditLogs: appendAudit(prev, key, 'Hapus', key, `Menghapus "${label}"`, id),
+      };
+      return cascadeClearDeletedLinks(filtered, key, id);
+    });
+    setPendingDelete(null);
     notifyInfo(msg);
   };
 
@@ -344,11 +679,17 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
       rombel: sample.rombel,
       nilai: sample.nilai,
       jadwal: sample.jadwal,
+      auditLogs: appendAudit(prev, 'Pengaturan', 'Tambah', 'Sampel', 'Memuat contoh data Dapodik v2027'),
     }));
     notifySuccess('Contoh data Dapodik v2027 berhasil dimuat.');
   };
 
   const handleResetDapodikData = () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingCloudSaveRef.current = null;
     const emptyState = createDefaultDapodikState();
     skipNextCloudSaveRef.current = true;
     lastSyncedStateRef.current = emptyState;
@@ -359,7 +700,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         .then(() => {
           setCloudStatus('synced');
           setCloudErrorMsg(null);
-          notifyInfo('Data modul Dapodik di lokal & Cloud Firestore telah dikosongkan.');
+          notifyInfo('Data modul Data Pokok di lokal & Cloud Firestore telah dikosongkan.');
         })
         .catch((err) => {
           const msg = formatCloudErrorMessage(err);
@@ -368,18 +709,21 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           notifyWarning(`Data lokal dikosongkan; penghapusan cloud tertunda (${msg}).`);
         });
     } else {
-      notifyInfo('Data lokal modul Dapodik dikosongkan ke kondisi awal.');
+      notifyInfo('Data lokal modul Data Pokok dikosongkan ke kondisi awal.');
     }
   };
 
   const handleImportBackupJson = (raw: string) => {
     const parsed = parseDapodikBackupJson(raw);
     if (!parsed) {
-      notifyError('File JSON backup Dapodik tidak valid.');
+      notifyError('File JSON backup Data Pokok tidak valid.');
       return;
     }
-    setState(parsed);
-    notifySuccess('Backup JSON Dapodik berhasil dipulihkan.');
+    setState((prev) => ({
+      ...parsed,
+      auditLogs: appendAudit(prev, 'Pengaturan', 'Import', 'Backup JSON', 'Memulihkan backup JSON Data Pokok'),
+    }));
+    notifySuccess('Backup JSON Data Pokok berhasil dipulihkan.');
   };
 
   const handleAddSyncLog = (log: Omit<DapodikSyncLogItem, 'id' | 'waktu'>) => {
@@ -388,23 +732,33 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
       ...prev,
       lastSync: ts,
       syncLogs: [{ id: `syn-${Date.now()}`, waktu: ts, ...log }, ...prev.syncLogs],
+      auditLogs: appendAudit(prev, 'Kompatibilitas', 'Validasi', log.jenis, log.catatan),
     }));
     notifySuccess(`${log.jenis} selesai (${log.status}).`);
   };
 
   const handleSavePdExtended = (studentId: string, ext: DapodikPdExtended, nikUpdate?: string) => {
+    const target = students.find((s) => s.id === studentId);
+    const normalized = normalizePdExtendedSync(ext);
     setState((prev) => ({
       ...prev,
       pdExtended: {
         ...prev.pdExtended,
-        [studentId]: ext,
+        [studentId]: normalized,
       },
+      auditLogs: appendAudit(
+        prev,
+        'Peserta Didik',
+        'Ubah',
+        'PD Extended',
+        `Memperbarui profil Data Pokok siswa ${target?.name || studentId}`,
+        studentId,
+      ),
     }));
-    const target = students.find((s) => s.id === studentId);
     if (target && nikUpdate !== undefined && nikUpdate !== (target.nik || '')) {
       onUpdateStudent({ ...target, nik: nikUpdate || undefined });
     }
-    notifySuccess('Data Dapodik peserta didik berhasil disimpan.');
+    notifySuccess('Data Pokok peserta didik berhasil disimpan.');
   };
 
   const handleMoveStudentToKeluar = (
@@ -434,112 +788,403 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     );
   };
 
+  const handleConfirmPromotion = (
+    items: PromotionPreviewItem[],
+    academicYear: string,
+    semester: '1' | '2',
+  ) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const actionable = items.filter((i) => i.action === 'Naik Kelas' || i.action === 'Lulus');
+    if (actionable.length === 0) return;
+
+    setState((prev) => {
+      const nextExt = { ...prev.pdExtended };
+      for (const it of actionable) {
+        const existing = nextExt[it.studentId] || {
+          studentId: it.studentId,
+          nisn: '',
+          tempat_lahir: '',
+          tgl_lahir: '',
+          agama: 'Islam',
+          alamat: '',
+          nama_ayah: '',
+          status_hidup_ayah: 'Masih Hidup' as const,
+          nama_ibu: '',
+          status_hidup_ibu: 'Masih Hidup' as const,
+        };
+        const entry: DapodikPdHistoryEntry = {
+          id: `hist-${Date.now()}-${it.studentId.slice(0, 6)}`,
+          tanggal: today,
+          tahun_ajaran: academicYear,
+          semester,
+          jenis: it.action === 'Lulus' ? 'Lulus' : 'Kenaikan Kelas',
+          dari: it.fromRombel,
+          ke: it.toRombel,
+          keterangan: it.note,
+        };
+        nextExt[it.studentId] = {
+          ...existing,
+          riwayatPendidikan: [entry, ...(existing.riwayatPendidikan || [])],
+        };
+      }
+      const nextPdKeluar = syncGraduatedStudentsToPdKeluar({
+        items: actionable,
+        students,
+        pdExtended: nextExt,
+        existingPdKeluar: prev.pdKeluar,
+        todayIso: today,
+      });
+      return {
+        ...prev,
+        pdExtended: nextExt,
+        pdKeluar: nextPdKeluar,
+        auditLogs: appendAudit(
+          prev,
+          'Riwayat Pendidikan',
+          'Promosi',
+          'Kenaikan Kelas',
+          `Memproses ${actionable.length} siswa dari ${actionable[0].fromRombel} ke ${actionable[0].toRombel} (${academicYear} Sem ${semester})`,
+        ),
+      };
+    });
+
+    const promotedStudents: Student[] = [];
+    for (const it of actionable) {
+      if (it.action === 'Naik Kelas') {
+        const st = students.find((s) => s.id === it.studentId);
+        if (st) {
+          promotedStudents.push({ ...st, rombel: it.toRombel });
+        }
+      }
+    }
+    if (promotedStudents.length > 0) {
+      if (onBatchUpdateStudents) {
+        onBatchUpdateStudents(promotedStudents);
+      } else {
+        for (const st of promotedStudents) {
+          onUpdateStudent(st);
+        }
+      }
+    }
+    notifySuccess(`${actionable.length} siswa berhasil diproses dan dicatat pada riwayat pendidikan.`);
+  };
+
+  const handleImportRows = (
+    entity: 'GTK' | 'Sarpras' | 'Rombel' | 'Jadwal' | 'Siswa',
+    validRows: Array<Record<string, string>>,
+    fileName: string,
+    totalRows: number,
+    failedRows: number,
+  ) => {
+    const job: DapodikImportExportJobItem = {
+      id: `job-${Date.now()}`,
+      waktu: formatDapodikTimestamp(),
+      jenis: 'Import',
+      entitas: entity,
+      format: fileName.toLowerCase().endsWith('.csv') ? 'CSV' : 'XLSX',
+      nama_file: fileName,
+      total_baris: totalRows,
+      berhasil: validRows.length,
+      gagal: failedRows,
+      aktor: actorLabel,
+      catatan: `Impor tervalidasi (${validRows.length} masuk, ${failedRows} ditolak/duplikat).`,
+    };
+
+    let importedStudentCount = validRows.length;
+    let studentDraftsToMerge: Record<string, Partial<DapodikPdExtended>> = {};
+    if (entity === 'Siswa') {
+      const { newStudents, pdExtendedDrafts } = buildImportedStudents({
+        validRows,
+        existingStudents: students,
+      });
+      importedStudentCount = newStudents.length;
+      studentDraftsToMerge = pdExtendedDrafts;
+      if (newStudents.length > 0 && onImportStudents) {
+        onImportStudents(newStudents);
+      } else if (newStudents.length > 0) {
+        notifyWarning('Handler impor siswa belum terhubung; data siswa tidak ditambahkan ke daftar utama.');
+        return;
+      }
+    }
+
+    const finalJob: DapodikImportExportJobItem = {
+      ...job,
+      berhasil: importedStudentCount,
+      gagal: failedRows + (entity === 'Siswa' ? Math.max(0, validRows.length - importedStudentCount) : 0),
+      catatan: `Impor tervalidasi (${importedStudentCount} masuk, ${failedRows} ditolak/duplikat).`,
+    };
+
+    setState((prev) => {
+      let next = { ...prev };
+      if (entity === 'Siswa') {
+        if (Object.keys(studentDraftsToMerge).length > 0) {
+          const nextExt = { ...prev.pdExtended };
+          for (const [sid, draft] of Object.entries(studentDraftsToMerge)) {
+            const baseExt: DapodikPdExtended = nextExt[sid] || {
+              studentId: sid,
+              nisn: draft.nisn || '',
+              tempat_lahir: '',
+              tgl_lahir: '',
+              agama: 'Islam',
+              alamat: '',
+              nama_ayah: '',
+              status_hidup_ayah: 'Masih Hidup',
+              nama_ibu: '',
+              status_hidup_ibu: 'Masih Hidup',
+            };
+            nextExt[sid] = {
+              ...baseExt,
+              ...(draft.nisn ? { nisn: draft.nisn } : {}),
+            };
+          }
+          next.pdExtended = nextExt;
+        }
+      } else if (entity === 'GTK') {
+        const added: DapodikPtkItem[] = validRows.map((r, i) => ({
+          id: `ptk-imp-${Date.now()}-${i}`,
+          nama: r.nama || 'Tanpa Nama',
+          nik: r.nik || '',
+          nuptk: r.nuptk || '',
+          nip: r.nip || '',
+          jk: r.jk === 'P' ? 'P' : 'L',
+          kategori: r.kategori === 'Tendik' ? 'Tendik' : 'Guru',
+          status_kepegawaian: r.status_kepegawaian || 'Guru Honor Sekolah',
+          jenis_ptk: r.jenis_ptk || 'Guru Kelas',
+          mapel: '-',
+          tmt_pns: '',
+          sertifikasi: 'Belum',
+          email: r.email || '',
+          aktif: true,
+        }));
+        next.ptk = [...added, ...prev.ptk];
+      } else if (entity === 'Sarpras') {
+        const added: DapodikRuangItem[] = validRows.map((r, i) => ({
+          id: `rng-imp-${Date.now()}-${i}`,
+          kode: r.kode || '',
+          nama: r.nama || 'Ruang Baru',
+          jenis: r.jenis || 'Ruang Teori/Kelas',
+          bangunan: r.bangunan || '',
+          lantai: Number(r.lantai) || 1,
+          luas: Number(r.luas) || 0,
+          kapasitas: Number(r.kapasitas) || 28,
+          kondisi: (['Baik', 'Rusak Ringan', 'Rusak Sedang', 'Rusak Berat'].includes(r.kondisi)
+            ? r.kondisi
+            : 'Baik') as DapodikRuangItem['kondisi'],
+        }));
+        next.ruang = [...added, ...prev.ruang];
+      } else if (entity === 'Rombel') {
+        const added: DapodikRombelItem[] = validRows.map((r, i) => ({
+          id: `rmb-imp-${Date.now()}-${i}`,
+          nama: (r.nama || 'Rombel').trim().toUpperCase(),
+          jenis: 'Reguler',
+          tingkat: r.tingkat || '1',
+          kurikulum: r.kurikulum || prev.sekolah.kurikulum,
+          tahun_ajaran: school.academicYear,
+          semester: school.semester,
+          wali_kelas: r.wali_kelas || '',
+          ruang: r.ruang || '',
+          jumlah_anggota: students.filter((s) => s.rombel === (r.nama || '').trim().toUpperCase()).length,
+          kapasitas: Number(r.kapasitas) || 28,
+          status_rombel: 'Aktif',
+        }));
+        next.rombel = [...added, ...prev.rombel];
+      } else if (entity === 'Jadwal') {
+        const added: DapodikJadwalItem[] = validRows.map((r, i) => ({
+          id: `jdw-imp-${Date.now()}-${i}`,
+          hari: (['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'].includes(r.hari)
+            ? r.hari
+            : 'Senin') as DapodikJadwalItem['hari'],
+          jam: r.jam || '07:30 - 09:00',
+          rombel: r.rombel || '',
+          mapel: r.mapel || '',
+          guru: r.guru || '',
+          ruang: r.ruang || '',
+        }));
+        next.jadwal = [...added, ...prev.jadwal];
+      }
+      next.importExportJobs = [finalJob, ...(prev.importExportJobs || [])].slice(0, 50);
+      next.auditLogs = appendAudit(
+        prev,
+        'Import & Export',
+        'Import',
+        entity,
+        `Impor ${importedStudentCount} baris dari ${fileName} (${finalJob.gagal} ditolak)`,
+      );
+      return next;
+    });
+
+    if (entity === 'Rombel' && validRows.length > 0) {
+      let draftSchool: SchoolProfile = {
+        ...school,
+        homeroomTeachers: { ...(school.homeroomTeachers || {}) },
+        classProfiles: { ...(school.classProfiles || {}) },
+      };
+      let changedAny = false;
+      for (const r of validRows) {
+        const patch = computeRombelSchoolSyncPatch({
+          school: draftSchool,
+          rombel: {
+            nama: (r.nama || '').trim().toUpperCase(),
+            jenis: 'Reguler',
+            wali_kelas: r.wali_kelas || '',
+            ruang: r.ruang || '',
+            kapasitas: Number(r.kapasitas) || 28,
+            status_rombel: 'Aktif',
+          },
+        });
+        if (patch) {
+          draftSchool = { ...draftSchool, ...patch };
+          changedAny = true;
+        }
+      }
+      if (changedAny) {
+        void onSaveSchoolProfile({
+          homeroomTeachers: draftSchool.homeroomTeachers,
+          classProfiles: draftSchool.classProfiles,
+        }).catch(() => {
+          notifyWarning('Impor rombel selesai, namun sinkron ke profil kelas tertunda.');
+        });
+      }
+    }
+
+    notifySuccess(`Berhasil mengimpor ${importedStudentCount} baris data ${entity}.`);
+  };
+
+  const handleLogExportJob = (job: Omit<DapodikImportExportJobItem, 'id' | 'waktu' | 'aktor'>) => {
+    setState((prev) => ({
+      ...prev,
+      importExportJobs: [
+        {
+          ...job,
+          id: `exp-${Date.now()}`,
+          waktu: formatDapodikTimestamp(),
+          aktor: actorLabel,
+        },
+        ...(prev.importExportJobs || []),
+      ].slice(0, 50),
+      auditLogs: appendAudit(
+        prev,
+        'Import & Export',
+        'Export',
+        job.entitas,
+        `Ekspor ${job.berhasil} baris ke ${job.nama_file}`,
+      ),
+    }));
+  };
+
   const renderSidebar = () => (
-    <div className="flex flex-col h-full bg-slate-900 text-slate-200 select-none">
-      <div className="px-4 py-3.5 bg-slate-950/60 border-b border-white/10 flex items-center gap-3 shrink-0">
-        <img
-          src="/images/dapodik/logo_dapodik_kotak.png"
-          alt="Dapodik"
-          className="w-8 h-8 object-contain rounded-lg bg-white/10 p-0.5 shrink-0"
-        />
+    <div className="flex flex-col h-full bg-white text-slate-700 select-none">
+      <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0 leading-tight">
-          <div className="text-xs font-bold text-white truncate">Data Pokok (Dapodik)</div>
-          <div className="text-[10px] text-slate-400 truncate">Modul v{state.appVersion}</div>
+          <div className="text-sm font-bold text-slate-900 truncate">Data Pokok Sekolah</div>
+          <div className="text-[11px] text-slate-500 truncate">
+            Acuan Dapodik v{state.appVersion}
+          </div>
         </div>
       </div>
 
-      <div className="px-3 py-2.5 border-b border-white/5 shrink-0">
+      <div className="px-3 py-2.5 border-b border-slate-100 shrink-0">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search
+            className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
           <input
             type="text"
             value={quickFilter}
             onChange={(e) => setQuickFilter(e.target.value)}
-            placeholder="Cari menu Dapodik..."
-            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+            placeholder="Cari menu..."
+            aria-label="Cari menu Data Pokok"
+            className="w-full h-9 pl-8 pr-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20"
           />
         </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5">
-        {filteredTree.map((item) => {
-          const hasChildren = Array.isArray(item.children);
-          const isOpen = Boolean(quickFilter.trim()) || expandedGroups[item.id];
-          const isChildActive = hasChildren && item.children!.some((c) => c.id === activeRoute);
-          const isActive = !hasChildren && activeRoute === item.id;
-
+      <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-4" aria-label="Menu Data Pokok Sekolah">
+        {DAPODIK_NAV_SECTIONS.map((section) => {
+          const sectionItems = filteredTree.filter(
+            (it) => (it.section || 'utama') === section.id,
+          );
+          if (sectionItems.length === 0) return null;
           return (
-            <div key={item.id}>
-              <button
-                type="button"
-                onClick={() =>
-                  hasChildren ? toggleGroup(item.id) : navigate(item.id as DapodikRouteId)
-                }
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs transition cursor-pointer relative ${
-                  isActive
-                    ? 'bg-sky-700 text-white font-semibold'
-                    : isChildActive
-                      ? 'bg-slate-800 text-white font-medium'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <DapodikIcon name={item.icon} className="w-4 h-4 shrink-0 opacity-90" />
-                <span className="flex-1 text-left truncate flex items-center gap-1.5">
-                  <span>{item.label}</span>
-                  {item.badge && (
-                    <sup className="text-[9px] font-extrabold text-rose-400">{item.badge}</sup>
-                  )}
-                </span>
+            <div key={section.id} className="space-y-0.5">
+              <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400">
+                {section.label}
+              </div>
+              {sectionItems.map((item) => {
+                const hasChildren = Array.isArray(item.children);
+                const isOpen = Boolean(quickFilter.trim()) || expandedGroups[item.id];
+                const isChildActive =
+                  hasChildren && item.children!.some((c) => c.id === activeRoute);
+                const isActive = !hasChildren && activeRoute === item.id;
 
-                {item.id === 'pesan' && unreadMessages > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white tabular-nums">
-                    {unreadMessages}
-                  </span>
-                )}
-                {item.id === 'validasi-group' && validation.invalidCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white tabular-nums">
-                    {validation.invalidCount}
-                  </span>
-                )}
-                {hasChildren &&
-                  (isOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  ))}
-              </button>
-
-              {hasChildren && isOpen && (
-                <div className="mt-0.5 ml-4 pl-2.5 border-l border-white/10 space-y-0.5">
-                  {item.children!.map((child) => {
-                    const cActive = activeRoute === child.id;
-                    return (
-                      <button
-                        key={child.id}
-                        type="button"
-                        onClick={() => navigate(child.id as DapodikRouteId)}
-                        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] transition cursor-pointer ${
-                          cActive
-                            ? 'bg-sky-700 text-white font-semibold'
-                            : child.danger
-                              ? 'text-rose-400 hover:bg-slate-800 hover:text-rose-300'
-                              : 'text-slate-300/90 hover:bg-slate-800 hover:text-white'
+                return (
+                  <div key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        hasChildren ? toggleGroup(item.id) : navigate(item.id as DapodikRouteId)
+                      }
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-sky-50 text-sky-900 font-semibold border border-sky-200/80'
+                          : isChildActive
+                            ? 'bg-slate-100/80 text-slate-900 font-medium border border-transparent'
+                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                      }`}
+                    >
+                      <DapodikIcon
+                        name={item.icon}
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive || isChildActive ? 'text-sky-800' : 'text-slate-400'
                         }`}
-                      >
-                        <DapodikIcon name={child.icon} className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                        <span className="truncate flex items-center gap-1">
-                          <span>{child.label}</span>
-                          {child.badge && (
-                            <sup className="text-[9px] font-extrabold text-rose-400">
-                              {child.badge}
-                            </sup>
-                          )}
+                      />
+                      <span className="flex-1 text-left truncate">{item.label}</span>
+
+                      {item.id === 'pesan' && unreadMessages > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                          {unreadMessages}
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                      )}
+                      {item.id === 'validasi-group' && validation.invalidCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
+                          {validation.invalidCount}
+                        </span>
+                      )}
+                      {hasChildren &&
+                        (isOpen ? (
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        ))}
+                    </button>
+
+                    {hasChildren && isOpen && (
+                      <div className="mt-0.5 ml-4 pl-2.5 border-l border-slate-200 space-y-0.5">
+                        {item.children!.map((child) => {
+                          const cActive = activeRoute === child.id;
+                          return (
+                            <button
+                              key={child.id}
+                              type="button"
+                              onClick={() => navigate(child.id as DapodikRouteId)}
+                              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                                cActive
+                                  ? 'bg-sky-50 text-sky-900 font-semibold'
+                                  : child.danger
+                                    ? 'text-rose-700 hover:bg-rose-50'
+                                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                              }`}
+                            >
+                              <span className="truncate">{child.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           );
         })}
@@ -559,12 +1204,69 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           students={students}
           ptk={state.ptk}
           rombel={state.rombel}
+          ekskulMaster={state.ekskulMaster}
+          pembelajaran={state.pembelajaran}
+          jadwal={state.jadwal}
+          kurikulumList={state.kurikulum}
+          ruangList={state.ruang}
+          schoolMembers={schoolMembers}
+          pdExtended={state.pdExtended}
           onAdd={(item: Omit<DapodikRombelItem, 'id'>) => addCollectionItem('rombel', item)}
           onUpdate={(id, patch) => updateCollectionItem('rombel', id, patch)}
           onDelete={(id) => deleteCollectionItem('rombel', id)}
-          onContinueSemester={(j, count) =>
-            notifySuccess(`Simulasi: ${count} rombel ${j} dilanjutkan ke semester aktif.`)
-          }
+          onContinueSemester={(j) => {
+            const unifiedForJenis =
+              j === 'Reguler'
+                ? computeUnifiedRegulerRombels({
+                    rombel: state.rombel,
+                    students,
+                    school,
+                    kurikulum: state.sekolah.kurikulum,
+                  })
+                : j === 'Ekskul'
+                  ? computeUnifiedEkskulRombels({
+                      rombel: state.rombel,
+                      ekskulMaster: state.ekskulMaster,
+                      students,
+                      school,
+                      kurikulum: state.sekolah.kurikulum,
+                    })
+                  : state.rombel.filter((r) => r.jenis === j);
+            const combined = [
+              ...state.rombel.filter((r) => r.jenis !== j),
+              ...unifiedForJenis,
+            ];
+            const res = buildContinueSemesterRombels({
+              rombel: combined,
+              jenis: j,
+              school,
+            });
+            if (res.addedCount === 0) {
+              notifyInfo(
+                `Rombel ${j} untuk TA ${res.targetTa} Semester ${res.targetSemester} sudah tersedia atau tidak ada rombel aktif.`,
+              );
+              return;
+            }
+            const cleanNextRombel = res.nextRombel.filter(
+              (r) => !r.id.startsWith('auto-erapor-') && !r.id.startsWith('auto-ekskul-'),
+            );
+            setState((prev) => ({
+              ...prev,
+              rombel: cleanNextRombel,
+              auditLogs: appendAudit(
+                prev,
+                'Rombongan Belajar',
+                'Tambah',
+                'rombel',
+                `Lanjutkan semester ${res.addedCount} rombel ${j} ke TA ${res.targetTa} Sem ${res.targetSemester}`,
+              ),
+            }));
+            notifySuccess(
+              `${res.addedCount} rombel ${j} berhasil disiapkan untuk TA ${res.targetTa} Semester ${res.targetSemester}. Riwayat lama diarsipkan.`,
+            );
+          }}
+          onOpenPromotion={() => navigate('RiwayatPendidikan')}
+          onNavigateRoute={navigate}
         />
       );
     }
@@ -622,9 +1324,68 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           <DapodikSekolahPage
             sekolah={state.sekolah}
             schoolProfile={school}
+            auditLogs={state.auditLogs || []}
             onUpdateSekolah={(next: DapodikSekolahData) => {
-              setState((prev) => ({ ...prev, sekolah: next }));
-              notifySuccess('Data sekolah Dapodik berhasil disimpan.');
+              setState((prev) => {
+                let nextEkskulMaster = prev.ekskulMaster;
+                if (Array.isArray(next.ekskul)) {
+                  const prevIds = new Set((prev.sekolah.ekskul || []).map((e) => e.id));
+                  const nextById = new Map(next.ekskul.map((e) => [e.id, e]));
+                  // Update matching items and drop active items removed via Profil Sekolah
+                  nextEkskulMaster = prev.ekskulMaster
+                    .filter((m) => {
+                      if (m.status !== 'Aktif') return true;
+                      if (prevIds.has(m.id) && !nextById.has(m.id)) return false;
+                      return true;
+                    })
+                    .map((m) => {
+                      const edited = nextById.get(m.id);
+                      if (!edited) return m;
+                      return {
+                        ...m,
+                        nama: edited.nama,
+                        pembina_nama: edited.pembina || m.pembina_nama,
+                        jadwal: edited.jadwal || m.jadwal,
+                      };
+                    });
+                  const existingMasterIds = new Set(nextEkskulMaster.map((m) => m.id));
+                  for (const item of next.ekskul) {
+                    if (!existingMasterIds.has(item.id)) {
+                      nextEkskulMaster = [
+                        ...nextEkskulMaster,
+                        {
+                          id: item.id,
+                          nama: item.nama,
+                          kategori: 'Pilihan',
+                          pembina_nama: item.pembina || '-',
+                          jadwal: item.jadwal || '-',
+                          ruang: '',
+                          anggota_ids: [],
+                          prestasi: [],
+                          status: 'Aktif',
+                        },
+                      ];
+                    }
+                  }
+                }
+                const projectedEkskul = projectEkskulMasterToSekolah(nextEkskulMaster, students);
+                return {
+                  ...prev,
+                  ekskulMaster: nextEkskulMaster,
+                  sekolah: {
+                    ...next,
+                    ekskul: projectedEkskul,
+                  },
+                  auditLogs: appendAudit(
+                    prev,
+                    'Sekolah',
+                    'Ubah',
+                    'Profil Sekolah',
+                    'Memperbarui profil satuan pendidikan / data periodik / sanitasi / internet',
+                  ),
+                };
+              });
+              notifySuccess('Data profil sekolah berhasil disimpan.');
             }}
             onSyncSchoolProfile={onSaveSchoolProfile}
           />
@@ -647,6 +1408,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         return (
           <DapodikRuangPage
             ruang={state.ruang}
+            bangunan={state.bangunan}
             onAdd={(item: Omit<DapodikRuangItem, 'id'>) => addCollectionItem('ruang', item)}
             onUpdate={(id, patch) => updateCollectionItem('ruang', id, patch)}
             onDelete={(id) => deleteCollectionItem('ruang', id)}
@@ -656,6 +1418,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         return (
           <DapodikAlatAngkutanBukuPage
             sarana={state.sarana}
+            ruang={state.ruang}
             onAdd={(item: Omit<DapodikSaranaItem, 'id'>) => addCollectionItem('sarana', item)}
             onUpdate={(id, patch) => updateCollectionItem('sarana', id, patch)}
             onDelete={(id) => deleteCollectionItem('sarana', id)}
@@ -681,6 +1444,8 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             key={activeRoute}
             keluar={activeRoute === 'PesertaDidikKeluar'}
             students={students}
+            academicYear={school.academicYear}
+            semester={school.semester}
             pdExtended={state.pdExtended}
             pdKeluar={state.pdKeluar}
             onSavePdExtended={handleSavePdExtended}
@@ -690,16 +1455,143 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             onDeletePdKeluar={(id) => deleteCollectionItem('pdKeluar', id)}
           />
         );
+      case 'OrangTuaWali':
+        return (
+          <DapodikOrangTuaPage
+            students={students}
+            pdExtended={state.pdExtended}
+            onOpenStudentModule={() => navigate('PesertaDidik')}
+          />
+        );
+      case 'DataPeriodik':
+        return (
+          <DapodikPeriodikRiwayatPage
+            mode="periodik"
+            school={school}
+            sekolah={state.sekolah}
+            students={students}
+            pdExtended={state.pdExtended}
+            onOpenStudentModule={() => navigate('PesertaDidik')}
+            onConfirmPromotion={handleConfirmPromotion}
+          />
+        );
+      case 'RiwayatPendidikan':
+        return (
+          <DapodikPeriodikRiwayatPage
+            mode="riwayat"
+            school={school}
+            sekolah={state.sekolah}
+            students={students}
+            pdExtended={state.pdExtended}
+            onOpenStudentModule={() => navigate('PesertaDidik')}
+            onConfirmPromotion={handleConfirmPromotion}
+          />
+        );
+      case 'Kurikulum':
+        return (
+          <DapodikKurikulumPage
+            kurikulum={state.kurikulum || []}
+            onAdd={(item: Omit<DapodikKurikulumItem, 'id'>) => addCollectionItem('kurikulum', item)}
+            onUpdate={(id, patch) => updateCollectionItem('kurikulum', id, patch)}
+            onDelete={(id) => deleteCollectionItem('kurikulum', id)}
+          />
+        );
+      case 'Pembelajaran':
+        return (
+          <DapodikPembelajaranPage
+            pembelajaran={state.pembelajaran || []}
+            school={school}
+            students={students}
+            subjects={subjects}
+            ptk={state.ptk}
+            ruang={state.ruang}
+            kurikulum={state.kurikulum || []}
+            onAdd={(item: Omit<DapodikPembelajaranItem, 'id'>) => addCollectionItem('pembelajaran', item)}
+            onUpdate={(id, patch) => updateCollectionItem('pembelajaran', id, patch)}
+            onDelete={(id) => deleteCollectionItem('pembelajaran', id)}
+            onSyncFromCatalog={(items) => {
+              if (items.length === 0) {
+                notifyInfo('Seluruh mata pelajaran di Katalog Akademik sudah tersinkron untuk periode ini.');
+                return;
+              }
+              setState((prev) => ({
+                ...prev,
+                pembelajaran: [
+                  ...items.map((it, i) => ({ ...it, id: `pb-sync-${Date.now()}-${i}` })),
+                  ...(prev.pembelajaran || []),
+                ],
+                auditLogs: appendAudit(
+                  prev,
+                  'Pembelajaran',
+                  'Tambah',
+                  'Sinkron Katalog',
+                  `Menarik ${items.length} entri pembelajaran dari Katalog Akademik e-Rapor`,
+                ),
+              }));
+              notifySuccess(`${items.length} entri pembelajaran ditambahkan dari Katalog Akademik.`);
+            }}
+          />
+        );
+      case 'PenugasanGuru':
+        return (
+          <DapodikPenugasanPage
+            penugasan={state.penugasan || []}
+            ptk={state.ptk}
+            onAdd={(item: Omit<DapodikPenugasanItem, 'id'>) => addCollectionItem('penugasan', item)}
+            onUpdate={(id, patch) => updateCollectionItem('penugasan', id, patch)}
+            onDelete={(id) => deleteCollectionItem('penugasan', id)}
+          />
+        );
+      case 'EkskulMaster':
+        return (
+          <DapodikEkskulPage
+            ekskulMaster={state.ekskulMaster || []}
+            ptk={state.ptk}
+            students={students}
+            onAdd={(item: Omit<DapodikEkskulMasterItem, 'id'>) => addCollectionItem('ekskulMaster', item)}
+            onUpdate={(id, patch) => updateCollectionItem('ekskulMaster', id, patch)}
+            onDelete={(id) => deleteCollectionItem('ekskulMaster', id)}
+          />
+        );
       case 'Jadwal':
         return (
           <DapodikJadwalPage
             jadwal={state.jadwal}
+            teachingSchedules={schedules}
             students={students}
             subjects={subjects}
             ptk={state.ptk}
             onAdd={(item: Omit<DapodikJadwalItem, 'id'>) => addCollectionItem('jadwal', item)}
             onUpdate={(id, patch) => updateCollectionItem('jadwal', id, patch)}
             onDelete={(id) => deleteCollectionItem('jadwal', id)}
+            onSyncFromTeachingSchedules={() => {
+              const created = buildJadwalFromTeachingSchedules({
+                teachingSchedules: schedules,
+                subjects,
+                rombel: state.rombel,
+                school,
+                existing: state.jadwal,
+              });
+              if (created.length === 0) {
+                notifyInfo('Seluruh jadwal aktif e-Rapor sudah tersinkron di Data Pokok.');
+                return;
+              }
+              setState((prev) => ({
+                ...prev,
+                jadwal: [
+                  ...created.map((it, i) => ({ ...it, id: `jdw-sync-${Date.now()}-${i}` })),
+                  ...prev.jadwal,
+                ],
+                auditLogs: appendAudit(
+                  prev,
+                  'Jadwal',
+                  'Tambah',
+                  'Sinkron Jadwal e-Rapor',
+                  `Menarik ${created.length} entri jadwal aktif dari e-Rapor`,
+                ),
+              }));
+              notifySuccess(`${created.length} jadwal berhasil ditarik dari e-Rapor.`);
+            }}
           />
         );
       case 'Validasi':
@@ -709,11 +1601,21 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             pusat={activeRoute === 'ValidasiPusat'}
             validation={validation}
             onNavigate={navigate}
-            onNotifyRecheck={() =>
+            onNotifyRecheck={() => {
+              setState((prev) => ({
+                ...prev,
+                auditLogs: appendAudit(
+                  prev,
+                  'Validasi',
+                  'Validasi',
+                  'Validasi Internal',
+                  `Pemeriksaan ulang: ${validation.invalidCount} Invalid, ${validation.warningCount} Warning, ${validation.incompleteCount} Belum lengkap`,
+                ),
+              }));
               notifySuccess(
-                `Validasi selesai: ${validation.invalidCount} Invalid, ${validation.warningCount} Warning, ${validation.validCount} Valid.`,
-              )
-            }
+                `Validasi selesai: ${validation.invalidCount} Invalid, ${validation.warningCount} Warning, ${validation.incompleteCount} Belum lengkap.`,
+              );
+            }}
           />
         );
       case 'Sinkronisasi':
@@ -723,17 +1625,45 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             key={activeRoute}
             mode={activeRoute === 'TarikData' ? 'tarikdata' : 'sinkronisasi'}
             state={state}
+            school={school}
+            students={students}
             studentCount={students.length}
             validation={validation}
             onNavigate={navigate}
             onAddLog={handleAddSyncLog}
             onCloudSync={async () => {
+              await flushPendingCloudSave();
               await onSyncCloud();
               await pullDapodikFromCloud(true);
             }}
             isSyncingCloud={isSyncingCloud || cloudStatus === 'saving' || cloudStatus === 'loading'}
           />
         );
+      case 'ImportExport':
+      case 'ImportData':
+      case 'ExportData':
+        return (
+          <DapodikImportExportPage
+            key={activeRoute}
+            initialTab={activeRoute === 'ExportData' ? 'export' : 'import'}
+            state={state}
+            school={school}
+            students={students}
+            onImportRows={handleImportRows}
+            onLogExportJob={handleLogExportJob}
+            onNotify={(msg) => notifyInfo(msg)}
+          />
+        );
+      case 'Referensi':
+        return (
+          <DapodikReferensiPage
+            referensi={state.referensi || []}
+            onAdd={(item: Omit<DapodikReferensiItem, 'id'>) => addCollectionItem('referensi', item)}
+            onUpdate={(id, patch) => updateCollectionItem('referensi', id, patch)}
+          />
+        );
+      case 'RiwayatPerubahan':
+        return <DapodikAuditLogPage auditLogs={state.auditLogs || []} />;
       case 'Unduhan':
         return (
           <DapodikUnduhanPage
@@ -765,8 +1695,9 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
               setState((prev) => ({
                 ...prev,
                 settings: { ...prev.settings, ...patch },
+                auditLogs: appendAudit(prev, 'Pengaturan', 'Ubah', 'Pengaturan Modul', 'Memperbarui konfigurasi Data Pokok'),
               }));
-              notifySuccess('Pengaturan Dapodik diperbarui.');
+              notifySuccess('Pengaturan Data Pokok diperbarui.');
             }}
             onLoadSampleData={handleLoadSampleData}
             onResetDapodikData={handleResetDapodikData}
@@ -782,25 +1713,25 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-slate-100/70 overflow-hidden shadow-xs flex min-h-[760px]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[250px] shrink-0 border-r border-slate-800">
+    <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden flex min-h-[720px]">
+      <aside className="hidden lg:block w-[236px] shrink-0 border-r border-slate-200/80 bg-white">
         <div className="h-full">{renderSidebar()}</div>
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-[265px] h-full shadow-2xl">{renderSidebar()}</div>
+          <div className="w-[264px] h-full shadow-xl bg-white border-r border-slate-200/80">
+            {renderSidebar()}
+          </div>
           <div
-            className="flex-1 bg-slate-900/50 relative"
+            className="flex-1 bg-slate-900/40 backdrop-blur-[1px] relative"
             onClick={() => setMobileNavOpen(false)}
           >
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
-              aria-label="Tutup menu Dapodik"
-              className="absolute top-3 right-3 p-2 rounded-full bg-white text-slate-900 shadow-md"
+              aria-label="Tutup menu Data Pokok"
+              className="absolute top-3 right-3 p-2 rounded-lg bg-white text-slate-900 border border-slate-200 shadow-md cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -808,91 +1739,92 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         </div>
       )}
 
-      {/* Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex-1 flex flex-col min-w-0 bg-white">
+        <div className="px-5 sm:px-6 lg:px-7 h-12 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-              aria-label="Buka menu Dapodik"
+              className="lg:hidden min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+              aria-label="Buka menu Data Pokok"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="text-xs sm:text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+            <nav aria-label="Breadcrumb Data Pokok" className="text-xs truncate flex items-center gap-1.5">
+              <span className="text-slate-400 hidden sm:inline">{activeBreadcrumb.section}</span>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">/</span>
               {activeBreadcrumb.parent && (
                 <>
-                  <span className="text-slate-400 font-normal hidden sm:inline">
-                    {activeBreadcrumb.parent}
-                  </span>
-                  <span className="text-slate-300 hidden sm:inline">/</span>
+                  <span className="text-slate-400 hidden md:inline">{activeBreadcrumb.parent}</span>
+                  <span className="text-slate-300 hidden md:inline" aria-hidden="true">/</span>
                 </>
               )}
-              <span>{activeBreadcrumb.label}</span>
-            </div>
+              <span className="font-medium text-slate-900 truncate">{activeBreadcrumb.label}</span>
+            </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-4 shrink-0 text-xs">
             <button
               type="button"
-              onClick={() => void pullDapodikFromCloud(false)}
+              onClick={() => {
+                void flushPendingCloudSave().then(() => pullDapodikFromCloud(false));
+              }}
               disabled={cloudStatus === 'loading' || cloudStatus === 'saving'}
               title={
                 cloudErrorMsg ||
-                'Klik untuk menarik ulang data Dapodik terbaru dari Cloud Firestore'
+                'Klik untuk menarik ulang data Data Pokok terbaru dari Cloud Firestore'
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer disabled:opacity-60 ${
+              className={`inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
                 cloudStatus === 'synced'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                  ? 'text-emerald-700 hover:text-emerald-800'
                   : cloudStatus === 'error'
-                    ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                    : 'bg-sky-50 text-sky-800 border-sky-200'
+                    ? 'text-rose-700 hover:text-rose-800'
+                    : 'text-sky-800'
               }`}
             >
               {cloudStatus === 'loading' || cloudStatus === 'saving' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               ) : cloudStatus === 'error' ? (
-                <CloudOff className="w-3.5 h-3.5" />
+                <CloudOff className="w-3.5 h-3.5" aria-hidden="true" />
               ) : (
-                <Cloud className="w-3.5 h-3.5" />
+                <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>
+              <span className="hidden sm:inline">
                 {cloudStatus === 'loading'
-                  ? 'Memuat Cloud...'
+                  ? 'Memuat...'
                   : cloudStatus === 'saving'
-                    ? 'Menyimpan Cloud...'
+                    ? 'Menyimpan...'
                     : cloudStatus === 'error'
                       ? 'Cloud Tertunda'
-                      : 'Cloud Tersinkron'}
+                      : 'Tersinkron'}
               </span>
-              {cloudStatus === 'synced' && <RefreshCw className="w-3 h-3 opacity-60" />}
+              {cloudStatus === 'synced' && <RefreshCw className="w-3 h-3 opacity-60 hidden sm:inline" aria-hidden="true" />}
             </button>
+
+            <span className="w-px h-3.5 bg-slate-200 hidden sm:inline-block" aria-hidden="true" />
 
             <button
               type="button"
               onClick={() => navigate('Validasi')}
-              className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900 cursor-pointer tabular-nums whitespace-nowrap"
             >
-              <span className="inline-flex items-center gap-1 text-rose-300 tabular-nums">
-                <XCircle className="w-3.5 h-3.5" /> {validation.invalidCount}
+              <span className={validation.invalidCount > 0 ? 'text-rose-700 font-semibold' : 'text-slate-500'}>
+                {validation.invalidCount} Invalid
               </span>
-              <span className="inline-flex items-center gap-1 text-amber-300 tabular-nums">
-                <AlertTriangle className="w-3.5 h-3.5" /> {validation.warningCount}
-              </span>
-              <span className="inline-flex items-center gap-1 text-emerald-300 tabular-nums">
-                <CheckCircle2 className="w-3.5 h-3.5" /> {validation.validCount}
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className={validation.warningCount > 0 ? 'text-amber-700 font-semibold' : 'text-slate-500'}>
+                {validation.warningCount} Warning
               </span>
             </button>
           </div>
         </div>
 
         {cloudStatus === 'error' && cloudErrorMsg && (
-          <div className="mx-4 sm:mx-5 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <div className="mx-5 sm:mx-6 lg:mx-7 mt-5 p-3.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-start gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <span className="break-words">
-                Data Dapodik aman tersimpan di perangkat ini, namun sinkronisasi ke Cloud Firestore
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span className="break-words leading-relaxed">
+                Data Pokok tersimpan di perangkat ini, namun sinkronisasi ke Cloud Firestore
                 belum berhasil: <strong>{cloudErrorMsg}</strong>
               </span>
             </div>
@@ -905,7 +1837,7 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
                     lastSyncedStateRef.current = state;
                     setCloudStatus('synced');
                     setCloudErrorMsg(null);
-                    notifySuccess('Seluruh data Dapodik berhasil disimpan ke Cloud Firestore.');
+                    notifySuccess('Seluruh data Data Pokok berhasil disimpan ke Cloud Firestore.');
                   })
                   .catch((err) => {
                     const msg = formatCloudErrorMessage(err);
@@ -914,15 +1846,40 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
                     notifyError(`Gagal menyimpan ke Cloud Firestore: ${msg}`);
                   });
               }}
-              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 shrink-0 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-medium hover:bg-amber-800 shrink-0 cursor-pointer"
             >
-              Coba Simpan ke Cloud
+              Coba Simpan Ulang
             </button>
           </div>
         )}
 
-        <div className="flex-1 p-4 sm:p-5 overflow-x-hidden">{renderContent()}</div>
+        <div className="flex-1 p-5 sm:p-6 lg:p-7 overflow-x-hidden">{renderContent()}</div>
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDelete)}
+        variant="danger"
+        title="Konfirmasi Hapus Data"
+        description={
+          pendingDelete ? (
+            <div className="space-y-1.5">
+              <p>
+                Apakah Anda yakin ingin menghapus <strong>{pendingDelete.label}</strong>? Tindakan
+                ini akan tercatat di Riwayat Perubahan.
+              </p>
+              {pendingDelete.warning && (
+                <p className="text-amber-700 font-medium">{pendingDelete.warning}</p>
+              )}
+            </div>
+          ) : (
+            ''
+          )
+        }
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={confirmDeleteCollectionItem}
+      />
     </div>
   );
 };

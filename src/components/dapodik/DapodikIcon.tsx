@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Activity,
   ArrowDownCircle,
   Award,
   BookMarked,
@@ -12,12 +13,15 @@ import {
   CheckSquare,
   ClipboardList,
   Cloud,
+  Database,
   Download,
   FileCheck,
+  FileSpreadsheet,
   FileText,
   GitMerge,
   Globe,
   GraduationCap,
+  History,
   Home,
   Info,
   Landmark,
@@ -83,6 +87,10 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   ArrowDownCircle,
   Download,
   User,
+  Activity,
+  Database,
+  FileSpreadsheet,
+  History,
   Settings,
   Info,
 };

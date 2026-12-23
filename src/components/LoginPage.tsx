@@ -466,7 +466,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             )}
           </AnimatePresence>
 
-          {modeGate === 'verify-email' ? (
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={modeGate === 'verify-email' ? 'verify-email' : mode}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: EASE_SMOOTH }}
+            >
+              {modeGate === 'verify-email' ? (
             <div className="mt-5 sm:mt-6 space-y-3">
               <button
                 type="button"
@@ -676,7 +684,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </>
               )}
             </>
-          )}
+              )}
+            </motion.div>
+          </AnimatePresence>
         </motion.section>
       </main>
     </div>

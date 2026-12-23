@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
-import { Download, FileSpreadsheet, Printer, Save, Search } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Download, FileSpreadsheet, PenLine, Printer, Save, Search } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 import { AnimatedBanner, AnimatedCard, AnimatedSection, EASE_SMOOTH } from './MotionPrimitives';
+import { formatCloudErrorMessage } from '../services/raporStorage';
 import type {
   GradingConfig,
   RombelId,
@@ -18,10 +19,12 @@ import {
   computeGradeSummary,
   createEmptyGrade,
   getAssignedRombels,
-  getSchoolRombelsFromStudents,
+  getEffectiveSchoolRombels,
   getSubjectsForRombel,
   resolveSubjectForRombel,
+  setHomeroomTeacherInSchool,
   sortStudentsAlphabetically,
+  syncHomeroomTeachersAndClassProfiles,
 } from '../utils/grading';
 import { notifyError, notifySuccess } from '../utils/notifications';
 import { downloadClassRaporPdf, downloadStudentRaporPdf } from '../utils/pdfGenerator';
@@ -41,6 +44,9 @@ interface RaporPreviewViewProps {
   onSelectStudent: (studentId: string) => void;
   onChangeSemester: (semester: Semester) => void;
   onUpdateNote: (note: StudentRaporNote) => void;
+  isAdmin?: boolean;
+  onSaveSchool?: (nextSchool: SchoolProfile) => Promise<void>;
+  onOpenClasses?: () => void;
 }
 
 export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
@@ -57,12 +63,37 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
   onSelectStudent,
   onChangeSemester,
   onUpdateNote,
+  isAdmin = false,
+  onSaveSchool,
+  onOpenClasses,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<StudentRaporNote | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [noteStatus, setNoteStatus] = useState<string | null>(null);
+  const [schoolDraft, setSchoolDraft] = useState<SchoolProfile>(school);
+  const [signatureError, setSignatureError] = useState<string | null>(null);
+  const [signatureStatus, setSignatureStatus] = useState<string | null>(null);
+  const [confirmSaveSignatureOpen, setConfirmSaveSignatureOpen] = useState(false);
+  const [isSavingSignature, setIsSavingSignature] = useState(false);
+
+  const canEditSignature = Boolean(isAdmin && onSaveSchool);
+
+  useEffect(() => {
+    setSchoolDraft(school);
+  }, [school]);
+
+  const isSignatureDirty = useMemo(() => {
+    return (
+      schoolDraft.headmasterName !== school.headmasterName ||
+      schoolDraft.headmasterNip !== school.headmasterNip ||
+      schoolDraft.reportDate !== school.reportDate ||
+      JSON.stringify(schoolDraft.homeroomTeachers) !== JSON.stringify(school.homeroomTeachers)
+    );
+  }, [schoolDraft, school]);
+
+  const previewSchool = canEditSignature ? schoolDraft : school;
 
   const classStudents = useMemo(() => {
     return sortStudentsAlphabetically(students.filter((s) => s.rombel === selectedRombel));
@@ -84,7 +115,10 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
     );
   }, [classStudents, selectedStudentId]);
 
-  const schoolRombels = useMemo(() => getSchoolRombelsFromStudents(students), [students]);
+  const schoolRombels = useMemo(
+    () => getEffectiveSchoolRombels(students, school),
+    [students, school],
+  );
 
   const assignedRombels = useMemo(() => {
     const list = getAssignedRombels(allSubjects, schoolRombels);
@@ -199,6 +233,45 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
     notifySuccess(msg);
   };
 
+  const handleRequestSaveSignature = () => {
+    if (!canEditSignature) return;
+    setSignatureStatus(null);
+    setSignatureError(null);
+    setConfirmSaveSignatureOpen(true);
+  };
+
+  const handleConfirmSaveSignature = async () => {
+    if (!onSaveSchool) return;
+    setIsSavingSignature(true);
+    setSignatureError(null);
+    try {
+      const nextHomeroomTeachers: SchoolProfile['homeroomTeachers'] = {
+        ...school.homeroomTeachers,
+      };
+      for (const [rombelKey, teacherName] of Object.entries(schoolDraft.homeroomTeachers)) {
+        nextHomeroomTeachers[rombelKey as RombelId] = teacherName;
+      }
+      const syncedSchool = syncHomeroomTeachersAndClassProfiles({
+        ...school,
+        headmasterName: schoolDraft.headmasterName.trim(),
+        headmasterNip: schoolDraft.headmasterNip.trim(),
+        reportDate: schoolDraft.reportDate.trim(),
+        homeroomTeachers: nextHomeroomTeachers,
+      });
+      await onSaveSchool(syncedSchool);
+      setConfirmSaveSignatureOpen(false);
+      const msg = 'Pengaturan tanda tangan rapor berhasil disimpan.';
+      setSignatureStatus(msg);
+      notifySuccess(msg);
+    } catch (error) {
+      const msg = `Tanda tangan rapor gagal disimpan: ${formatCloudErrorMessage(error)}`;
+      setSignatureError(msg);
+      notifyError(msg);
+    } finally {
+      setIsSavingSignature(false);
+    }
+  };
+
   const handleDownloadStudentPdf = () => {
     if (!activeStudent) return;
     const filename = downloadStudentRaporPdf(
@@ -259,7 +332,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, delay: 0.02, ease: EASE_SMOOTH }}
-        className="app-card no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+        className="app-card no-print lg:col-span-4 bg-white border border-slate-200/80 rounded-lg p-4 sm:p-5 space-y-4"
       >
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -542,13 +615,197 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
           </AnimatedSection>
         )}
 
+        {/* Pengaturan Tanda Tangan Rapor */}
+        <AnimatedSection
+          delay={0.16}
+          data-testid="report-signature-card"
+          className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+              <PenLine className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug">
+                Tanda Tangan Rapor
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                Penandatangan kepala sekolah, wali kelas per rombel, dan tanggal pengesahan rapor.
+                {!canEditSignature && ' Hanya Admin Sekolah yang dapat mengubah pengaturan ini.'}
+              </p>
+            </div>
+          </div>
+
+          <fieldset disabled={!canEditSignature} className="space-y-3 border-0 p-0 m-0 min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="sch-head" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Nama Kepala Sekolah
+                </label>
+                <input
+                  id="sch-head"
+                  type="text"
+                  value={previewSchool.headmasterName}
+                  placeholder="Nama & gelar kepala sekolah"
+                  onChange={(e) => {
+                    setConfirmSaveSignatureOpen(false);
+                    setSignatureStatus(null);
+                    setSchoolDraft({ ...schoolDraft, headmasterName: e.target.value });
+                  }}
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                />
+              </div>
+              <div>
+                <label htmlFor="sch-nip" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  NIP Kepala Sekolah
+                </label>
+                <input
+                  id="sch-nip"
+                  type="text"
+                  value={previewSchool.headmasterNip}
+                  placeholder="NIP (opsional)"
+                  onChange={(e) => {
+                    setConfirmSaveSignatureOpen(false);
+                    setSignatureStatus(null);
+                    setSchoolDraft({ ...schoolDraft, headmasterNip: e.target.value });
+                  }}
+                  className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="sch-date" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Tanggal Rapor
+                </label>
+                <input
+                  id="sch-date"
+                  type="text"
+                  value={previewSchool.reportDate}
+                  placeholder="Contoh: 20 Desember 2025"
+                  onChange={(e) => {
+                    setConfirmSaveSignatureOpen(false);
+                    setSignatureStatus(null);
+                    setSchoolDraft({ ...schoolDraft, reportDate: e.target.value });
+                  }}
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="sch-wali" className="text-xs font-medium text-slate-700">
+                    {selectedRombel ? `Wali Kelas ${selectedRombel}` : 'Wali Kelas'}
+                  </label>
+                  {assignedRombels.length > 0 && (
+                    <select
+                      aria-label="Pilih Rombel untuk Wali Kelas"
+                      value={selectedRombel}
+                      onChange={(e) => onChangeRombel(e.target.value as RombelId)}
+                      className="text-xs font-mono bg-slate-50 border border-slate-300 rounded px-2 py-0.5 text-slate-700 disabled:opacity-60"
+                    >
+                      {assignedRombels.map((r) => (
+                        <option key={r} value={r}>
+                          Kelas {r}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <input
+                  id="sch-wali"
+                  type="text"
+                  disabled={!canEditSignature || !selectedRombel}
+                  value={selectedRombel ? previewSchool.homeroomTeachers[selectedRombel] || '' : ''}
+                  placeholder={
+                    selectedRombel ? `Nama wali kelas ${selectedRombel}` : 'Pilih rombel dahulu'
+                  }
+                  onChange={(e) => {
+                    if (!selectedRombel) return;
+                    setConfirmSaveSignatureOpen(false);
+                    setSignatureStatus(null);
+                    setSchoolDraft(
+                      setHomeroomTeacherInSchool(schoolDraft, selectedRombel, e.target.value),
+                    );
+                  }}
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                />
+                {canEditSignature && onOpenClasses && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    Untuk mengatur guru pendamping, ruang kelas, &amp; kapasitas, buka menu{' '}
+                    <button
+                      type="button"
+                      onClick={onOpenClasses}
+                      className="font-semibold text-sky-800 hover:underline"
+                    >
+                      Kelas
+                    </button>
+                    .
+                  </p>
+                )}
+              </div>
+            </div>
+          </fieldset>
+
+          <AnimatedBanner show={Boolean(signatureError)} bannerKey="rapor-signature-error">
+            <div
+              role="alert"
+              className="bg-rose-50 border border-rose-200 text-rose-900 px-3 py-2 rounded-lg font-medium"
+            >
+              {signatureError}
+            </div>
+          </AnimatedBanner>
+
+          <AnimatedBanner show={Boolean(signatureStatus)} bannerKey="rapor-signature-status">
+            <div
+              role="status"
+              className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-3 py-2 rounded-lg font-medium"
+            >
+              {signatureStatus}
+            </div>
+          </AnimatedBanner>
+
+          {canEditSignature && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
+              <span className="text-[11px] text-slate-500">
+                {isSignatureDirty
+                  ? 'Perubahan tampil langsung di pratinjau. Simpan untuk menerapkan ke unduhan PDF & cloud.'
+                  : 'Semua perubahan tanda tangan rapor tersinkronisasi.'}
+              </span>
+              <button
+                type="button"
+                disabled={!isSignatureDirty}
+                onClick={handleRequestSaveSignature}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 min-h-[40px] sm:min-h-0 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                Simpan Tanda Tangan
+              </button>
+            </div>
+          )}
+
+          <ConfirmModal
+            isOpen={Boolean(canEditSignature && confirmSaveSignatureOpen)}
+            title="Konfirmasi Simpan Tanda Tangan Rapor"
+            description="Yakin ingin menyimpan perubahan nama kepala sekolah, NIP, tanggal rapor, dan wali kelas ke cloud?"
+            variant="success"
+            confirmLabel="Ya, Simpan Tanda Tangan"
+            cancelLabel="Batal"
+            isProcessing={isSavingSignature}
+            onCancel={() => setConfirmSaveSignatureOpen(false)}
+            onConfirm={handleConfirmSaveSignature}
+          />
+        </AnimatedSection>
+
         {/* Lembar Rapor A4 */}
+        <AnimatePresence mode="wait" initial={false}>
         {activeStudent ? (
           <motion.article
             key={`${activeStudent.id}-${selectedSemester}`}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: EASE_SMOOTH }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: EASE_SMOOTH }}
             className="app-card print-only-sheet bg-white border border-slate-200 rounded-xl p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 text-slate-900"
           >
             <header className="text-center border-b-2 border-sky-900 pb-4 space-y-1">
@@ -738,18 +995,21 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                 <p>Kepala Sekolah</p>
                 <div className="h-12 sm:h-14" />
                 <p className="font-semibold underline">
-                  {school.headmasterName || '( ...................................... )'}
+                  {previewSchool.headmasterName || '( ...................................... )'}
                 </p>
-                {school.headmasterNip && (
-                  <p className="text-xs text-slate-500 font-mono mt-0.5">NIP. {school.headmasterNip}</p>
+                {previewSchool.headmasterNip && (
+                  <p className="text-xs text-slate-500 font-mono mt-0.5">
+                    NIP. {previewSchool.headmasterNip}
+                  </p>
                 )}
               </div>
               <div>
-                <p>{school.reportDate || '....................'}</p>
+                <p>{previewSchool.reportDate || '....................'}</p>
                 <p>Wali Kelas {activeStudent.rombel}</p>
                 <div className="h-12 sm:h-14" />
                 <p className="font-semibold underline">
-                  {school.homeroomTeachers[activeStudent.rombel] || `Wali Kelas ${activeStudent.rombel}`}
+                  {previewSchool.homeroomTeachers[activeStudent.rombel] ||
+                    `Wali Kelas ${activeStudent.rombel}`}
                 </p>
               </div>
             </footer>
@@ -759,12 +1019,14 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
             key="rapor-empty"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: EASE_SMOOTH }}
             className="app-card bg-white border border-slate-200 rounded-xl px-5 py-8 sm:p-10 text-center text-sm text-slate-600 leading-relaxed"
           >
             Pilih kelas yang memiliki daftar murid untuk melihat pratinjau rapor.
           </motion.div>
         )}
+        </AnimatePresence>
       </div>
     </div>
   );

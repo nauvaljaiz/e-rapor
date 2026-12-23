@@ -51,6 +51,122 @@ export interface AttendanceRecord {
   alfa: number;
 }
 
+export type AttendanceStatus = 'H' | 'S' | 'I' | 'A';
+
+export interface DailyStudentAttendanceEntry {
+  status: AttendanceStatus;
+  note?: string;
+}
+
+export interface ClassAttendanceSession {
+  id: string; // `${semester}_${rombel}_${date}` or `${academicYearSanitized}_${semester}_${rombel}_${date}`
+  rombel: RombelId;
+  semester: Semester;
+  academicYear?: string;
+  date: string; // YYYY-MM-DD
+  records: Record<string, DailyStudentAttendanceEntry>;
+  authorId?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export type SubjectAttendanceSessionStatus = 'draft' | 'submitted' | 'locked';
+
+export interface TeachingSchedule {
+  id: string;
+  rombel: RombelId;
+  subjectId: string;
+  teacherUid: string;
+  teacherName: string;
+  dayOfWeek: IsoWeekday; // 1=Senin .. 7=Minggu
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  semester: Semester;
+  academicYear: string;
+  effectiveFrom?: string; // YYYY-MM-DD
+  effectiveTo?: string; // YYYY-MM-DD
+  isActive: boolean;
+  notes?: string;
+  authorId?: string;
+  updatedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SubjectAttendanceSession {
+  id: string; // `${semester}_${rombel}_${subjectId}_${scheduleId}_${date}`
+  rombel: RombelId;
+  subjectId: string;
+  scheduleId: string;
+  teacherUid: string;
+  teacherName: string;
+  semester: Semester;
+  academicYear: string;
+  date: string; // YYYY-MM-DD
+  dayOfWeek: IsoWeekday;
+  startTime?: string;
+  endTime?: string;
+  status: SubjectAttendanceSessionStatus;
+  records: Record<string, DailyStudentAttendanceEntry>;
+  authorId?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type AttendanceAuditActorRole = 'admin' | 'homeroom' | 'subject_teacher';
+
+export interface AttendanceAuditLog {
+  id: string;
+  attendanceType: 'class' | 'subject';
+  sessionId: string;
+  rombel: RombelId;
+  subjectId?: string;
+  scheduleId?: string;
+  semester: Semester;
+  academicYear: string;
+  date: string;
+  action: 'create' | 'update' | 'delete' | 'lock' | 'unlock';
+  origin: 'online' | 'offline_sync';
+  actorUid: string;
+  actorName: string;
+  actorRole: AttendanceAuditActorRole;
+  summary: string;
+  createdAt: string;
+}
+
+export type OfflineQueueStatus =
+  | 'pending_sync'
+  | 'syncing'
+  | 'conflict'
+  | 'rejected'
+  | 'error';
+
+export interface OfflineAttendanceQueueItem {
+  queueId: string;
+  kind: 'class' | 'subject';
+  action?: 'save' | 'delete';
+  schoolId?: string;
+  sessionId: string;
+  rombel: RombelId;
+  subjectId?: string;
+  scheduleId?: string;
+  date: string;
+  semester: Semester;
+  academicYear: string;
+  records: Record<string, DailyStudentAttendanceEntry>;
+  sessionStatus?: SubjectAttendanceSessionStatus;
+  startTime?: string;
+  endTime?: string;
+  actorUid: string;
+  actorName?: string;
+  baseUpdatedAt?: string;
+  queuedAt: string;
+  status: OfflineQueueStatus;
+  statusReason?: string;
+}
+
 export interface FormativeScores {
   tp1: number | null;
   tp2: number | null;
@@ -112,6 +228,19 @@ export interface GradingConfig {
   kkm: number;
 }
 
+export interface ClassProfile {
+  rombel: RombelId;
+  homeroomTeacher: string;
+  homeroomTeacherUid?: string;
+  homeroomTeacherNip?: string;
+  assistantTeacher?: string;
+  assistantTeacherNip?: string;
+  assistantRole?: string;
+  room?: string;
+  capacity?: number;
+  notes?: string;
+}
+
 export interface SchoolProfile {
   schoolName: string;
   npsn: string;
@@ -122,6 +251,7 @@ export interface SchoolProfile {
   headmasterNip: string;
   reportDate: string;
   homeroomTeachers: Record<RombelId, string>;
+  classProfiles?: Record<RombelId, ClassProfile>;
   ownerEmail?: string;
   ownerName?: string;
 }
@@ -150,6 +280,8 @@ export interface SchoolMemberRecord {
   role: 'admin' | 'teacher';
   assignedSubjectIds: string[];
   assignedRombels: RombelId[];
+  homeroomRombels?: RombelId[];
+  addedAt?: string;
 }
 
 export interface SchoolInviteRecord {

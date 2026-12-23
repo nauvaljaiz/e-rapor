@@ -228,7 +228,7 @@ export const GUIDES_CATALOG: GuideDefinition[] = [
     estimatedMinutes: 5,
     prerequisites: [
       'Nilai mata pelajaran untuk siswa di rombel tersebut sudah diisi dan disimpan di Input Nilai.',
-      'Nama Kepala Sekolah, NIP, Tanggal Rapor, dan Wali Kelas untuk rombel tersebut sudah diisi Admin di Pengaturan -> Tanda Tangan Rapor.',
+      'Nama Kepala Sekolah, NIP, Tanggal Rapor, dan Wali Kelas untuk rombel tersebut sudah diisi Admin di Rapor PDF -> Tanda Tangan Rapor.',
     ],
     steps: [
       {
@@ -263,7 +263,7 @@ export const GUIDES_CATALOG: GuideDefinition[] = [
             required: false,
           },
         ],
-        tip: 'Jika nama Wali Kelas atau Kepala Sekolah masih kosong, minta **Admin Sekolah** mengisinya di menu **Pengaturan -> Tanda Tangan Rapor**.',
+        tip: 'Jika nama Wali Kelas atau Kepala Sekolah masih kosong, minta **Admin Sekolah** mengisinya di menu **Rapor PDF -> Tanda Tangan Rapor**.',
       },
       {
         id: 'wr-3-ekskul-catatan',
@@ -423,9 +423,9 @@ export const GUIDES_CATALOG: GuideDefinition[] = [
         id: 'as-2-ttd',
         title: 'Isi Kepala Sekolah, NIP, Tanggal Rapor & Wali Kelas per Rombel',
         instruction:
-          'Pada kartu **Tanda Tangan Rapor** (kolom kanan), isi **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, dan **Tanggal Rapor**. Kemudian di baris **Wali Kelas**, pilih setiap rombel pada dropdown kelas (misal `1A`, `1B`, dst.) dan isi nama Wali Kelas masing-masing.',
-        uiLocation: 'Menu Pengaturan -> Kolom Kanan (Tanda Tangan Rapor)',
-        targetTab: 'settings',
+          'Buka menu **Rapor PDF**, lalu pada kartu **Tanda Tangan Rapor** isi **Nama Kepala Sekolah**, **NIP Kepala Sekolah**, dan **Tanggal Rapor**. Kemudian di baris **Wali Kelas**, pilih setiap rombel pada dropdown kelas (misal `1A`, `1B`, dst.), isi nama Wali Kelas masing-masing, lalu klik **Simpan Tanda Tangan**.',
+        uiLocation: 'Menu Rapor PDF -> Kartu Tanda Tangan Rapor',
+        targetTab: 'rapor',
         required: true,
         checklist: [
           {

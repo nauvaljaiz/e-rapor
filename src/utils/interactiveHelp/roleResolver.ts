@@ -234,8 +234,9 @@ export function buildRoleSelectedReply(
       content:
         `Baik, ${salutation}. Saya akan mendampingi dari sisi **Admin Sekolah**.\n\n` +
         `Saya bisa membantu Bapak/Ibu langkah demi langkah untuk:\n` +
-        `- Melengkapi **Identitas Sekolah**, **Tanda Tangan Rapor**, **Bobot Nilai & KKM** di **Pengaturan**\n` +
+        `- Melengkapi **Identitas Sekolah**, **Bobot Nilai & KKM** di **Pengaturan**, serta **Tanda Tangan Rapor** di **Rapor PDF**\n` +
         `- Mengimpor atau mengelola daftar siswa di **Siswa**\n` +
+        `- Mengatur daftar kelas/rombel, wali kelas, pendamping, dan ruang di **Kelas**\n` +
         `- Menyiapkan mata pelajaran, TP, KKTP, dan SLM di **Atur Mapel**\n` +
         `- Menugaskan mapel & kelas ke guru di **Kelola Guru**\n` +
         `- Memeriksa leger nilai & admin tambahan di **Panel Admin**\n\n` +
@@ -364,6 +365,7 @@ function getTabName(tab: AssistantTabId): string {
     subjects: 'Atur Mapel',
     rapor: 'Rapor PDF',
     students: 'Siswa',
+    classes: 'Kelas',
     settings: 'Pengaturan',
     teachers: 'Kelola Guru',
     admin: 'Panel Admin',

@@ -21,6 +21,7 @@ import type {
   AdminUserRecord,
   GradingConfig,
   RombelId,
+  SchoolProfile,
   Semester,
   Student,
   StudentSubjectGrade,
@@ -49,6 +50,7 @@ interface AdminGradesPanelProps {
   currentUserUid: string;
   currentUserEmail: string;
   schoolName: string;
+  school?: SchoolProfile;
   students: Student[];
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
@@ -69,6 +71,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   currentUserUid,
   currentUserEmail,
   schoolName,
+  school,
   students,
   subjects,
   grades,
@@ -106,8 +109,8 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   });
 
   const allRombels = useMemo(
-    () => getEffectiveAdminRombels(students, subjects),
-    [students, subjects],
+    () => getEffectiveAdminRombels(students, subjects, school),
+    [students, subjects, school],
   );
 
   const updateRombelScrollIndicators = useCallback(() => {
@@ -248,31 +251,21 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   return (
     <div className="space-y-5">
       {/* Bagian 1: Leger & Editor Semua Nilai (Lintas Mapel) */}
-      <AnimatedSection delay={0.04} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <AnimatedSection delay={0.04} className="space-y-5">
         {/* Header Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-sky-800 text-white flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
-                  Leger Semua Nilai Lintas Mata Pelajaran
-                </h2>
-                <span className="px-2 py-0.5 text-[11px] font-medium bg-sky-50 text-sky-900 border border-sky-200 rounded-md">
-                  {schoolName}
-                </span>
-              </div>
-              <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 leading-relaxed">
-                Admin ({currentUserEmail}) · Pilih kelas atau cari siswa, lalu klik sel mapel yang aktif untuk melihat &amp; mengedit nilai.
-              </p>
-            </div>
+        <div className="pb-5 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="min-w-0 max-w-3xl">
+            <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900 leading-snug">
+              Leger Semua Nilai Lintas Mata Pelajaran
+            </h2>
+            <p className="text-xs sm:text-[13px] text-slate-500 mt-1 leading-relaxed">
+              {schoolName} · Admin ({currentUserEmail}) · Klik sel mapel aktif untuk melihat &amp; mengedit nilai.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div
-              className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
               role="group"
               aria-label="Pilih Semester Leger"
             >
@@ -283,9 +276,9 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                     key={sem}
                     type="button"
                     onClick={() => onChangeSemester(sem)}
-                    className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-sky-800 text-white shadow-xs'
+                        ? 'bg-sky-800 text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -298,7 +291,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             <button
               type="button"
               onClick={onOpenTeacherManagement}
-              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-200 rounded-lg hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
               <Users className="w-3.5 h-3.5" aria-hidden="true" />
               Kelola Guru &amp; Mapel
@@ -306,43 +299,37 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
           </div>
         </div>
 
-        {/* Ringkasan KPI Leger */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-              <span>Siswa Ditampilkan</span>
-              <Users className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+        {/* Unified Hairline KPI Matrix */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-lg overflow-hidden">
+          <div className="bg-white p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Siswa Ditampilkan</div>
+            <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-2 leading-none">
+              {ledgerStats.totalStudents}
             </div>
-            <div className="text-lg font-bold text-slate-900 tabular-nums mt-1">
-              {ledgerStats.totalStudents} Siswa
-            </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Peserta didik</div>
           </div>
 
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-              <span>{rombelFilter === 'ALL' ? 'Total Mapel Sekolah' : `Mapel Kelas ${rombelFilter}`}</span>
-              <BookOpen className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
+          <div className="bg-white p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500 truncate">
+              {rombelFilter === 'ALL' ? 'Total Mapel Sekolah' : `Mapel Kelas ${rombelFilter}`}
             </div>
-            <div className="text-lg font-bold text-slate-900 tabular-nums mt-1">
-              {displayedSubjects.length} Mapel
+            <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-2 leading-none">
+              {displayedSubjects.length}
             </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Mata pelajaran</div>
           </div>
 
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-              <span>Kelengkapan Nilai</span>
-              <CheckCircle2 className="w-3.5 h-3.5 text-sky-800" aria-hidden="true" />
-            </div>
-            <div className="flex items-baseline justify-between gap-2 mt-1">
-              <span className="text-lg font-bold text-sky-900 tabular-nums">
-                {ledgerStats.gradedCells}
-                <span className="text-xs font-medium text-slate-500">/{ledgerStats.totalCells}</span>
-              </span>
-              <span className="text-xs font-mono font-semibold text-sky-800">
+          <div className="bg-white p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Kelengkapan Nilai</div>
+            <div className="flex items-baseline justify-between gap-2 mt-2">
+              <span className="text-2xl font-semibold text-sky-900 tabular-nums leading-none">
                 {ledgerStats.completionPct}%
               </span>
+              <span className="text-[11px] text-slate-400 tabular-nums">
+                {ledgerStats.gradedCells}/{ledgerStats.totalCells}
+              </span>
             </div>
-            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1.5">
+            <div className="w-full h-1 bg-slate-100 rounded-full overflow-hidden mt-2">
               <div
                 className="h-full bg-sky-800 rounded-full transition-all"
                 style={{ width: `${ledgerStats.completionPct}%` }}
@@ -350,19 +337,17 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
             </div>
           </div>
 
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
-            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-              <span>Rata-rata Nilai Akhir</span>
-              <BarChart3 className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-            </div>
-            <div className="text-lg font-bold text-emerald-700 tabular-nums mt-1">
+          <div className="bg-white p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Rata-rata Nilai Akhir</div>
+            <div className="text-2xl font-semibold text-emerald-700 tabular-nums mt-2 leading-none">
               {ledgerStats.avgAll !== null ? ledgerStats.avgAll : '—'}
             </div>
+            <div className="text-[11px] text-slate-400 mt-1.5">Seluruh sel terisi</div>
           </div>
         </div>
 
         {/* Filter Bar: Chip Rombel + Pencarian */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="bg-white border border-slate-200/80 rounded-lg p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 shrink-0">
               <Filter className="w-3.5 h-3.5" aria-hidden="true" />

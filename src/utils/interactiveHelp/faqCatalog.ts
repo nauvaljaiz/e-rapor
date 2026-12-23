@@ -80,9 +80,9 @@ export const FAQ_CATALOG: FaqEntry[] = [
       '**Input Nilai**: mengisi absensi S/I/A, Keaktifan, Sikap, TP/KKTP, SLM, dan SAS per kelas.',
       '**Analisis Nilai**: memantau ketuntasan KKM, siswa remedial, dan TP terlemah.',
       '**Atur Mapel**: menambah mapel, memilih rombel, dan mengatur jumlah TP, KKTP, serta SLM.',
-      '**Rapor PDF**: mengisi Ekstrakurikuler & Catatan Wali Kelas, unduh **Rekap Excel**, serta cetak **Rapor PDF**.',
+      '**Rapor PDF**: mengisi Ekstrakurikuler, Catatan Wali Kelas, Tanda Tangan Rapor (khusus Admin), unduh **Rekap Excel**, serta cetak **Rapor PDF**.',
       '**Siswa** (khusus Admin): mengelola daftar murid, tambah/edit/hapus siswa, dan impor Excel/CSV.',
-      '**Pengaturan** (khusus Admin): identitas sekolah, tanda tangan rapor, rumus absensi, bobot nilai, dan pemeliharaan data.',
+      '**Pengaturan** (khusus Admin): identitas sekolah, rumus absensi, bobot nilai, dan pemeliharaan data.',
     ],
     suggestedActions: [
       { label: 'Buka Input Nilai', targetTab: 'gradebook' },
@@ -176,7 +176,7 @@ export const FAQ_CATALOG: FaqEntry[] = [
     ],
     keywords: ['rapor pdf', 'catatan wali kelas', 'ekstrakurikuler', 'ekskul', 'cetak rapor', 'unduh pdf', 'pdf kelas', 'tanda tangan rapor'],
     shortAnswer:
-      'Buka menu **Rapor PDF**, pilih rombel & siswa di panel kiri, isi **Ekstrakurikuler** dan **Catatan Wali Kelas** di bawah pratinjau lalu klik **Simpan Catatan Rapor** (**Ya, Simpan Catatan**), dan gunakan **Unduh Rapor PDF**, **PDF Kelas ...**, **Cetak / Print**, atau **Rekap Excel** di kanan atas.',
+      'Buka menu **Rapor PDF**, pilih rombel & siswa di panel kiri, isi **Ekstrakurikuler** dan **Catatan Wali Kelas** lalu klik **Simpan Catatan Rapor**. Khusus Admin, lengkapi **Tanda Tangan Rapor** (Kepala Sekolah, NIP, Tanggal Rapor, & Wali Kelas) di kartu di bawahnya lalu klik **Simpan Tanda Tangan**. Gunakan **Unduh Rapor PDF**, **PDF Kelas ...**, **Cetak / Print**, atau **Rekap Excel** di kanan atas.',
     suggestedActions: [{ label: 'Buka Rapor PDF', targetTab: 'rapor' }],
     relatedGuideId: 'guide-wali-rapor',
     relatedTroubleshootingId: 'ts-rapor-catatan-pdf-kendala',
@@ -215,7 +215,7 @@ export const FAQ_CATALOG: FaqEntry[] = [
     ],
     keywords: ['pengaturan', 'tahun ajaran', 'wali kelas', 'kepala sekolah', 'bobot nilai', '100%', 'kosongkan data lokal', 'reset cloud'],
     shortAnswer:
-      'Menu **Pengaturan** hanya dapat diakses oleh **Admin Sekolah** untuk mengatur **Identitas Sekolah** (termasuk Tahun Ajaran), **Tanda Tangan Rapor** (Kepala Sekolah & Wali Kelas per rombel lewat dropdown kelas), **Rumus Absensi**, **Bobot Nilai Akhir Rapor** (total 6 bobot harus tepat **100%**), serta pemeliharaan data (**Kosongkan Data Lokal** / **Reset Semua Data Cloud**).',
+      'Menu **Pengaturan** hanya dapat diakses oleh **Admin Sekolah** untuk mengatur **Identitas Sekolah** (termasuk Tahun Ajaran), **Rumus Absensi**, **Bobot Nilai Akhir Rapor** (total 6 bobot harus tepat **100%**), serta pemeliharaan data (**Kosongkan Data Lokal** / **Reset Semua Data Cloud**). Untuk **Tanda Tangan Rapor**, buka menu **Rapor PDF**.',
     suggestedActions: [{ label: 'Buka Pengaturan', targetTab: 'settings' }],
     relatedGuideId: 'guide-admin-setup-awal',
     relatedTroubleshootingId: 'ts-pengaturan-gagal-simpan',

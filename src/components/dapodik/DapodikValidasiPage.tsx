@@ -2,8 +2,12 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Ban,
   CheckCircle2,
+  Clock,
   ExternalLink,
+  HelpCircle,
+  Info,
   RefreshCcw,
   ShieldCheck,
   XCircle,
@@ -11,16 +15,78 @@ import {
 import type {
   DapodikRouteId,
   DapodikValidationCategory,
+  DapodikValidationLevel,
   DapodikValidationResult,
 } from '../../types/dapodik';
+import { DAPODIK_REFERENCE_META } from '../../data/dapodikReferences';
+import {
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_CARD_CLS,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+  type DapodikBadgeTone,
+} from './DapodikPageHeader';
 
 const CATEGORIES: DapodikValidationCategory[] = [
   'Sekolah',
   'Sarpras',
   'Peserta Didik',
   'GTK',
+  'Rombel',
+  'Kurikulum',
+  'Pembelajaran',
+  'Jadwal',
   'Pengecekan sistem',
 ];
+
+const LEVEL_META: Record<
+  DapodikValidationLevel,
+  { label: string; cardCls: string; tone: DapodikBadgeTone; icon: React.ComponentType<{ className?: string }> }
+> = {
+  invalid: {
+    label: 'Invalid',
+    cardCls: 'bg-rose-50/60 border-rose-200',
+    tone: 'rose',
+    icon: XCircle,
+  },
+  warning: {
+    label: 'Warning',
+    cardCls: 'bg-amber-50/60 border-amber-200',
+    tone: 'amber',
+    icon: AlertTriangle,
+  },
+  incomplete: {
+    label: 'Belum lengkap',
+    cardCls: 'bg-amber-50/40 border-amber-200/80',
+    tone: 'amber',
+    icon: Clock,
+  },
+  pending_verification: {
+    label: 'Menunggu verifikasi',
+    cardCls: 'bg-sky-50/40 border-sky-200',
+    tone: 'sky',
+    icon: HelpCircle,
+  },
+  not_applicable: {
+    label: 'Tidak berlaku',
+    cardCls: 'bg-slate-50 border-slate-200',
+    tone: 'neutral',
+    icon: Ban,
+  },
+  unchecked: {
+    label: 'Belum diperiksa',
+    cardCls: 'bg-slate-50/70 border-slate-200',
+    tone: 'neutral',
+    icon: Info,
+  },
+  valid: {
+    label: 'Valid',
+    cardCls: 'bg-emerald-50/60 border-emerald-200',
+    tone: 'emerald',
+    icon: CheckCircle2,
+  },
+};
 
 interface DapodikValidasiPageProps {
   pusat?: boolean;
@@ -35,38 +101,24 @@ export const DapodikValidasiPage: React.FC<DapodikValidasiPageProps> = ({
   onNavigate,
   onNotifyRecheck,
 }) => {
-  const [activeCat, setActiveCat] = useState<DapodikValidationCategory>('Sekolah');
-  const [checking, setChecking] = useState(false);
-
-  const recheck = () => {
-    setChecking(true);
-    window.setTimeout(() => {
-      setChecking(false);
-      onNotifyRecheck();
-    }, 450);
-  };
+  const [activeCat, setActiveCat] = useState<DapodikValidationCategory | 'SEMUA'>('SEMUA');
+  const [levelFilter, setLevelFilter] = useState<'ALL' | DapodikValidationLevel>('ALL');
 
   if (pusat) {
     return (
       <div className="space-y-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-            <RefreshCcw className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Validasi Pusat</h2>
-            <p className="text-xs text-slate-500">
-              Pembandingan konsistensi data lokal dengan portal resmi Kemendikdasmen
-            </p>
-          </div>
-        </div>
+        <DapodikPageHeader
+          title="Rujukan Portal Resmi Pusat"
+          description="Tautan resmi Kemendikdasmen untuk verifikasi akhir yang tidak dapat dilakukan secara lokal"
+          icon={RefreshCcw}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[
             {
               name: 'Portal Dapodik (dapo.kemendikdasmen.go.id)',
               url: 'https://dapo.kemendikdasmen.go.id',
-              desc: 'Cek progres pengiriman data nasional dan rekapitulasi sekolah.',
+              desc: 'Panduan resmi, patch aplikasi Dapodik terbaru, dan rekapitulasi nasional.',
             },
             {
               name: 'Manajemen Sekolah (sp.datadik.kemendikdasmen.go.id)',
@@ -86,7 +138,7 @@ export const DapodikValidasiPage: React.FC<DapodikValidasiPageProps> = ({
           ].map((portal) => (
             <div
               key={portal.url}
-              className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-col justify-between gap-3"
+              className={`${DAPODIK_CARD_CLS} p-5 flex flex-col justify-between gap-3`}
             >
               <div>
                 <h3 className="text-sm font-bold text-slate-900">{portal.name}</h3>
@@ -107,102 +159,97 @@ export const DapodikValidasiPage: React.FC<DapodikValidasiPageProps> = ({
     );
   }
 
-  const current = validation.byCategory[activeCat] || {
-    items: [],
-    invalid: 0,
-    warning: 0,
-    valid: 0,
-  };
+  const baseItems =
+    activeCat === 'SEMUA' ? validation.items : validation.byCategory[activeCat]?.items || [];
+  const filteredItems =
+    levelFilter === 'ALL' ? baseItems : baseItems.filter((i) => i.level === levelFilter);
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Validasi Lokal</h2>
-            <p className="text-xs text-slate-500">
-              Pembaruan v2027: Pemeriksaan kualitas dan konsistensi data otomatis secara real-time
-            </p>
-          </div>
-        </div>
+      <DapodikPageHeader
+        title="Validasi Data Internal"
+        description={`Versi aturan ${validation.rulesVersion} · Diperiksa: ${validation.checkedAt}`}
+        icon={ShieldCheck}
+        actions={
+          <button type="button" onClick={onNotifyRecheck} className={DAPODIK_BTN_PRIMARY}>
+            <RefreshCcw className="w-4 h-4" />
+            Periksa Ulang
+          </button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={recheck}
-          disabled={checking}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
-        >
-          <RefreshCcw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} />
-          {checking ? 'Memeriksa...' : 'Refresh Validasi'}
-        </button>
+      {/* Explicit Internal != Official Dapodik Notice */}
+      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
+        <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        <span>
+          <strong>Pemberitahuan:</strong> {DAPODIK_REFERENCE_META.disclaimer}
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-rose-200 p-4 flex items-center gap-4 shadow-xs">
-          <div className="w-11 h-11 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
-            <XCircle className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold text-rose-600 tabular-nums">
-              {validation.invalidCount}
-            </div>
-            <div className="text-xs font-semibold text-slate-600">
-              Data Invalid (Wajib diperbaiki)
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-2xl border border-amber-200 p-4 flex items-center gap-4 shadow-xs">
-          <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
-            <AlertTriangle className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold text-amber-600 tabular-nums">
-              {validation.warningCount}
-            </div>
-            <div className="text-xs font-semibold text-slate-600">Data Warning (Peringatan)</div>
-          </div>
-        </div>
-        <div className="bg-white rounded-2xl border border-emerald-200 p-4 flex items-center gap-4 shadow-xs">
-          <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
-            <CheckCircle2 className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold text-emerald-600 tabular-nums">
-              {validation.validCount}
-            </div>
-            <div className="text-xs font-semibold text-slate-600">Data Valid</div>
-          </div>
-        </div>
+      {/* 7-status summary strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+        {(
+          [
+            { key: 'invalid', label: 'Invalid', count: validation.invalidCount, tone: 'border-rose-200 text-rose-800 bg-rose-50/70' },
+            { key: 'warning', label: 'Warning', count: validation.warningCount, tone: 'border-amber-200 text-amber-800 bg-amber-50/70' },
+            { key: 'incomplete', label: 'Belum Lengkap', count: validation.incompleteCount, tone: 'border-amber-200/80 text-amber-800 bg-amber-50/40' },
+            { key: 'pending_verification', label: 'Verifikasi Eksternal', count: validation.pendingVerificationCount, tone: 'border-sky-200 text-sky-900 bg-sky-50/60' },
+            { key: 'unchecked', label: 'Belum Diperiksa', count: validation.uncheckedCount, tone: 'border-slate-200 text-slate-700 bg-slate-50' },
+            { key: 'not_applicable', label: 'Tidak Berlaku', count: validation.notApplicableCount, tone: 'border-slate-200 text-slate-600 bg-white' },
+            { key: 'valid', label: 'Valid', count: validation.validCount, tone: 'border-emerald-200 text-emerald-800 bg-emerald-50/70' },
+          ] as Array<{ key: DapodikValidationLevel; label: string; count: number; tone: string }>
+        ).map((s) => (
+          <button
+            key={s.key}
+            type="button"
+            onClick={() => setLevelFilter(levelFilter === s.key ? 'ALL' : s.key)}
+            className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${s.tone} ${
+              levelFilter === s.key ? 'ring-2 ring-sky-700 ring-offset-1' : 'hover:border-slate-300'
+            }`}
+          >
+            <div className="text-xl font-bold tabular-nums">{s.count}</div>
+            <div className="text-[11px] font-medium leading-tight mt-0.5">{s.label}</div>
+          </button>
+        ))}
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50 px-2 pt-2 gap-1">
+      <div className={`${DAPODIK_CARD_CLS} overflow-hidden`}>
+        <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/80 px-2 pt-2 gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveCat('SEMUA')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-lg text-xs whitespace-nowrap cursor-pointer transition-colors ${
+              activeCat === 'SEMUA'
+                ? 'bg-white text-slate-900 font-semibold border border-b-0 border-slate-200'
+                : 'text-slate-600 font-medium hover:text-slate-900'
+            }`}
+          >
+            Semua ({validation.items.length})
+          </button>
           {CATEGORIES.map((cat) => {
             const meta = validation.byCategory[cat];
+            if (!meta) return null;
             const active = activeCat === cat;
             return (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setActiveCat(cat)}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-t-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-lg text-xs whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white text-slate-900 border border-b-0 border-slate-200 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 font-semibold border border-b-0 border-slate-200'
+                    : 'text-slate-600 font-medium hover:text-slate-900'
                 }`}
               >
                 <span>{cat}</span>
                 {meta.invalid > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200 tabular-nums">
                     {meta.invalid}
                   </span>
                 )}
-                {meta.warning > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-900">
-                    {meta.warning}
+                {meta.warning + meta.incomplete > 0 && meta.invalid === 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200 tabular-nums">
+                    {meta.warning + meta.incomplete}
                   </span>
                 )}
               </button>
@@ -211,45 +258,58 @@ export const DapodikValidasiPage: React.FC<DapodikValidasiPageProps> = ({
         </div>
 
         <div className="p-5 space-y-3">
-          {current.items.length === 0 ? (
+          {filteredItems.length === 0 ? (
             <div className="py-10 text-center text-slate-400 text-xs">
               <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
-              Tidak ada temuan masalah pada kategori <strong>{activeCat}</strong>.
+              Tidak ada temuan untuk filter yang dipilih.
             </div>
           ) : (
-            current.items.map((item) => (
-              <div
-                key={item.id}
-                className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                  item.level === 'invalid'
-                    ? 'bg-rose-50/70 border-rose-200'
-                    : item.level === 'warning'
-                      ? 'bg-amber-50/70 border-amber-200'
-                      : 'bg-emerald-50/60 border-emerald-200'
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  {item.level === 'invalid' ? (
-                    <XCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
-                  ) : item.level === 'warning' ? (
-                    <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                  ) : (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
-                  )}
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">{item.judul}</div>
-                    <p className="text-xs text-slate-600 mt-0.5">{item.pesan}</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate(item.route)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-900 shrink-0 cursor-pointer"
+            filteredItems.map((item) => {
+              const meta = LEVEL_META[item.level] || LEVEL_META.unchecked;
+              const IconComp = meta.icon;
+              return (
+                <div
+                  key={item.id}
+                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${meta.cardCls}`}
                 >
-                  Periksa <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))
+                  <div className="flex items-start gap-3 min-w-0">
+                    <IconComp className="w-5 h-5 shrink-0 mt-0.5 opacity-80" />
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.kode && (
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/80 border border-slate-300 text-slate-700">
+                            {item.kode}
+                          </span>
+                        )}
+                        <DapodikStatusBadge tone={meta.tone}>{meta.label}</DapodikStatusBadge>
+                        {item.entitas && (
+                          <span className="text-[11px] font-medium text-slate-500">
+                            · {item.entitas}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-slate-900">{item.judul}</div>
+                      <p className="text-xs text-slate-700">{item.pesan}</p>
+                      {item.rekomendasi && (
+                        <p className="text-[11px] text-slate-600">
+                          <strong>Rekomendasi:</strong> {item.rekomendasi}
+                        </p>
+                      )}
+                      <div className="text-[10.5px] text-slate-500">
+                        Status penyelesaian: <strong>{item.statusPenyelesaian || 'Terbuka'}</strong> · Versi aturan: {item.versiAturan || validation.rulesVersion}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(item.route)}
+                    className={DAPODIK_BTN_SECONDARY}
+                  >
+                    Buka <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

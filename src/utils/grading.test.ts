@@ -1285,3 +1285,173 @@ test('buildSubjectGradeUpdatePayload repairs null or empty legacy identity and c
   assert.equal(updateFields.authorId, 'IrmPi3m49caudBKk8w5doZ7tFiE3');
   assert.equal(updateFields.tp1, 90);
 });
+
+test('getKurikulumMerdekaPhase maps SD grade levels 1-6 to Fase A, B, and C', async () => {
+  const { getKurikulumMerdekaPhase } = await import('./grading');
+
+  assert.equal(getKurikulumMerdekaPhase('1A').phase, 'A');
+  assert.equal(getKurikulumMerdekaPhase('2C').phase, 'A');
+  assert.equal(getKurikulumMerdekaPhase('3A').phase, 'B');
+  assert.equal(getKurikulumMerdekaPhase(4).phase, 'B');
+  assert.equal(getKurikulumMerdekaPhase('5B').phase, 'C');
+  assert.equal(getKurikulumMerdekaPhase(6).phase, 'C');
+});
+
+test('sanitizeClassProfiles merges legacy homeroomTeachers and validates rombel keys and bounds', async () => {
+  const { sanitizeClassProfiles } = await import('./grading');
+
+  const sanitized = sanitizeClassProfiles(
+    {
+      '1A': {
+        rombel: '1A',
+        homeroomTeacher: '  Ibu Siti, S.Pd.  ',
+        assistantTeacher: '  Pak Budi, S.Pd.  ',
+        assistantRole: 'Guru Pendamping',
+        room: 'Ruang 1A',
+        capacity: 30,
+        notes: 'Kelas inklusi',
+      },
+      '7Z': {
+        rombel: '7Z',
+        homeroomTeacher: 'Invalid Grade',
+      },
+      '2B': {
+        rombel: '2B',
+        homeroomTeacher: 'Ibu Rina',
+        capacity: 250,
+      },
+    },
+    {
+      '3A': 'Pak Ahmad, S.Pd.',
+    },
+  );
+
+  assert.equal('7Z' in sanitized, false);
+  assert.equal(sanitized['1A'].homeroomTeacher, 'Ibu Siti, S.Pd.');
+  assert.equal(sanitized['1A'].assistantTeacher, 'Pak Budi, S.Pd.');
+  assert.equal(sanitized['1A'].assistantRole, 'Guru Pendamping');
+  assert.equal(sanitized['1A'].room, 'Ruang 1A');
+  assert.equal(sanitized['1A'].capacity, 30);
+  assert.equal(sanitized['1A'].notes, 'Kelas inklusi');
+  assert.equal(sanitized['2B'].capacity, 100);
+  assert.equal(sanitized['3A'].homeroomTeacher, 'Pak Ahmad, S.Pd.');
+});
+
+test('syncHomeroomTeachersAndClassProfiles and setHomeroomTeacherInSchool keep maps synchronized', async () => {
+  const {
+    setHomeroomTeacherInSchool,
+    syncHomeroomTeachersAndClassProfiles,
+  } = await import('./grading');
+
+  const base = {
+    ...DEFAULT_SCHOOL_PROFILE,
+    homeroomTeachers: { '1A': 'Ibu A' },
+    classProfiles: {
+      '1A': {
+        rombel: '1A',
+        homeroomTeacher: 'Ibu A',
+        assistantTeacher: 'Pak Pendamping',
+        room: 'Lt. 1 Ruang 01',
+      },
+      '1E': {
+        rombel: '1E',
+        homeroomTeacher: '',
+        room: 'Ruang Baru',
+      },
+    },
+  };
+
+  const synced = syncHomeroomTeachersAndClassProfiles(base);
+  assert.equal(synced.homeroomTeachers['1A'], 'Ibu A');
+  assert.equal('1E' in synced.homeroomTeachers, false);
+  assert.equal(synced.classProfiles?.['1E']?.room, 'Ruang Baru');
+
+  const updated = setHomeroomTeacherInSchool(synced, '1E', 'Ibu Eka, S.Pd.');
+  assert.equal(updated.homeroomTeachers['1E'], 'Ibu Eka, S.Pd.');
+  assert.equal(updated.classProfiles?.['1E']?.homeroomTeacher, 'Ibu Eka, S.Pd.');
+  assert.equal(updated.classProfiles?.['1E']?.room, 'Ruang Baru');
+});
+
+test('getEffectiveSchoolRombels and computeClassDirectorySummaries aggregate configured classes and stats', async () => {
+  const {
+    computeClassDirectorySummaries,
+    getEffectiveAdminRombels,
+    getEffectiveSchoolRombels,
+  } = await import('./grading');
+
+  const students: Student[] = [
+    { id: '1A_1', nis: '101', name: 'Aldi', gender: 'L', rombel: '1A' },
+    { id: '1A_2', nis: '102', name: 'Bela', gender: 'P', rombel: '1A' },
+  ];
+  const subjects: SubjectInfo[] = [
+    {
+      id: 'mtk',
+      code: 'MTK',
+      name: 'Matematika',
+      shortName: 'Matematika',
+      teacherName: 'Pak Andi',
+      rombels: ['1A', '1E'],
+      tpCount: 2,
+      slmCount: 1,
+      tpLabels: ['Bilangan', 'Geometri'],
+    },
+  ];
+  const school = {
+    homeroomTeachers: { '1A': 'Ibu Siti', '2A': 'Pak Budi' },
+    classProfiles: {
+      '1A': {
+        rombel: '1A',
+        homeroomTeacher: 'Ibu Siti',
+        assistantTeacher: 'Kak Tari',
+        capacity: 20,
+      },
+      '1E': {
+        rombel: '1E',
+        homeroomTeacher: '',
+        room: 'Ruang 1E',
+      },
+    },
+  };
+
+  const rombels = getEffectiveSchoolRombels(students, school);
+  assert.deepEqual(rombels, ['1A', '1E', '2A']);
+  assert.deepEqual(getEffectiveAdminRombels(students, subjects, school), ['1A', '1E', '2A']);
+
+  const summaries = computeClassDirectorySummaries({
+    rombels,
+    students,
+    subjects,
+    grades: {
+      '1_1A_mtk_1A_1': {
+        id: '1_1A_mtk_1A_1',
+        studentId: '1A_1',
+        rombel: '1A',
+        subjectId: 'mtk',
+        semester: '1',
+        attendance: { sakit: 0, ijin: 0, alfa: 0 },
+        participation: { keaktifan: 90, sikap: 90 },
+        formative: { tp1: 90, tp2: 90, tp3: null, tp4: null },
+        summative: { slm1: 90, slm2: null, sas: 90 },
+      },
+    },
+    school,
+    config: DEFAULT_GRADING_CONFIG,
+    semester: '1',
+  });
+
+  const class1A = summaries.find((s) => s.rombel === '1A')!;
+  assert.equal(class1A.phase, 'A');
+  assert.equal(class1A.totalStudents, 2);
+  assert.equal(class1A.maleCount, 1);
+  assert.equal(class1A.femaleCount, 1);
+  assert.equal(class1A.subjectCount, 1);
+  assert.deepEqual(class1A.assignedTeachers, ['Pak Andi']);
+  assert.equal(class1A.gradedStudentCount, 1);
+  assert.equal(class1A.occupancyPct, 10);
+  assert.equal(class1A.profile.assistantTeacher, 'Kak Tari');
+
+  const class1E = summaries.find((s) => s.rombel === '1E')!;
+  assert.equal(class1E.totalStudents, 0);
+  assert.equal(class1E.profile.room, 'Ruang 1E');
+});
+

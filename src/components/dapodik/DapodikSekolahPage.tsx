@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Award,
   Building2,
   Droplets,
+  History,
   Layers,
   Plus,
   Save,
@@ -13,9 +13,16 @@ import {
   Zap,
 } from 'lucide-react';
 import type { SchoolProfile } from '../../types/rapor';
-import type { DapodikSekolahData } from '../../types/dapodik';
+import type { DapodikAuditLogItem, DapodikSekolahData } from '../../types/dapodik';
 import { DapodikFormField, DAPODIK_INPUT_CLS } from './DapodikFormField';
 import { DapodikModal } from './DapodikModal';
+import {
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_CARD_CLS,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+} from './DapodikPageHeader';
 
 const TABS = [
   { id: 'rinci', label: 'Data Rinci Sekolah', icon: Building2 },
@@ -24,6 +31,7 @@ const TABS = [
   { id: 'internet', label: 'Internet', icon: Wifi },
   { id: 'sanitasi', label: 'Sanitasi', icon: Droplets },
   { id: 'dinamis', label: 'Data Dinamis', icon: Users },
+  { id: 'riwayat', label: 'Riwayat Perubahan', icon: History },
 ] as const;
 
 type DinamisSection =
@@ -37,6 +45,7 @@ type DinamisSection =
 interface DapodikSekolahPageProps {
   sekolah: DapodikSekolahData;
   schoolProfile: SchoolProfile;
+  auditLogs?: DapodikAuditLogItem[];
   onUpdateSekolah: (next: DapodikSekolahData) => void;
   onSyncSchoolProfile?: (patch: Partial<SchoolProfile>) => Promise<void>;
 }
@@ -44,6 +53,7 @@ interface DapodikSekolahPageProps {
 export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
   sekolah,
   schoolProfile,
+  auditLogs = [],
   onUpdateSekolah,
   onSyncSchoolProfile,
 }) => {
@@ -206,26 +216,20 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-            <Building2 className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">{schoolProfile.schoolName}</h2>
-            <p className="text-xs text-slate-500">
-              NPSN: <span className="font-mono">{schoolProfile.npsn || '-'}</span> ·{' '}
-              {form.bentuk_pendidikan} {form.status_sekolah} · Akreditasi {form.akreditasi}
-            </p>
-          </div>
-        </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold">
-          <Award className="w-3.5 h-3.5" />
-          {form.kurikulum}
-        </span>
-      </div>
+      <DapodikPageHeader
+        title={schoolProfile.schoolName}
+        description="Kelola identitas, operasional, utilitas, sanitasi, data dinamis, dan riwayat perubahan sekolah."
+        icon={Building2}
+        meta={
+          <span className="text-xs text-slate-500">
+            NPSN <span className="font-mono text-slate-700">{schoolProfile.npsn || '-'}</span> ·{' '}
+            {form.bentuk_pendidikan} {form.status_sekolah} · Akreditasi {form.akreditasi}
+          </span>
+        }
+        actions={<DapodikStatusBadge tone="sky">{form.kurikulum}</DapodikStatusBadge>}
+      />
 
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+      <div className={`${DAPODIK_CARD_CLS} overflow-hidden`}>
         <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/80 px-2 pt-2 gap-1">
           {TABS.map((t) => {
             const IconComp = t.icon;
@@ -235,10 +239,10 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-t-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white text-slate-900 border border-b-0 border-slate-200 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900 hover:bg-white/60'
+                    ? 'bg-white text-sky-900 border border-b-0 border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent'
                 }`}
               >
                 <IconComp className="w-3.5 h-3.5" />
@@ -399,6 +403,116 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                     onChange={(e) => setForm({ ...form, sk_pendirian: e.target.value })}
                   />
                 </DapodikFormField>
+                <DapodikFormField label="Tanggal SK Pendirian">
+                  <input
+                    type="date"
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.tgl_sk_pendirian || ''}
+                    onChange={(e) => setForm({ ...form, tgl_sk_pendirian: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Nomor Izin Operasional">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.sk_izin_operasional || ''}
+                    onChange={(e) => setForm({ ...form, sk_izin_operasional: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Tanggal Izin Operasional">
+                  <input
+                    type="date"
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.tgl_sk_izin_operasional || ''}
+                    onChange={(e) => setForm({ ...form, tgl_sk_izin_operasional: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="RT / RW">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      placeholder="RT"
+                      className={DAPODIK_INPUT_CLS}
+                      value={form.rt || ''}
+                      onChange={(e) => setForm({ ...form, rt: e.target.value })}
+                    />
+                    <input
+                      placeholder="RW"
+                      className={DAPODIK_INPUT_CLS}
+                      value={form.rw || ''}
+                      onChange={(e) => setForm({ ...form, rw: e.target.value })}
+                    />
+                  </div>
+                </DapodikFormField>
+                <DapodikFormField label="Fax (opsional)">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.fax || ''}
+                    onChange={(e) => setForm({ ...form, fax: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Tahun Berdiri">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    placeholder="Contoh: 1984"
+                    value={form.tahun_berdiri || ''}
+                    onChange={(e) => setForm({ ...form, tahun_berdiri: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Status Operasional">
+                  <select
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.status_operasional || 'Aktif'}
+                    onChange={(e) => setForm({ ...form, status_operasional: e.target.value })}
+                  >
+                    <option>Aktif</option>
+                    <option>Dalam Pembinaan</option>
+                    <option>Tidak Aktif</option>
+                  </select>
+                </DapodikFormField>
+                <DapodikFormField label="Status Kepemilikan">
+                  <select
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.status_kepemilikan || 'Pemerintah Daerah'}
+                    onChange={(e) => setForm({ ...form, status_kepemilikan: e.target.value })}
+                  >
+                    <option>Pemerintah Pusat</option>
+                    <option>Pemerintah Daerah</option>
+                    <option>Yayasan</option>
+                    <option>Lainnya</option>
+                  </select>
+                </DapodikFormField>
+                <DapodikFormField label="Sistem Penyelenggaraan">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    placeholder="Reguler / Inklusi"
+                    value={form.sistem_penyelenggaraan || ''}
+                    onChange={(e) => setForm({ ...form, sistem_penyelenggaraan: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Program Sekolah">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    placeholder="Contoh: Sekolah Penggerak / Adiwiyata"
+                    value={form.program_sekolah || ''}
+                    onChange={(e) => setForm({ ...form, program_sekolah: e.target.value })}
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Pendidikan Inklusif">
+                  <select
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.pendidikan_inklusif || 'Tidak'}
+                    onChange={(e) => setForm({ ...form, pendidikan_inklusif: e.target.value })}
+                  >
+                    <option>Ya</option>
+                    <option>Tidak</option>
+                  </select>
+                </DapodikFormField>
+                <DapodikFormField label="Komite Sekolah">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.komite_sekolah || ''}
+                    onChange={(e) => setForm({ ...form, komite_sekolah: e.target.value })}
+                  />
+                </DapodikFormField>
                 <DapodikFormField label="Kepala Sekolah">
                   <input
                     className={DAPODIK_INPUT_CLS}
@@ -432,7 +546,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer shadow-xs"
+                  className={DAPODIK_BTN_PRIMARY}
                 >
                   <Save className="w-4 h-4" />
                   {isSaving ? 'Menyimpan...' : 'Simpan Data Rinci Sekolah'}
@@ -519,10 +633,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                 </DapodikFormField>
               </div>
               <div className="flex justify-end pt-3 border-t border-slate-200">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
-                >
+                <button type="submit" className={DAPODIK_BTN_PRIMARY}>
                   <Save className="w-4 h-4" />
                   Simpan Data Periodik
                 </button>
@@ -577,10 +688,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                 </DapodikFormField>
               </div>
               <div className="flex justify-end pt-3 border-t border-slate-200">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
-                >
+                <button type="submit" className={DAPODIK_BTN_PRIMARY}>
                   <Save className="w-4 h-4" />
                   Simpan Data Listrik
                 </button>
@@ -615,12 +723,35 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                     }
                   />
                 </DapodikFormField>
+                <DapodikFormField label="Provider Internet">
+                  <input
+                    className={DAPODIK_INPUT_CLS}
+                    placeholder="Contoh: Telkom IndiHome / Biznet"
+                    value={form.periodik.provider_internet || ''}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        periodik: { ...form.periodik, provider_internet: e.target.value },
+                      })
+                    }
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Bandwidth (Mbps)">
+                  <input
+                    type="number"
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.periodik.bandwidth_mbps || 0}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        periodik: { ...form.periodik, bandwidth_mbps: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </DapodikFormField>
               </div>
               <div className="flex justify-end pt-3 border-t border-slate-200">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
-                >
+                <button type="submit" className={DAPODIK_BTN_PRIMARY}>
                   <Save className="w-4 h-4" />
                   Simpan Data Internet
                 </button>
@@ -724,12 +855,66 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                     }
                   />
                 </DapodikFormField>
+                <DapodikFormField label="Jamban Laki-laki (Rusak)">
+                  <input
+                    type="number"
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.sanitasi.jamban_laki_rusak}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        sanitasi: { ...form.sanitasi, jamban_laki_rusak: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Jamban Perempuan (Rusak)">
+                  <input
+                    type="number"
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.sanitasi.jamban_perempuan_rusak}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        sanitasi: {
+                          ...form.sanitasi,
+                          jamban_perempuan_rusak: Number(e.target.value),
+                        },
+                      })
+                    }
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Jamban Bersama">
+                  <input
+                    type="number"
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.sanitasi.jamban_bersama}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        sanitasi: { ...form.sanitasi, jamban_bersama: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </DapodikFormField>
+                <DapodikFormField label="Pengelolaan Air Limbah">
+                  <select
+                    className={DAPODIK_INPUT_CLS}
+                    value={form.sanitasi.memproses_air_limbah || 'Ya'}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        sanitasi: { ...form.sanitasi, memproses_air_limbah: e.target.value },
+                      })
+                    }
+                  >
+                    <option>Ya</option>
+                    <option>Tidak</option>
+                  </select>
+                </DapodikFormField>
               </div>
               <div className="flex justify-end pt-3 border-t border-slate-200">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
-                >
+                <button type="submit" className={DAPODIK_BTN_PRIMARY}>
                   <Save className="w-4 h-4" />
                   Simpan Data Sanitasi
                 </button>
@@ -751,7 +936,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                   <button
                     type="button"
                     onClick={() => openAddDinamis('kepanitiaan')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-semibold cursor-pointer"
+                    className={`${DAPODIK_BTN_PRIMARY} py-1.5 px-3 text-[11px]`}
                   >
                     <Plus className="w-3.5 h-3.5" /> Tambah
                   </button>
@@ -783,9 +968,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                             <td className="py-2.5 px-3 font-mono text-[11px]">{k.sk}</td>
                             <td className="py-2.5 px-3">{k.ketua}</td>
                             <td className="py-2.5 px-3 text-center">
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
-                                {k.status}
-                              </span>
+                              <DapodikStatusBadge tone="emerald">{k.status}</DapodikStatusBadge>
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <button
@@ -811,7 +994,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                     <button
                       type="button"
                       onClick={() => openAddDinamis('blockgrant')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold cursor-pointer"
+                      className={`${DAPODIK_BTN_PRIMARY} py-1 px-2.5 text-[11px]`}
                     >
                       <Plus className="w-3 h-3" /> Tambah
                     </button>
@@ -838,9 +1021,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                               <div className="font-bold text-emerald-700 tabular-nums">
                                 Rp {b.nominal.toLocaleString('id-ID')}
                               </div>
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200">
-                                {b.status}
-                              </span>
+                              <DapodikStatusBadge tone="neutral">{b.status}</DapodikStatusBadge>
                             </div>
                             <button
                               type="button"
@@ -862,7 +1043,7 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                     <button
                       type="button"
                       onClick={() => openAddDinamis('ekskul')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold cursor-pointer"
+                      className={`${DAPODIK_BTN_PRIMARY} py-1 px-2.5 text-[11px]`}
                     >
                       <Plus className="w-3 h-3" /> Tambah
                     </button>
@@ -885,9 +1066,9 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 font-bold text-[11px] tabular-nums">
-                              {e.peserta} siswa
-                            </span>
+                            <DapodikStatusBadge tone="sky">
+                              <span className="tabular-nums">{e.peserta} siswa</span>
+                            </DapodikStatusBadge>
                             <button
                               type="button"
                               onClick={() => removeDinamis('ekskul', e.id)}
@@ -994,6 +1175,58 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
               </div>
             </div>
           )}
+
+          {tab === 'riwayat' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Riwayat Perubahan Profil Sekolah</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Catatan perubahan profil sekolah dan data periodik yang terekam secara berurutan.
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  {auditLogs.filter((l) => l.modul.toLowerCase().includes('sekolah')).length} catatan
+                </span>
+              </div>
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3">Waktu</th>
+                      <th className="py-2.5 px-3">Aksi</th>
+                      <th className="py-2.5 px-3">Ringkasan</th>
+                      <th className="py-2.5 px-3">Aktor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {auditLogs.filter((l) => l.modul.toLowerCase().includes('sekolah')).length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 text-center text-slate-400">
+                          Belum ada riwayat perubahan profil sekolah.
+                        </td>
+                      </tr>
+                    ) : (
+                      auditLogs
+                        .filter((l) => l.modul.toLowerCase().includes('sekolah'))
+                        .map((log) => (
+                          <tr key={log.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                              {log.waktu}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <DapodikStatusBadge tone="sky">{log.aksi}</DapodikStatusBadge>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-800">{log.ringkasan}</td>
+                            <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{log.aktor}</td>
+                          </tr>
+                        ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1095,10 +1328,10 @@ export const DapodikSekolahPage: React.FC<DapodikSekolahPageProps> = ({
             </>
           )}
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-            <button type="button" onClick={() => setDinamisModal(null)} className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 text-slate-700 cursor-pointer">
+            <button type="button" onClick={() => setDinamisModal(null)} className={DAPODIK_BTN_SECONDARY}>
               Batal
             </button>
-            <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white cursor-pointer">
+            <button type="submit" className={DAPODIK_BTN_PRIMARY}>
               Simpan
             </button>
           </div>

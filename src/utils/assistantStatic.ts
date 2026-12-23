@@ -512,8 +512,8 @@ const FAQS: StaticFaq[] = [
       'wali kelas rombel lain',
     ],
     reply:
-      'Nama Kepala Sekolah, NIP, tanggal rapor, dan Wali Kelas diatur melalui **Pengaturan** oleh Admin:\n\n1. Buka **Pengaturan** dan gulir ke bagian identitas/tanda tangan rapor.\n2. Isi nama Kepala Sekolah, NIP, dan tanggal rapor.\n3. Untuk mengganti Wali Kelas, pilih rombel pada pilihan kecil di samping label **Wali Kelas**, lalu isi namanya.\n4. Ulangi untuk rombel lain yang perlu diperbarui.\n5. Tekan **Simpan Pengaturan** di bagian bawah halaman dan konfirmasi.\n\nSetelah tersimpan, buka **Rapor PDF** dan periksa bagian bawah pratinjau. Jika belum berubah, sinkronkan ulang dan pastikan semester serta siswa yang dipilih benar.',
-    actions: ['settings', 'rapor'],
+      'Nama Kepala Sekolah, NIP, tanggal rapor, dan Wali Kelas diatur oleh Admin melalui menu **Rapor PDF**:\n\n1. Buka **Rapor PDF** lalu gulir ke kartu **Tanda Tangan Rapor**.\n2. Isi nama Kepala Sekolah, NIP, dan tanggal rapor.\n3. Untuk mengganti Wali Kelas, pilih rombel pada pilihan kecil di samping label **Wali Kelas**, lalu isi namanya.\n4. Ulangi untuk rombel lain yang perlu diperbarui.\n5. Tekan **Simpan Tanda Tangan** lalu konfirmasi **Ya, Simpan Tanda Tangan**.\n\nPerubahan akan langsung terlihat di pratinjau lembar A4 di bawahnya dan ikut digunakan saat mengunduh PDF setelah disimpan.',
+    actions: ['rapor'],
     followUps: [
       'Bagaimana cara mengubah wali kelas untuk rombel lain?',
       'Bagaimana cara mencetak rapor satu kelas?',

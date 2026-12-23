@@ -11,7 +11,7 @@ export const DapodikRombelBarChart: React.FC<{ data: BarDatum[] }> = ({ data }) 
 
   if (data.length === 0) {
     return (
-      <div className="h-56 flex items-center justify-center text-xs text-slate-400">
+      <div className="h-56 flex items-center justify-center text-xs text-slate-500">
         Belum ada data rombongan belajar reguler untuk ditampilkan.
       </div>
     );
@@ -19,26 +19,32 @@ export const DapodikRombelBarChart: React.FC<{ data: BarDatum[] }> = ({ data }) 
 
   const maxVal = Math.max(10, ...data.flatMap((d) => [d.siswa, d.kapasitas]));
   const niceMax = Math.ceil(maxVal / 10) * 10;
-  const ticks = [0, Math.round(niceMax * 0.25), Math.round(niceMax * 0.5), Math.round(niceMax * 0.75), niceMax];
-  const chartHeight = 175;
-  const chartTop = 16;
+  const ticks = [
+    0,
+    Math.round(niceMax * 0.25),
+    Math.round(niceMax * 0.5),
+    Math.round(niceMax * 0.75),
+    niceMax,
+  ];
+  const chartHeight = 168;
+  const chartTop = 18;
   const colWidth = Math.max(46, Math.min(72, 560 / Math.max(1, data.length)));
   const svgWidth = Math.max(360, data.length * colWidth + 56);
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-end gap-4 text-[11px] font-medium text-slate-600">
+      <div className="flex items-center justify-end gap-4 text-xs text-slate-600">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-xs bg-sky-500" />
-          Siswa
+          <span className="w-2.5 h-2.5 rounded-xs bg-sky-800" aria-hidden="true" />
+          Siswa Aktif
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-xs bg-slate-300" />
+          <span className="w-2.5 h-2.5 rounded-xs bg-slate-300" aria-hidden="true" />
           Kapasitas
         </span>
       </div>
       <div className="overflow-x-auto">
-        <svg viewBox={`0 0 ${svgWidth} 225`} className="w-full min-w-[360px] h-56">
+        <svg viewBox={`0 0 ${svgWidth} 220`} className="w-full min-w-[320px] h-56">
           {ticks.map((t) => {
             const y = chartTop + chartHeight - (t / niceMax) * chartHeight;
             return (
@@ -55,7 +61,7 @@ export const DapodikRombelBarChart: React.FC<{ data: BarDatum[] }> = ({ data }) 
                   x="30"
                   y={y + 3.5}
                   textAnchor="end"
-                  fontSize="10"
+                  fontSize="10.5"
                   fill="#64748b"
                 >
                   {t}
@@ -85,8 +91,8 @@ export const DapodikRombelBarChart: React.FC<{ data: BarDatum[] }> = ({ data }) 
                     y={chartTop}
                     width={barW * 2 + 12}
                     height={chartHeight}
-                    rx="6"
-                    fill="#f1f5f9"
+                    rx="4"
+                    fill="#f8fafc"
                   />
                 )}
                 <rect
@@ -94,23 +100,23 @@ export const DapodikRombelBarChart: React.FC<{ data: BarDatum[] }> = ({ data }) 
                   y={ySiswa}
                   width={barW}
                   height={Math.max(0, hSiswa)}
-                  rx="4"
-                  fill={isHovered ? '#0284c7' : '#38bdf8'}
+                  rx="3"
+                  fill={isHovered ? '#0c4a6e' : '#075985'}
                 />
                 <rect
                   x={groupX + barW + 4}
                   y={yKap}
                   width={barW}
                   height={Math.max(0, hKap)}
-                  rx="4"
+                  rx="3"
                   fill={isHovered ? '#94a3b8' : '#cbd5e1'}
                 />
                 <text
                   x={groupX + barW + 2}
-                  y={chartTop + chartHeight + 16}
+                  y={chartTop + chartHeight + 17}
                   textAnchor="middle"
-                  fontSize="10.5"
-                  fontWeight={isHovered ? '700' : '500'}
+                  fontSize="11"
+                  fontWeight={isHovered ? '600' : '500'}
                   fill={isHovered ? '#0f172a' : '#475569'}
                 >
                   {d.label}
@@ -118,10 +124,10 @@ export const DapodikRombelBarChart: React.FC<{ data: BarDatum[] }> = ({ data }) 
                 {isHovered && (
                   <text
                     x={groupX + barW + 2}
-                    y={Math.max(11, Math.min(ySiswa, yKap) - 5)}
+                    y={Math.max(12, Math.min(ySiswa, yKap) - 6)}
                     textAnchor="middle"
-                    fontSize="10"
-                    fontWeight="700"
+                    fontSize="10.5"
+                    fontWeight="600"
                     fill="#0f172a"
                   >
                     {d.siswa}/{d.kapasitas}
@@ -146,19 +152,19 @@ export const DapodikBuildingDonutChart: React.FC<{ data: DonutDatum[] }> = ({ da
   const total = data.reduce((acc, d) => acc + d.value, 0);
   if (total === 0) {
     return (
-      <div className="h-52 flex items-center justify-center text-xs text-slate-400">
-        Belum ada data bangunan tercatat.
+      <div className="h-56 flex items-center justify-center text-xs text-slate-500 text-center px-4">
+        Belum ada data bangunan tercatat pada sekolah ini.
       </div>
     );
   }
 
-  const radius = 58;
+  const radius = 56;
   const circumference = 2 * Math.PI * radius;
   let offset = 0;
 
   return (
     <div className="flex flex-col items-center gap-4">
-      <div className="relative w-40 h-40">
+      <div className="relative w-36 h-36">
         <svg viewBox="0 0 160 160" className="w-full h-full -rotate-90">
           {data.map((slice) => {
             const pct = slice.value / total;
@@ -173,7 +179,7 @@ export const DapodikBuildingDonutChart: React.FC<{ data: DonutDatum[] }> = ({ da
                 r={radius}
                 fill="none"
                 stroke={slice.color}
-                strokeWidth="22"
+                strokeWidth="20"
                 strokeDasharray={`${Math.max(0, dash - 2)} ${circumference}`}
                 strokeDashoffset={-currentOffset}
               />
@@ -181,20 +187,22 @@ export const DapodikBuildingDonutChart: React.FC<{ data: DonutDatum[] }> = ({ da
           })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <span className="text-2xl font-extrabold text-slate-900 tabular-nums">{total}</span>
-          <span className="text-[10px] font-medium text-slate-500">Bangunan</span>
+          <span className="text-2xl font-bold text-slate-900 tabular-nums">{total}</span>
+          <span className="text-[11px] text-slate-500">Bangunan</span>
         </div>
       </div>
 
-      <div className="flex flex-wrap justify-center gap-x-3.5 gap-y-1.5 text-[11px] text-slate-600">
+      <div className="flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
         {data.map((slice) => (
           <span key={slice.label} className="inline-flex items-center gap-1.5">
             <span
-              className="w-2.5 h-2.5 rounded-full shrink-0"
+              className="w-2.5 h-2.5 rounded-xs shrink-0"
               style={{ backgroundColor: slice.color }}
+              aria-hidden="true"
             />
             <span>
-              {slice.label}: <strong className="text-slate-900 tabular-nums">{slice.value}</strong>
+              {slice.label}:{' '}
+              <strong className="text-slate-900 tabular-nums">{slice.value}</strong>
             </span>
           </span>
         ))}

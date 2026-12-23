@@ -23,25 +23,35 @@ export const DAPODIK_NILAI_ROUTE_MAP: Partial<Record<DapodikRouteId, DapodikNila
   Upk: 'UPK',
 };
 
+export const DAPODIK_NAV_SECTIONS: Array<{
+  id: 'utama' | 'administrasi' | 'lainnya';
+  label: string;
+}> = [
+  { id: 'utama', label: 'Data Pokok Sekolah' },
+  { id: 'administrasi', label: 'Administrasi Data' },
+  { id: 'lainnya', label: 'Lainnya' },
+];
+
 export const DAPODIK_NAVIGATION_TREE: DapodikNavItem[] = [
-  { id: 'dashboard', label: 'Beranda', icon: 'Monitor' },
-  { id: 'pesan', label: 'Pesan', icon: 'MessageSquare' },
-  { id: 'Sekolah', label: 'Sekolah', icon: 'Building2' },
+  // 1. Data Pokok Sekolah
+  { id: 'dashboard', label: 'Dashboard Data Pokok', icon: 'Monitor', section: 'utama' },
+  { id: 'Sekolah', label: 'Profil Sekolah', icon: 'Building2', section: 'utama' },
   {
-    id: 'sarpras-group',
-    label: 'Sarpras',
-    icon: 'Landmark',
-    badge: 'NEW',
+    id: 'pd-group',
+    label: 'Peserta Didik',
+    icon: 'Smile',
+    section: 'utama',
     children: [
-      { id: 'TanahBangunan', label: 'Tanah & Bangunan', icon: 'Building', badge: 'NEW' },
-      { id: 'Ruang', label: 'Ruang', icon: 'Home', badge: 'NEW' },
-      { id: 'AlatAngkutanBuku', label: 'Alat, Angkutan & Buku', icon: 'Package' },
+      { id: 'PesertaDidik', label: 'Peserta Didik Aktif', icon: 'Users' },
+      { id: 'PesertaDidikKeluar', label: 'PD Keluar', icon: 'UserMinus', danger: true },
     ],
   },
+  { id: 'OrangTuaWali', label: 'Orang Tua dan Wali', icon: 'UserCheck', section: 'utama' },
   {
     id: 'gtk-group',
     label: 'GTK',
     icon: 'GraduationCap',
+    section: 'utama',
     children: [
       { id: 'Guru', label: 'Guru', icon: 'GraduationCap' },
       { id: 'Tendik', label: 'Tendik', icon: 'Briefcase' },
@@ -49,38 +59,77 @@ export const DAPODIK_NAVIGATION_TREE: DapodikNavItem[] = [
     ],
   },
   {
-    id: 'pd-group',
-    label: 'Peserta Didik',
-    icon: 'Smile',
+    id: 'sarpras-group',
+    label: 'Sarana dan Prasarana',
+    icon: 'Landmark',
+    section: 'utama',
     children: [
-      { id: 'PesertaDidik', label: 'Peserta Didik', icon: 'Users' },
-      { id: 'PesertaDidikKeluar', label: 'PD Keluar', icon: 'UserMinus', danger: true },
+      { id: 'TanahBangunan', label: 'Tanah & Bangunan', icon: 'Building' },
+      { id: 'Ruang', label: 'Ruang', icon: 'Home' },
+      { id: 'AlatAngkutanBuku', label: 'Alat, Angkutan & Buku', icon: 'Package' },
     ],
   },
   {
     id: 'rombel-group',
     label: 'Rombongan Belajar',
     icon: 'UsersRound',
+    section: 'utama',
     children: [
       { id: 'RombonganBelajar', label: 'Reguler', icon: 'Users', rombelType: 'Reguler' },
+      { id: 'KelasRangkap', label: 'Kelas Rangkap', icon: 'GitMerge', rombelType: 'Rangkap' },
+      { id: 'Ekstrakurikuler', label: 'Ekskul', icon: 'Trophy', rombelType: 'Ekskul' },
+      { id: 'Wali', label: 'Wali', icon: 'UserCheck', rombelType: 'Wali' },
+      { id: 'Pilihan', label: 'Matpel Pilihan', icon: 'ListChecks', rombelType: 'Matpel Pilihan' },
       { id: 'Sks', label: 'SKS', icon: 'Layers', rombelType: 'SKS' },
       { id: 'Teori', label: 'Teori', icon: 'BookOpen', rombelType: 'Teori' },
       { id: 'Praktek', label: 'Praktik', icon: 'Wrench', rombelType: 'Praktik' },
-      { id: 'Ekstrakurikuler', label: 'Ekskul', icon: 'Trophy', rombelType: 'Ekskul' },
       { id: 'Daring', label: 'Daring', icon: 'Cloud', rombelType: 'Daring' },
       { id: 'Kursus', label: 'Kursus', icon: 'Sparkles', rombelType: 'Kursus' },
-      { id: 'Pilihan', label: 'Matpel Pilihan', icon: 'ListChecks', badge: 'NEW', rombelType: 'Matpel Pilihan' },
-      { id: 'Wali', label: 'Wali', icon: 'UserCheck', badge: 'NEW', rombelType: 'Wali' },
-      { id: 'Keaksaraan', label: 'Keaksaraan', icon: 'BookMarked', badge: 'NEW', rombelType: 'Keaksaraan' },
-      { id: 'KelasRangkap', label: 'Rangkap', icon: 'GitMerge', badge: 'NEW', rombelType: 'Rangkap' },
-      { id: 'PJJ', label: 'PJJ', icon: 'Wifi', badge: 'NEW', rombelType: 'PJJ' },
-      { id: 'KebekerjaanLuarNegeri', label: 'Kebekerjaan LN', icon: 'Globe', badge: 'NEW', rombelType: 'Kebekerjaan LN' },
+      { id: 'Keaksaraan', label: 'Keaksaraan', icon: 'BookMarked', rombelType: 'Keaksaraan' },
+      { id: 'PJJ', label: 'PJJ', icon: 'Wifi', rombelType: 'PJJ' },
+      { id: 'KebekerjaanLuarNegeri', label: 'Kebekerjaan LN', icon: 'Globe', rombelType: 'Kebekerjaan LN' },
     ],
   },
+  { id: 'Kurikulum', label: 'Kurikulum', icon: 'Layers', section: 'utama' },
+  { id: 'Pembelajaran', label: 'Pembelajaran', icon: 'BookOpen', section: 'utama' },
+  { id: 'PenugasanGuru', label: 'Penugasan Guru', icon: 'Briefcase', section: 'utama' },
+  { id: 'Jadwal', label: 'Jadwal Pendidikan', icon: 'CalendarDays', section: 'utama' },
+  { id: 'EkskulMaster', label: 'Ekstrakurikuler', icon: 'Trophy', section: 'utama' },
+  {
+    id: 'periodik-group',
+    label: 'Data Periodik',
+    icon: 'Activity',
+    section: 'utama',
+    children: [
+      { id: 'DataPeriodik', label: 'Ringkasan Periodik', icon: 'Activity' },
+      { id: 'RiwayatPendidikan', label: 'Riwayat & Promosi', icon: 'History' },
+    ],
+  },
+
+  // 2. Administrasi Data
+  {
+    id: 'validasi-group',
+    label: 'Validasi Data',
+    icon: 'ShieldCheck',
+    section: 'administrasi',
+    children: [
+      { id: 'Validasi', label: 'Validasi Lokal', icon: 'CheckCircle2' },
+      { id: 'ValidasiPusat', label: 'Rujukan Pusat', icon: 'RefreshCcw' },
+    ],
+  },
+  { id: 'ImportData', label: 'Import Data', icon: 'FileSpreadsheet', section: 'administrasi' },
+  { id: 'ExportData', label: 'Export Data', icon: 'Download', section: 'administrasi' },
+  { id: 'Referensi', label: 'Referensi Pendidikan', icon: 'Database', section: 'administrasi' },
+  { id: 'RiwayatPerubahan', label: 'Riwayat Perubahan', icon: 'History', section: 'administrasi' },
+  { id: 'Sinkronisasi', label: 'Kompatibilitas Dapodik', icon: 'RefreshCw', section: 'administrasi' },
+
+  // 3. Lainnya
+  { id: 'pesan', label: 'Pesan & Pengumuman', icon: 'MessageSquare', section: 'lainnya' },
   {
     id: 'nilai-group',
-    label: 'Nilai',
+    label: 'Nilai & Rapor',
     icon: 'ClipboardList',
+    section: 'lainnya',
     children: [
       { id: 'Rapor', label: 'Rapor', icon: 'FileText' },
       { id: 'Usbn', label: 'US/USBN', icon: 'FileCheck' },
@@ -88,22 +137,10 @@ export const DAPODIK_NAVIGATION_TREE: DapodikNavItem[] = [
       { id: 'Upk', label: 'UPK', icon: 'CheckSquare' },
     ],
   },
-  { id: 'Jadwal', label: 'Jadwal', icon: 'CalendarDays' },
-  {
-    id: 'validasi-group',
-    label: 'Validasi',
-    icon: 'ShieldCheck',
-    children: [
-      { id: 'Validasi', label: 'Validasi Lokal', icon: 'CheckCircle2' },
-      { id: 'ValidasiPusat', label: 'Validasi Pusat', icon: 'RefreshCcw' },
-    ],
-  },
-  { id: 'Sinkronisasi', label: 'Sinkronisasi', icon: 'RefreshCw' },
-  { id: 'TarikData', label: 'Tarik Data', icon: 'ArrowDownCircle' },
-  { id: 'Unduhan', label: 'Pusat Unduhan', icon: 'Download' },
-  { id: 'ProfilPengguna', label: 'Profil Pengguna', icon: 'User' },
-  { id: 'Pengaturan', label: 'Pengaturan', icon: 'Settings' },
-  { id: 'Tentang', label: 'Tentang', icon: 'Info' },
+  { id: 'Unduhan', label: 'Pusat Unduhan', icon: 'Download', section: 'lainnya' },
+  { id: 'ProfilPengguna', label: 'Profil Pengguna', icon: 'User', section: 'lainnya' },
+  { id: 'Pengaturan', label: 'Pengaturan', icon: 'Settings', section: 'lainnya' },
+  { id: 'Tentang', label: 'Tentang', icon: 'Info', section: 'lainnya' },
 ];
 
 export const DAPODIK_CHANGELOG = [

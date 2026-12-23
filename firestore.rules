@@ -48,6 +48,14 @@ service cloud.firestore {
       return val == null || (val is number && val >= 0 && val <= 365);
     }
 
+    function isValidAttendanceDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidScheduleTime(val) {
+      return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
     function isAdmin() {
       return isVerified() && (
         ('email' in request.auth.token &&
@@ -95,6 +103,62 @@ service cloud.firestore {
         isAdmin() ||
         (!isPrimarySchool(schoolId) && isSchoolOwner(schoolId))
       );
+    }
+
+    // --- Homeroom & Schedule ABAC Helpers ---
+    function isHomeroomInMemberDoc(schoolId, rombel) {
+      let memberPath = /databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid);
+      return isVerified() &&
+        isValidRombel(rombel) &&
+        exists(memberPath) &&
+        ('homeroomRombels' in get(memberPath).data) &&
+        get(memberPath).data.homeroomRombels is list &&
+        rombel in get(memberPath).data.homeroomRombels;
+    }
+
+    function isHomeroomInSchoolDoc(schoolId, rombel) {
+      let schoolPath = /databases/$(database)/documents/schools/$(schoolId);
+      return isVerified() &&
+        isValidRombel(rombel) &&
+        exists(schoolPath) &&
+        ('classProfiles' in get(schoolPath).data) &&
+        get(schoolPath).data.classProfiles is map &&
+        (rombel in get(schoolPath).data.classProfiles) &&
+        get(schoolPath).data.classProfiles[rombel] is map &&
+        ('homeroomTeacherUid' in get(schoolPath).data.classProfiles[rombel]) &&
+        get(schoolPath).data.classProfiles[rombel].homeroomTeacherUid == request.auth.uid;
+    }
+
+    function isHomeroomTeacherForRombel(schoolId, rombel) {
+      return isHomeroomInMemberDoc(schoolId, rombel) || isHomeroomInSchoolDoc(schoolId, rombel);
+    }
+
+    function matchesDateParts(dateStr, y, m, d) {
+      let mStr = m < 10 ? ('0' + string(m)) : string(m);
+      let dStr = d < 10 ? ('0' + string(d)) : string(d);
+      return isValidAttendanceDate(dateStr) &&
+        y is int && y >= 2020 && y <= 2100 &&
+        m is int && m >= 1 && m <= 12 &&
+        d is int && d >= 1 && d <= 31 &&
+        dateStr[0:4] == string(y) &&
+        dateStr[5:7] == mStr &&
+        dateStr[8:10] == dStr;
+    }
+
+    function isTeacherScheduledForSubjectSession(schoolId, data) {
+      let schPath = /databases/$(database)/documents/schools/$(schoolId)/schedules/$(data.scheduleId);
+      return isValidId(data.scheduleId) &&
+        exists(schPath) &&
+        get(schPath).data.isActive == true &&
+        get(schPath).data.teacherUid == request.auth.uid &&
+        get(schPath).data.rombel == data.rombel &&
+        get(schPath).data.subjectId == data.subjectId &&
+        get(schPath).data.semester == data.semester &&
+        get(schPath).data.academicYear == data.academicYear &&
+        get(schPath).data.dayOfWeek == data.dayOfWeek &&
+        timestamp.date(data.dateYear, data.dateMonth, data.dateDay).dayOfWeek() == get(schPath).data.dayOfWeek &&
+        (!('effectiveFrom' in get(schPath).data) || get(schPath).data.effectiveFrom == null || data.date >= get(schPath).data.effectiveFrom) &&
+        (!('effectiveTo' in get(schPath).data) || get(schPath).data.effectiveTo == null || data.date <= get(schPath).data.effectiveTo);
     }
 
     function isSubjectAuthorData(subjectData) {
@@ -178,30 +242,6 @@ service cloud.firestore {
     }
 
     // --- Validation Blueprints ---
-    function isValidDapodikSection(sectionId) {
-      return sectionId in [
-        'sekolah',
-        'sarpras',
-        'gtk',
-        'peserta_didik',
-        'rombel',
-        'nilai',
-        'jadwal',
-        'pesan',
-        'sync',
-        'settings'
-      ];
-    }
-
-    function isValidDapodikDocument(sectionId, data) {
-      return data.keys().hasAll(['section', 'payload', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['section', 'payload', 'updatedBy', 'updatedAt', 'schemaVersion']) &&
-        data.section == sectionId &&
-        data.payload is map &&
-        data.updatedBy == request.auth.uid &&
-        data.updatedAt == request.time &&
-        (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10));
-    }
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
       data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
@@ -236,6 +276,7 @@ service cloud.firestore {
       (!('bobotSas' in data) || (data.bobotSas is int && data.bobotSas >= 0 && data.bobotSas <= 100)) &&
       (!('kkm' in data) || (data.kkm is int && data.kkm >= 0 && data.kkm <= 100)) &&
       (!('homeroomTeachers' in data) || (data.homeroomTeachers is map && data.homeroomTeachers.size() <= 60)) &&
+      (!('classProfiles' in data) || (data.classProfiles is map && data.classProfiles.size() <= 60)) &&
       (!('createdAt' in data) || data.createdAt is timestamp) &&
       (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -254,7 +295,7 @@ service cloud.firestore {
         'headmasterName', 'headmasterNip', 'reportDate',
         'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
         'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
-        'homeroomTeachers', 'createdAt', 'updatedAt'
+        'homeroomTeachers', 'classProfiles', 'createdAt', 'updatedAt'
       ]) &&
       isValidSchoolCore(data);
     }
@@ -283,7 +324,8 @@ service cloud.firestore {
       (!('bobotSumatif' in data) || (data.bobotSumatif is number && data.bobotSumatif >= 0 && data.bobotSumatif <= 100)) &&
       (!('bobotSas' in data) || (data.bobotSas is number && data.bobotSas >= 0 && data.bobotSas <= 100)) &&
       (!('kkm' in data) || (data.kkm is number && data.kkm >= 0 && data.kkm <= 100)) &&
-      (!('homeroomTeachers' in data) || data.homeroomTeachers == null || (data.homeroomTeachers is map && data.homeroomTeachers.size() <= 60));
+      (!('homeroomTeachers' in data) || data.homeroomTeachers == null || (data.homeroomTeachers is map && data.homeroomTeachers.size() <= 60)) &&
+      (!('classProfiles' in data) || data.classProfiles == null || (data.classProfiles is map && data.classProfiles.size() <= 60));
     }
 
     function isValidSchoolMemberCore(data) {
@@ -291,8 +333,9 @@ service cloud.firestore {
       (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
       (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100)) &&
       (!('role' in data) || (data.role == 'admin' || data.role == 'teacher')) &&
-      (!('assignedSubjectIds' in data) || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 100)) &&
-      (!('assignedRombels' in data) || (data.assignedRombels is list && data.assignedRombels.size() <= 60)) &&
+      (!('assignedSubjectIds' in data) || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 100 && (data.assignedSubjectIds.size() == 0 || isValidSubjectId(data.assignedSubjectIds[0])))) &&
+      (!('assignedRombels' in data) || (data.assignedRombels is list && data.assignedRombels.size() <= 60 && (data.assignedRombels.size() == 0 || isValidRombel(data.assignedRombels[0])))) &&
+      (!('homeroomRombels' in data) || (data.homeroomRombels is list && data.homeroomRombels.size() <= 60 && (data.homeroomRombels.size() == 0 || isValidRombel(data.homeroomRombels[0])))) &&
       (!('inviteId' in data) || isValidId(data.inviteId)) &&
       (!('createdAt' in data) || data.createdAt is timestamp) &&
       (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -302,7 +345,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt']) &&
       data.keys().hasOnly([
         'uid', 'email', 'displayName', 'role',
-        'assignedSubjectIds', 'assignedRombels', 'inviteId',
+        'assignedSubjectIds', 'assignedRombels', 'homeroomRombels', 'inviteId',
         'createdAt', 'updatedAt'
       ]) &&
       isValidSchoolMemberCore(data);
@@ -312,8 +355,9 @@ service cloud.firestore {
       return (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
       (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100)) &&
       (!('role' in data) || (data.role == 'admin' || data.role == 'teacher')) &&
-      (!('assignedSubjectIds' in data) || data.assignedSubjectIds == null || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 100)) &&
-      (!('assignedRombels' in data) || data.assignedRombels == null || (data.assignedRombels is list && data.assignedRombels.size() <= 60)) &&
+      (!('assignedSubjectIds' in data) || data.assignedSubjectIds == null || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 100 && (data.assignedSubjectIds.size() == 0 || isValidSubjectId(data.assignedSubjectIds[0])))) &&
+      (!('assignedRombels' in data) || data.assignedRombels == null || (data.assignedRombels is list && data.assignedRombels.size() <= 60 && (data.assignedRombels.size() == 0 || isValidRombel(data.assignedRombels[0])))) &&
+      (!('homeroomRombels' in data) || data.homeroomRombels == null || (data.homeroomRombels is list && data.homeroomRombels.size() <= 60 && (data.homeroomRombels.size() == 0 || isValidRombel(data.homeroomRombels[0])))) &&
       (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
@@ -584,6 +628,200 @@ service cloud.firestore {
       (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
 
+    function isValidClassSettings(data) {
+      return data.keys().hasAll(['rombel', 'authorId', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['rombel', 'assistantTeacher', 'room', 'capacity', 'notes', 'authorId', 'updatedBy', 'createdAt', 'updatedAt']) &&
+      isValidRombel(data.rombel) &&
+      (!('assistantTeacher' in data) || data.assistantTeacher == null || (data.assistantTeacher is string && data.assistantTeacher.size() <= 100)) &&
+      (!('room' in data) || data.room == null || (data.room is string && data.room.size() <= 60)) &&
+      (!('capacity' in data) || data.capacity == null || (data.capacity is int && data.capacity >= 1 && data.capacity <= 100)) &&
+      (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
+      isValidId(data.authorId) &&
+      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidClassSettingsUpdate(data) {
+      return ('updatedAt' in data) &&
+      data.updatedAt is timestamp &&
+      (!('rombel' in data) || isValidRombel(data.rombel)) &&
+      (!('assistantTeacher' in data) || data.assistantTeacher == null || (data.assistantTeacher is string && data.assistantTeacher.size() <= 100)) &&
+      (!('room' in data) || data.room == null || (data.room is string && data.room.size() <= 60)) &&
+      (!('capacity' in data) || data.capacity == null || (data.capacity is int && data.capacity >= 1 && data.capacity <= 100)) &&
+      (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
+      (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidClassAttendanceCore(data) {
+      return (!('rombel' in data) || isValidRombel(data.rombel)) &&
+      (!('semester' in data) || isValidSemester(data.semester)) &&
+      (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
+      (!('date' in data) || isValidAttendanceDate(data.date)) &&
+      (!('records' in data) || (data.records is map && data.records.size() <= 100)) &&
+      (!('authorId' in data) || isValidId(data.authorId)) &&
+      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
+      (!('createdAt' in data) || data.createdAt is timestamp) &&
+      (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidClassAttendance(data) {
+      return data.keys().hasAll([
+        'rombel', 'semester', 'date', 'records',
+        'authorId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'rombel', 'semester', 'academicYear', 'date', 'records',
+        'authorId', 'updatedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidClassAttendanceCore(data);
+    }
+
+    function isValidClassAttendanceUpdate(data) {
+      return ('updatedAt' in data) &&
+      data.updatedAt is timestamp &&
+      (!('rombel' in data) || isValidRombel(data.rombel)) &&
+      (!('semester' in data) || isValidSemester(data.semester)) &&
+      (!('academicYear' in data) || data.academicYear == null || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
+      (!('date' in data) || isValidAttendanceDate(data.date)) &&
+      (!('records' in data) || (data.records is map && data.records.size() <= 100)) &&
+      (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidTeachingScheduleCore(data) {
+      return isValidRombel(data.rombel) &&
+      isValidSubjectId(data.subjectId) &&
+      isValidId(data.teacherUid) &&
+      data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100 &&
+      data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7 &&
+      isValidScheduleTime(data.startTime) &&
+      isValidScheduleTime(data.endTime) &&
+      isValidSemester(data.semester) &&
+      data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20 &&
+      (!('effectiveFrom' in data) || data.effectiveFrom == null || isValidAttendanceDate(data.effectiveFrom)) &&
+      (!('effectiveTo' in data) || data.effectiveTo == null || isValidAttendanceDate(data.effectiveTo)) &&
+      data.isActive is bool &&
+      (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 200)) &&
+      isValidId(data.authorId) &&
+      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTeachingSchedule(data) {
+      return data.keys().hasAll([
+        'rombel', 'subjectId', 'teacherUid', 'teacherName',
+        'dayOfWeek', 'startTime', 'endTime', 'semester', 'academicYear',
+        'isActive', 'authorId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'rombel', 'subjectId', 'teacherUid', 'teacherName',
+        'dayOfWeek', 'startTime', 'endTime', 'semester', 'academicYear',
+        'effectiveFrom', 'effectiveTo', 'isActive', 'notes',
+        'authorId', 'updatedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidTeachingScheduleCore(data);
+    }
+
+    function isValidTeachingScheduleUpdate(data) {
+      return ('updatedAt' in data) &&
+      data.updatedAt is timestamp &&
+      (!('rombel' in data) || isValidRombel(data.rombel)) &&
+      (!('subjectId' in data) || isValidSubjectId(data.subjectId)) &&
+      (!('teacherUid' in data) || isValidId(data.teacherUid)) &&
+      (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100)) &&
+      (!('dayOfWeek' in data) || (data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7)) &&
+      (!('startTime' in data) || isValidScheduleTime(data.startTime)) &&
+      (!('endTime' in data) || isValidScheduleTime(data.endTime)) &&
+      (!('semester' in data) || isValidSemester(data.semester)) &&
+      (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
+      (!('effectiveFrom' in data) || data.effectiveFrom == null || isValidAttendanceDate(data.effectiveFrom)) &&
+      (!('effectiveTo' in data) || data.effectiveTo == null || isValidAttendanceDate(data.effectiveTo)) &&
+      (!('isActive' in data) || data.isActive is bool) &&
+      (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 200)) &&
+      (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidSubjectAttendanceSession(data) {
+      return data.keys().hasAll([
+        'rombel', 'subjectId', 'scheduleId', 'teacherUid', 'teacherName',
+        'semester', 'academicYear', 'date', 'dateYear', 'dateMonth', 'dateDay',
+        'dayOfWeek', 'status', 'records', 'authorId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'rombel', 'subjectId', 'scheduleId', 'teacherUid', 'teacherName',
+        'semester', 'academicYear', 'date', 'dateYear', 'dateMonth', 'dateDay',
+        'dayOfWeek', 'startTime', 'endTime', 'status', 'records',
+        'authorId', 'updatedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidRombel(data.rombel) &&
+      isValidSubjectId(data.subjectId) &&
+      isValidId(data.scheduleId) &&
+      isValidId(data.teacherUid) &&
+      data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100 &&
+      isValidSemester(data.semester) &&
+      data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20 &&
+      matchesDateParts(data.date, data.dateYear, data.dateMonth, data.dateDay) &&
+      data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7 &&
+      (!('startTime' in data) || data.startTime == null || isValidScheduleTime(data.startTime)) &&
+      (!('endTime' in data) || data.endTime == null || isValidScheduleTime(data.endTime)) &&
+      (data.status == 'draft' || data.status == 'submitted' || data.status == 'locked') &&
+      data.records is map && data.records.size() <= 100 &&
+      isValidId(data.authorId) &&
+      (!('updatedBy' in data) || isValidId(data.updatedBy)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectAttendanceSessionUpdate(data) {
+      return ('updatedAt' in data) &&
+      data.updatedAt is timestamp &&
+      (!('rombel' in data) || isValidRombel(data.rombel)) &&
+      (!('subjectId' in data) || isValidSubjectId(data.subjectId)) &&
+      (!('scheduleId' in data) || isValidId(data.scheduleId)) &&
+      (!('teacherUid' in data) || isValidId(data.teacherUid)) &&
+      (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100)) &&
+      (!('semester' in data) || isValidSemester(data.semester)) &&
+      (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
+      (!('date' in data) || isValidAttendanceDate(data.date)) &&
+      (!('dateYear' in data) || (data.dateYear is int && data.dateYear >= 2020 && data.dateYear <= 2100)) &&
+      (!('dateMonth' in data) || (data.dateMonth is int && data.dateMonth >= 1 && data.dateMonth <= 12)) &&
+      (!('dateDay' in data) || (data.dateDay is int && data.dateDay >= 1 && data.dateDay <= 31)) &&
+      (!('dayOfWeek' in data) || (data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7)) &&
+      (!('startTime' in data) || data.startTime == null || isValidScheduleTime(data.startTime)) &&
+      (!('endTime' in data) || data.endTime == null || isValidScheduleTime(data.endTime)) &&
+      (!('status' in data) || (data.status == 'draft' || data.status == 'submitted' || data.status == 'locked')) &&
+      (!('records' in data) || (data.records is map && data.records.size() <= 100)) &&
+      (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidAttendanceAuditLog(data) {
+      return data.keys().hasAll([
+        'attendanceType', 'sessionId', 'rombel', 'semester', 'academicYear',
+        'date', 'action', 'origin', 'actorUid', 'actorName', 'actorRole', 'summary', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'attendanceType', 'sessionId', 'rombel', 'subjectId', 'scheduleId',
+        'semester', 'academicYear', 'date', 'action', 'origin',
+        'actorUid', 'actorName', 'actorRole', 'summary', 'createdAt'
+      ]) &&
+      (data.attendanceType == 'class' || data.attendanceType == 'subject') &&
+      isValidId(data.sessionId) &&
+      isValidRombel(data.rombel) &&
+      (!('subjectId' in data) || data.subjectId == null || isValidSubjectId(data.subjectId)) &&
+      (!('scheduleId' in data) || data.scheduleId == null || isValidId(data.scheduleId)) &&
+      isValidSemester(data.semester) &&
+      data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20 &&
+      isValidAttendanceDate(data.date) &&
+      (data.action == 'create' || data.action == 'update' || data.action == 'delete' || data.action == 'lock' || data.action == 'unlock') &&
+      (data.origin == 'online' || data.origin == 'offline_sync') &&
+      isValidId(data.actorUid) &&
+      data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+      (data.actorRole == 'admin' || data.actorRole == 'homeroom' || data.actorRole == 'subject_teacher') &&
+      data.summary is string && data.summary.size() <= 300 &&
+      data.createdAt is timestamp;
+    }
+
     // --- Global Admin Registry ---
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isVerified() && (
@@ -636,7 +874,7 @@ service cloud.firestore {
           'headmasterName', 'headmasterNip', 'reportDate',
           'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
           'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
-          'homeroomTeachers', 'updatedAt'
+          'homeroomTeachers', 'classProfiles', 'updatedAt'
         ]);
 
       allow delete: if isValidId(schoolId) && (isSchoolOwner(schoolId) || isAdmin());
@@ -657,17 +895,19 @@ service cloud.firestore {
             isSchoolOwner(schoolId) ||
             isAdmin() ||
             (
-              // Pendaftaran mandiri: tidak boleh menugaskan mapel/rombel sendiri
+              // Self-registration cannot assign subject, rombel, or homeroom privileges
               isPrimarySchool(schoolId) &&
               request.auth.uid == memberId &&
               incoming().role == 'teacher' &&
               incoming().get('assignedSubjectIds', []) == [] &&
-              incoming().get('assignedRombels', []) == []
+              incoming().get('assignedRombels', []) == [] &&
+              incoming().get('homeroomRombels', []) == []
             ) ||
             (
               request.auth.uid == memberId &&
               'inviteId' in incoming() &&
               isValidId(incoming().inviteId) &&
+              incoming().get('homeroomRombels', []) == [] &&
               exists(/databases/$(database)/documents/invites/$(incoming().inviteId)) &&
               isInviteAuthorMatch(get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data, schoolId, incoming().role)
             )
@@ -687,7 +927,7 @@ service cloud.firestore {
             (
               (isSchoolOwner(schoolId) || isAdmin()) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'email', 'role', 'assignedSubjectIds', 'assignedRombels', 'updatedAt'
+                'displayName', 'email', 'role', 'assignedSubjectIds', 'assignedRombels', 'homeroomRombels', 'updatedAt'
               ])
             ) ||
             (
@@ -832,23 +1072,262 @@ service cloud.firestore {
         allow delete: if isValidId(schoolId) && isValidId(noteId) && canAccessSchool(schoolId);
       }
 
-      match /dapodik/{sectionId} {
-        allow get: if isValidId(schoolId) &&
-          isValidDapodikSection(sectionId) &&
-          isSchoolAdminOrCustomOwner(schoolId);
+      // --- Scoped Class Settings (Editable by Admin or Assigned Wali Kelas for their own Rombel) ---
+      match /classSettings/{rombel} {
+        allow get: if isValidId(schoolId) && isValidRombel(rombel) && canAccessSchool(schoolId);
+        allow list: if isValidId(schoolId) && canAccessSchool(schoolId);
 
-        allow list: if isValidId(schoolId) &&
-          isSchoolAdminOrCustomOwner(schoolId);
-
-        allow create, update: if isVerified() &&
+        allow create: if isVerified() &&
           isValidId(schoolId) &&
-          isValidDapodikSection(sectionId) &&
+          isValidRombel(rombel) &&
+          isValidClassSettings(incoming()) &&
+          incoming().rombel == rombel &&
+          (isSchoolAdminOrCustomOwner(schoolId) || isHomeroomTeacherForRombel(schoolId, rombel)) &&
+          incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidRombel(rombel) &&
+          isValidClassSettingsUpdate(incoming()) &&
+          (isSchoolAdminOrCustomOwner(schoolId) || isHomeroomTeacherForRombel(schoolId, rombel)) &&
+          (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
+          (!('rombel' in existing()) || incoming().rombel == existing().rombel) &&
+          (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'assistantTeacher', 'room', 'capacity', 'notes', 'updatedBy', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(schoolId) && isValidRombel(rombel) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      // --- Absensi Kelas (Strictly Admin + Homeroom Teacher for own Rombel; denied to pure Subject Teachers) ---
+      match /attendance/{attendanceId} {
+        allow get: if isValidId(schoolId) && isValidId(attendanceId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
+        );
+        allow list: if isValidId(schoolId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          isHomeroomInMemberDoc(schoolId, existing().rombel)
+        );
+
+        allow create: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidId(attendanceId) &&
+          isValidClassAttendance(incoming()) &&
+          (isSchoolAdminOrCustomOwner(schoolId) || isHomeroomTeacherForRombel(schoolId, incoming().rombel)) &&
+          incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidId(attendanceId) &&
+          isValidClassAttendanceUpdate(incoming()) &&
+          (isSchoolAdminOrCustomOwner(schoolId) || isHomeroomTeacherForRombel(schoolId, existing().rombel)) &&
+          (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
+          (!('rombel' in existing()) || incoming().rombel == existing().rombel) &&
+          (!('semester' in existing()) || incoming().semester == existing().semester) &&
+          (!('date' in existing()) || incoming().date == existing().date) &&
+          (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'records', 'academicYear', 'updatedBy', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(schoolId) && isValidId(attendanceId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
+        );
+      }
+
+      // --- Teaching Schedules (Admin writes; scoped reads for Admin, Homeroom Rombel, or Assigned Teacher) ---
+      match /schedules/{scheduleId} {
+        allow get: if isValidId(schoolId) && isValidId(scheduleId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().teacherUid == request.auth.uid ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
+        );
+        allow list: if isValidId(schoolId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().teacherUid == request.auth.uid ||
+          isHomeroomInMemberDoc(schoolId, existing().rombel)
+        );
+
+        allow create: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidId(scheduleId) &&
+          isValidTeachingSchedule(incoming()) &&
           isSchoolAdminOrCustomOwner(schoolId) &&
-          isValidDapodikDocument(sectionId, incoming());
+          incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
 
-        allow delete: if isVerified() &&
+        allow update: if isVerified() &&
           isValidId(schoolId) &&
-          isValidDapodikSection(sectionId) &&
+          isValidId(scheduleId) &&
+          isValidTeachingScheduleUpdate(incoming()) &&
+          isSchoolAdminOrCustomOwner(schoolId) &&
+          (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rombel', 'subjectId', 'teacherUid', 'teacherName',
+            'dayOfWeek', 'startTime', 'endTime', 'semester', 'academicYear',
+            'effectiveFrom', 'effectiveTo', 'isActive', 'notes', 'updatedBy', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(schoolId) && isValidId(scheduleId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      // --- Absensi Mata Pelajaran (Strictly separated from Class Attendance; DB-schedule & calendar-weekday enforced) ---
+      match /subjectAttendanceSessions/{sessionId} {
+        allow get: if isValidId(schoolId) && isValidId(sessionId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().teacherUid == request.auth.uid ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
+        );
+        allow list: if isValidId(schoolId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().teacherUid == request.auth.uid ||
+          isHomeroomInMemberDoc(schoolId, existing().rombel)
+        );
+
+        allow create: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidId(sessionId) &&
+          isValidSubjectAttendanceSession(incoming()) &&
+          incoming().authorId == request.auth.uid &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              isSchoolAdminOrCustomOwner(schoolId) &&
+              exists(/databases/$(database)/documents/schools/$(schoolId)/schedules/$(incoming().scheduleId))
+            ) ||
+            (
+              incoming().teacherUid == request.auth.uid &&
+              incoming().status != 'locked' &&
+              isTeacherScheduledForSubjectSession(schoolId, incoming())
+            )
+          );
+
+        allow update: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidId(sessionId) &&
+          isValidSubjectAttendanceSessionUpdate(incoming()) &&
+          (!('authorId' in existing()) || incoming().authorId == existing().authorId) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              isSchoolAdminOrCustomOwner(schoolId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'records', 'status', 'startTime', 'endTime', 'teacherName', 'updatedBy', 'updatedAt'
+              ])
+            ) ||
+            (
+              existing().status != 'locked' &&
+              incoming().status != 'locked' &&
+              incoming().rombel == existing().rombel &&
+              incoming().subjectId == existing().subjectId &&
+              incoming().scheduleId == existing().scheduleId &&
+              incoming().teacherUid == existing().teacherUid &&
+              incoming().semester == existing().semester &&
+              incoming().academicYear == existing().academicYear &&
+              incoming().date == existing().date &&
+              incoming().dateYear == existing().dateYear &&
+              incoming().dateMonth == existing().dateMonth &&
+              incoming().dateDay == existing().dateDay &&
+              incoming().dayOfWeek == existing().dayOfWeek &&
+              isTeacherScheduledForSubjectSession(schoolId, incoming()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'records', 'status', 'startTime', 'endTime', 'updatedBy', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(schoolId) && isValidId(sessionId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      // --- Immutable Attendance Audit Logs ---
+      match /attendanceAuditLogs/{logId} {
+        allow get: if isValidId(schoolId) && isValidId(logId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().actorUid == request.auth.uid ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
+        );
+        allow list: if isValidId(schoolId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().actorUid == request.auth.uid ||
+          isHomeroomInMemberDoc(schoolId, existing().rombel)
+        );
+
+        allow create: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidId(logId) &&
+          isValidAttendanceAuditLog(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            (
+              incoming().attendanceType == 'class' &&
+              isHomeroomTeacherForRombel(schoolId, incoming().rombel)
+            ) ||
+            (
+              incoming().attendanceType == 'subject' &&
+              'scheduleId' in incoming() &&
+              incoming().scheduleId != null &&
+              exists(/databases/$(database)/documents/schools/$(schoolId)/schedules/$(incoming().scheduleId)) &&
+              get(/databases/$(database)/documents/schools/$(schoolId)/schedules/$(incoming().scheduleId)).data.teacherUid == request.auth.uid
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // --- Data Pokok Sekolah (Dapodik v2027) — Admin/Owner only (protects NIK/KK & GTK PII) ---
+      match /dapodik/{section} {
+        function isValidDapodikSectionId(sec) {
+          return sec in [
+            'sekolah', 'sarpras', 'gtk', 'peserta_didik',
+            'rombel', 'nilai', 'jadwal', 'pesan',
+            'sync', 'settings', 'akademik', 'audit'
+          ];
+        }
+
+        function isValidDapodikSectionDoc(data, sec) {
+          return data.keys().hasAll(['section', 'payload', 'schemaVersion', 'updatedBy', 'updatedAt']) &&
+            data.keys().hasOnly(['section', 'payload', 'schemaVersion', 'updatedBy', 'updatedAt']) &&
+            data.section == sec &&
+            data.payload is map &&
+            data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10 &&
+            isValidId(data.updatedBy) &&
+            data.updatedBy == request.auth.uid &&
+            data.updatedAt == request.time;
+        }
+
+        allow get, list: if isValidId(schoolId) && isSchoolAdminOrCustomOwner(schoolId);
+
+        allow create, update: if isValidId(schoolId) &&
+          isValidDapodikSectionId(section) &&
+          isSchoolAdminOrCustomOwner(schoolId) &&
+          isValidDapodikSectionDoc(incoming(), section);
+
+        allow delete: if isValidId(schoolId) &&
+          isValidDapodikSectionId(section) &&
           isSchoolAdminOrCustomOwner(schoolId);
       }
     }

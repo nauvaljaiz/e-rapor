@@ -20,6 +20,34 @@ export const pageVariants = {
       ease: EASE_SMOOTH,
     },
   },
+  exit: {
+    opacity: 0,
+    y: -6,
+    transition: {
+      duration: 0.14,
+      ease: EASE_SMOOTH,
+    },
+  },
+};
+
+export const subTabVariants = {
+  initial: { opacity: 0, y: 8 },
+  animate: {
+    opacity: 1,
+    y: 0,
+    transition: {
+      duration: 0.2,
+      ease: EASE_SMOOTH,
+    },
+  },
+  exit: {
+    opacity: 0,
+    y: -5,
+    transition: {
+      duration: 0.12,
+      ease: EASE_SMOOTH,
+    },
+  },
 };
 
 export const bannerVariants = {
@@ -110,4 +138,75 @@ export const AnimatedBanner: React.FC<AnimatedBannerProps> = ({
       </motion.div>
     )}
   </AnimatePresence>
+);
+
+interface AnimatedTabPanelProps {
+  panelKey: string;
+  className?: string;
+  children: React.ReactNode;
+}
+
+export const AnimatedTabPanel: React.FC<AnimatedTabPanelProps> = ({
+  panelKey,
+  className = '',
+  children,
+}) => (
+  <AnimatePresence mode="wait" initial={false}>
+    <motion.div
+      key={panelKey}
+      variants={subTabVariants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      className={className}
+    >
+      {children}
+    </motion.div>
+  </AnimatePresence>
+);
+
+interface AnimatedCollapseProps {
+  show: boolean;
+  collapseKey: string;
+  className?: string;
+  children: React.ReactNode;
+}
+
+export const AnimatedCollapse: React.FC<AnimatedCollapseProps> = ({
+  show,
+  collapseKey,
+  className = '',
+  children,
+}) => (
+  <AnimatePresence initial={false}>
+    {show && (
+      <motion.div
+        key={collapseKey}
+        initial={{ opacity: 0, y: -6, scale: 0.99 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: -6, scale: 0.99 }}
+        transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+        className={className}
+      >
+        {children}
+      </motion.div>
+    )}
+  </AnimatePresence>
+);
+
+interface SlidingTabIndicatorProps {
+  layoutId: string;
+  className?: string;
+}
+
+export const SlidingTabIndicator: React.FC<SlidingTabIndicatorProps> = ({
+  layoutId,
+  className = 'bg-white rounded-md shadow-xs border border-slate-200/70',
+}) => (
+  <motion.span
+    layoutId={layoutId}
+    transition={TAB_INDICATOR_SPRING}
+    aria-hidden="true"
+    className={`absolute inset-0 pointer-events-none ${className}`}
+  />
 );

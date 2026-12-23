@@ -1,5 +1,6 @@
 import type {
   AttendanceRecord,
+  ClassProfile,
   ComputedGradeSummary,
   FormativeScores,
   Gender,
@@ -9,6 +10,7 @@ import type {
   PredikatInfo,
   RombelId,
   SchoolProfile,
+  Semester,
   Student,
   StudentSubjectGrade,
   SubjectInfo,
@@ -25,6 +27,7 @@ export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   headmasterNip: '',
   reportDate: '',
   homeroomTeachers: {},
+  classProfiles: {},
 };
 
 export const DEFAULT_GRADING_CONFIG: GradingConfig = {
@@ -1281,8 +1284,9 @@ export function filterGradesForTeacher<
 export function getEffectiveAdminRombels(
   students: Student[],
   subjects: SubjectInfo[],
+  school?: Pick<SchoolProfile, 'homeroomTeachers' | 'classProfiles'> | null,
 ): RombelId[] {
-  const schoolRombels = getSchoolRombelsFromStudents(students);
+  const schoolRombels = getEffectiveSchoolRombels(students, school);
   const assigned = getAssignedRombels(subjects, schoolRombels);
   const combined = new Set<RombelId>([...schoolRombels, ...assigned]);
   return Array.from(combined).sort(compareRombelIds);
@@ -1559,5 +1563,285 @@ export function getKktpLabelForTp(
   const key = `tp${tpIndex + 1}` as `tp${number}`;
   const raw = subject?.tpKktpLabels?.[key]?.[kktpIndex];
   return typeof raw === 'string' ? raw.trim() : '';
+}
+
+export function getKurikulumMerdekaPhase(
+  rombelOrGrade: RombelId | GradeLevel,
+): { phase: 'A' | 'B' | 'C'; label: string } {
+  const grade = getGradeLevelFromRombel(rombelOrGrade);
+  if (grade <= 2) {
+    return { phase: 'A', label: 'Fase A (Kelas 1–2)' };
+  }
+  if (grade <= 4) {
+    return { phase: 'B', label: 'Fase B (Kelas 3–4)' };
+  }
+  return { phase: 'C', label: 'Fase C (Kelas 5–6)' };
+}
+
+export function clampClassCapacity(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Math.max(1, Math.min(100, Math.round(num)));
+}
+
+export function normalizeClassProfile(
+  rombel: RombelId,
+  raw?: Partial<ClassProfile> | null,
+  fallbackHomeroom?: string,
+): ClassProfile {
+  const homeroomRaw =
+    typeof raw?.homeroomTeacher === 'string'
+      ? raw.homeroomTeacher
+      : typeof fallbackHomeroom === 'string'
+        ? fallbackHomeroom
+        : '';
+  const homeroomTeacher = homeroomRaw.trim().slice(0, 100);
+  const homeroomTeacherUid =
+    typeof raw?.homeroomTeacherUid === 'string' && raw.homeroomTeacherUid.trim()
+      ? sanitizeDocIdSegment(raw.homeroomTeacherUid.trim())
+      : '';
+  const homeroomTeacherNip =
+    typeof raw?.homeroomTeacherNip === 'string' ? raw.homeroomTeacherNip.trim().slice(0, 40) : '';
+  const assistantTeacher =
+    typeof raw?.assistantTeacher === 'string' ? raw.assistantTeacher.trim().slice(0, 100) : '';
+  const assistantTeacherNip =
+    typeof raw?.assistantTeacherNip === 'string' ? raw.assistantTeacherNip.trim().slice(0, 40) : '';
+  const assistantRole =
+    typeof raw?.assistantRole === 'string' ? raw.assistantRole.trim().slice(0, 60) : '';
+  const room = typeof raw?.room === 'string' ? raw.room.trim().slice(0, 60) : '';
+  const capacity = clampClassCapacity(raw?.capacity);
+  const notes = typeof raw?.notes === 'string' ? raw.notes.trim().slice(0, 300) : '';
+
+  return {
+    rombel,
+    homeroomTeacher,
+    ...(homeroomTeacherUid ? { homeroomTeacherUid } : {}),
+    ...(homeroomTeacherNip ? { homeroomTeacherNip } : {}),
+    ...(assistantTeacher ? { assistantTeacher } : {}),
+    ...(assistantTeacherNip ? { assistantTeacherNip } : {}),
+    ...(assistantRole ? { assistantRole } : {}),
+    ...(room ? { room } : {}),
+    ...(capacity !== undefined ? { capacity } : {}),
+    ...(notes ? { notes } : {}),
+  };
+}
+
+export function sanitizeClassProfiles(
+  raw: unknown,
+  legacyHomeroomTeachers?: Record<string, string>,
+): Record<RombelId, ClassProfile> {
+  const out: Record<RombelId, ClassProfile> = {};
+  const keys = new Set<RombelId>();
+
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const key of Object.keys(raw as Record<string, unknown>)) {
+      if (isValidRombelId(key)) keys.add(key);
+    }
+  }
+  if (legacyHomeroomTeachers && typeof legacyHomeroomTeachers === 'object') {
+    for (const [key, val] of Object.entries(legacyHomeroomTeachers)) {
+      if (isValidRombelId(key) && typeof val === 'string' && val.trim().length > 0) {
+        keys.add(key);
+      }
+    }
+  }
+
+  const sortedKeys = Array.from(keys).sort(compareRombelIds).slice(0, 60);
+  const rawMap =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, Partial<ClassProfile>>)
+      : {};
+
+  for (const rombel of sortedKeys) {
+    const entry = rawMap[rombel];
+    const fallbackHomeroom = legacyHomeroomTeachers?.[rombel];
+    out[rombel] = normalizeClassProfile(rombel, entry, fallbackHomeroom);
+  }
+
+  return out;
+}
+
+export function syncHomeroomTeachersAndClassProfiles(school: SchoolProfile): SchoolProfile {
+  const sanitizedProfiles = sanitizeClassProfiles(school.classProfiles, school.homeroomTeachers);
+  const nextHomeroomTeachers: Record<RombelId, string> = {};
+
+  for (const [rombel, rawName] of Object.entries(school.homeroomTeachers || {})) {
+    if (!isValidRombelId(rombel) || typeof rawName !== 'string') continue;
+    const clean = rawName.trim().slice(0, 100);
+    if (clean) {
+      nextHomeroomTeachers[rombel] = clean;
+      if (sanitizedProfiles[rombel] && !sanitizedProfiles[rombel].homeroomTeacher) {
+        sanitizedProfiles[rombel] = {
+          ...sanitizedProfiles[rombel],
+          homeroomTeacher: clean,
+        };
+      }
+    }
+  }
+
+  for (const [rombel, profile] of Object.entries(sanitizedProfiles)) {
+    const cleanTeacher = profile.homeroomTeacher.trim().slice(0, 100);
+    if (cleanTeacher) {
+      nextHomeroomTeachers[rombel] = cleanTeacher;
+    } else if (!profile.homeroomTeacher) {
+      delete nextHomeroomTeachers[rombel];
+    }
+  }
+
+  return {
+    ...school,
+    homeroomTeachers: nextHomeroomTeachers,
+    classProfiles: sanitizedProfiles,
+  };
+}
+
+export function setHomeroomTeacherInSchool(
+  school: SchoolProfile,
+  rombel: RombelId,
+  teacherName: string,
+): SchoolProfile {
+  if (!isValidRombelId(rombel)) return school;
+  const cleanName = teacherName.slice(0, 100);
+  const existingProfiles = sanitizeClassProfiles(school.classProfiles, school.homeroomTeachers);
+  const existingProfile = existingProfiles[rombel] || normalizeClassProfile(rombel);
+
+  const nextHomeroomTeachers = {
+    ...(school.homeroomTeachers || {}),
+    [rombel]: cleanName,
+  };
+
+  const nextProfiles = {
+    ...existingProfiles,
+    [rombel]: {
+      ...existingProfile,
+      rombel,
+      homeroomTeacher: cleanName,
+    },
+  };
+
+  return {
+    ...school,
+    homeroomTeachers: nextHomeroomTeachers,
+    classProfiles: nextProfiles,
+  };
+}
+
+export function getEffectiveSchoolRombels(
+  students: Student[],
+  school?: Pick<SchoolProfile, 'homeroomTeachers' | 'classProfiles'> | null,
+): RombelId[] {
+  const set = new Set<RombelId>(getSchoolRombelsFromStudents(students));
+  if (school?.classProfiles) {
+    for (const key of Object.keys(school.classProfiles)) {
+      if (isValidRombelId(key)) {
+        set.add(key);
+      }
+    }
+  }
+  if (school?.homeroomTeachers) {
+    for (const [key, val] of Object.entries(school.homeroomTeachers)) {
+      if (isValidRombelId(key) && typeof val === 'string' && val.trim().length > 0) {
+        set.add(key);
+      }
+    }
+  }
+  return Array.from(set).sort(compareRombelIds);
+}
+
+export interface ClassDirectorySummary {
+  rombel: RombelId;
+  gradeLevel: GradeLevel;
+  phase: 'A' | 'B' | 'C';
+  phaseLabel: string;
+  profile: ClassProfile;
+  totalStudents: number;
+  maleCount: number;
+  femaleCount: number;
+  subjectCount: number;
+  assignedTeachers: string[];
+  gradedStudentCount: number;
+  averageScore: number | null;
+  occupancyPct: number | null;
+}
+
+export function computeClassDirectorySummaries(params: {
+  rombels: RombelId[];
+  students: Student[];
+  subjects: SubjectInfo[];
+  grades: Record<string, StudentSubjectGrade>;
+  school: Pick<SchoolProfile, 'homeroomTeachers' | 'classProfiles'>;
+  config: GradingConfig;
+  semester: Semester;
+}): ClassDirectorySummary[] {
+  const { rombels, students, subjects, grades, school, config, semester } = params;
+  const sanitizedProfiles = sanitizeClassProfiles(school.classProfiles, school.homeroomTeachers);
+  const sortedRombels = Array.from(new Set(rombels.filter(isValidRombelId))).sort(compareRombelIds);
+
+  return sortedRombels.map((rombel) => {
+    const gradeLevel = getGradeLevelFromRombel(rombel);
+    const phaseInfo = getKurikulumMerdekaPhase(gradeLevel);
+    const profile =
+      sanitizedProfiles[rombel] ||
+      normalizeClassProfile(rombel, undefined, school.homeroomTeachers?.[rombel]);
+
+    const classStudents = students.filter((s) => s.rombel === rombel);
+    const maleCount = classStudents.filter((s) => s.gender === 'L').length;
+    const femaleCount = classStudents.filter((s) => s.gender === 'P').length;
+    const totalStudents = classStudents.length;
+
+    const rombelSubjects = getSubjectsForRombel(rombel, subjects);
+    const teacherSet = new Set<string>();
+    for (const sub of rombelSubjects) {
+      const resolved = resolveSubjectForRombel(sub, rombel);
+      const tName = resolved.teacherName?.trim();
+      if (tName) teacherSet.add(tName);
+    }
+
+    const studentAverages: number[] = [];
+    for (const student of classStudents) {
+      const scores: number[] = [];
+      for (const sub of rombelSubjects) {
+        const resolved = resolveSubjectForRombel(sub, rombel);
+        const rec = findGradeRecordForStudent(
+          grades,
+          student.id,
+          rombel,
+          resolved.id,
+          semester,
+        );
+        if (!rec) continue;
+        const summary = computeGradeSummary(student.name, resolved, rec, config);
+        if (summary.nilaiRapor !== null) {
+          scores.push(summary.nilaiRapor);
+        }
+      }
+      if (scores.length > 0) {
+        const avg = calculateAverage(scores);
+        if (avg !== null) studentAverages.push(avg);
+      }
+    }
+
+    const occupancyPct =
+      profile.capacity && profile.capacity > 0
+        ? Math.round((totalStudents / profile.capacity) * 100)
+        : null;
+
+    return {
+      rombel,
+      gradeLevel,
+      phase: phaseInfo.phase,
+      phaseLabel: phaseInfo.label,
+      profile,
+      totalStudents,
+      maleCount,
+      femaleCount,
+      subjectCount: rombelSubjects.length,
+      assignedTeachers: Array.from(teacherSet),
+      gradedStudentCount: studentAverages.length,
+      averageScore: calculateAverage(studentAverages),
+      occupancyPct,
+    };
+  });
 }
 

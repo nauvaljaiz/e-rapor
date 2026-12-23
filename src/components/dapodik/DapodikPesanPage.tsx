@@ -1,8 +1,16 @@
 import React, { useState } from 'react';
 import { Building, Calendar, Mail, MailOpen, MessageSquare, Plus, Trash2 } from 'lucide-react';
 import type { DapodikPesanItem } from '../../types/dapodik';
-import { DapodikFormField, DAPODIK_INPUT_CLS } from './DapodikFormField';
+import { DapodikFormField, DAPODIK_INPUT_CLS, DAPODIK_SELECT_CLS, DAPODIK_TEXTAREA_CLS } from './DapodikFormField';
 import { DapodikModal } from './DapodikModal';
+import {
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_CARD_CLS,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+  type DapodikBadgeTone,
+} from './DapodikPageHeader';
 
 interface DapodikPesanPageProps {
   messages: DapodikPesanItem[];
@@ -27,10 +35,10 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
   const selected = messages.find((m) => m.id === selectedId) || messages[0] || null;
   const unreadCount = messages.filter((m) => !m.dibaca).length;
 
-  const badgeColor = (kat: string) => {
-    if (kat === 'Penting') return 'bg-rose-100 text-rose-700';
-    if (kat === 'Pengumuman') return 'bg-sky-100 text-sky-800';
-    return 'bg-slate-100 text-slate-700';
+  const badgeTone = (kat: string): DapodikBadgeTone => {
+    if (kat === 'Penting') return 'rose';
+    if (kat === 'Pengumuman') return 'sky';
+    return 'neutral';
   };
 
   const handleSelect = (msg: DapodikPesanItem) => {
@@ -56,37 +64,23 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-            <MessageSquare className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Pesan & Pengumuman</h2>
-            <p className="text-xs text-slate-500">
-              Notifikasi resmi & pengumuman internal sekolah
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="px-3 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-bold border border-rose-200 tabular-nums">
-            {unreadCount} Belum Dibaca
-          </span>
-          <button
-            type="button"
-            onClick={() => setComposeOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
-          >
+      <DapodikPageHeader
+        title="Pesan & Pengumuman"
+        description="Notifikasi resmi & pengumuman internal sekolah"
+        meta={<span className="tabular-nums">{unreadCount} belum dibaca</span>}
+        icon={MessageSquare}
+        actions={
+          <button type="button" onClick={() => setComposeOpen(true)} className={DAPODIK_BTN_PRIMARY}>
             <Plus className="w-4 h-4" />
             Buat Pengumuman
           </button>
-        </div>
-      </div>
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 min-h-[420px]">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden divide-y divide-slate-100">
+        <div className={`${DAPODIK_CARD_CLS} overflow-hidden divide-y divide-slate-100`}>
           {messages.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400">Belum ada pesan.</div>
+            <div className="p-8 text-center text-xs text-slate-500">Belum ada pesan.</div>
           ) : (
             messages.map((msg) => {
               const active = selected?.id === msg.id;
@@ -95,21 +89,15 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
                   key={msg.id}
                   type="button"
                   onClick={() => handleSelect(msg)}
-                  className={`w-full text-left p-4 transition cursor-pointer ${
-                    active
-                      ? 'bg-sky-50/70 border-l-4 border-sky-600'
-                      : 'hover:bg-slate-50 border-l-4 border-transparent'
+                  className={`w-full text-left p-4 transition-colors cursor-pointer ${
+                    active ? 'bg-sky-50/70' : 'hover:bg-slate-50/80'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeColor(
-                        msg.kategori,
-                      )}`}
-                    >
+                    <DapodikStatusBadge tone={badgeTone(msg.kategori)}>
                       {msg.kategori}
-                    </span>
-                    <span className="text-[10px] text-slate-400">{msg.tanggal}</span>
+                    </DapodikStatusBadge>
+                    <span className="text-[10.5px] font-mono text-slate-400">{msg.tanggal}</span>
                   </div>
                   <div
                     className={`text-xs leading-snug flex items-start gap-1.5 ${
@@ -130,18 +118,14 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
           )}
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6">
+        <div className={`lg:col-span-2 ${DAPODIK_CARD_CLS} p-6`}>
           {selected ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${badgeColor(
-                      selected.kategori,
-                    )}`}
-                  >
+                  <DapodikStatusBadge tone={badgeTone(selected.kategori)}>
                     {selected.kategori}
-                  </span>
+                  </DapodikStatusBadge>
                   <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                     <Calendar className="w-3.5 h-3.5" /> {selected.tanggal}
                   </span>
@@ -195,7 +179,7 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
             </DapodikFormField>
             <DapodikFormField label="Kategori">
               <select
-                className={DAPODIK_INPUT_CLS}
+                className={DAPODIK_SELECT_CLS}
                 value={kategori}
                 onChange={(e) =>
                   setKategori(e.target.value as 'Pengumuman' | 'Penting' | 'Informasi')
@@ -211,7 +195,7 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
             <textarea
               required
               rows={5}
-              className={DAPODIK_INPUT_CLS}
+              className={DAPODIK_TEXTAREA_CLS}
               value={isi}
               onChange={(e) => setIsi(e.target.value)}
             />
@@ -220,14 +204,11 @@ export const DapodikPesanPage: React.FC<DapodikPesanPageProps> = ({
             <button
               type="button"
               onClick={() => setComposeOpen(false)}
-              className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className={DAPODIK_BTN_SECONDARY}
             >
               Batal
             </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
-            >
+            <button type="submit" className={DAPODIK_BTN_PRIMARY}>
               Kirim Pengumuman
             </button>
           </div>

@@ -51,8 +51,8 @@ import {
   formatRombelsListSummary,
   getAssignedRombels,
   getEffectiveAdminRombels,
+  getEffectiveSchoolRombels,
   getKktpScoresForTp,
-  getSchoolRombelsFromStudents,
   getSlmKeys,
   getSubjectsForRombel,
   getTpKeys,
@@ -159,13 +159,16 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   const activeGradeLevel = (Number(selectedRombel.charAt(0)) || 1) as GradeLevel;
   const activeSuffix = selectedRombel ? selectedRombel.slice(1) : 'A';
 
-  const schoolRombels = useMemo(() => getSchoolRombelsFromStudents(students), [students]);
+  const schoolRombels = useMemo(
+    () => getEffectiveSchoolRombels(students, school),
+    [students, school],
+  );
   const assignedRombels = useMemo(
     () =>
       isAdmin
-        ? getEffectiveAdminRombels(students, subjects)
+        ? getEffectiveAdminRombels(students, subjects, school)
         : getAssignedRombels(subjects, schoolRombels),
-    [isAdmin, students, subjects, schoolRombels],
+    [isAdmin, students, subjects, school, schoolRombels],
   );
   const activeGradeRombels = useMemo(() => {
     const forGrade = schoolRombels.filter((r) => Number(r.charAt(0)) === activeGradeLevel);
@@ -1141,7 +1144,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
   return (
     <div className="space-y-5">
       {/* Workspace Filter Bar: Rombel (1A-6D), Mata Pelajaran, Semester */}
-      <AnimatedSection delay={0.02} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <AnimatedSection delay={0.02} className="bg-white border border-slate-200/80 rounded-lg p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="space-y-3 min-w-0 flex-1">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 sm:gap-0 sm:divide-x sm:divide-slate-200/80">
@@ -1168,6 +1171,14 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   >
                     {school.homeroomTeachers[selectedRombel]?.trim() || 'Belum diisi'}
                   </div>
+                  {school.classProfiles?.[selectedRombel]?.assistantTeacher?.trim() && (
+                    <div
+                      data-testid="class-assistant-summary"
+                      className="text-[11px] text-sky-800 truncate mt-0.5"
+                    >
+                      Pendamping: {school.classProfiles[selectedRombel].assistantTeacher.trim()}
+                    </div>
+                  )}
                 </div>
               )}
 

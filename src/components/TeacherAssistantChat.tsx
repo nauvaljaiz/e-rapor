@@ -14,7 +14,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { EASE_SMOOTH } from './MotionPrimitives';
+import { EASE_SMOOTH, subTabVariants, TAB_INDICATOR_SPRING } from './MotionPrimitives';
 import {
   isTabAllowedForContext,
   stripMarkdownForSpeech,
@@ -929,14 +929,22 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                 <button
                   type="button"
                   onClick={() => setMobilePane('history')}
-                  className={`py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+                  className={`relative py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
                     mobilePane === 'history'
-                      ? 'border-sky-800 text-sky-950 bg-white font-semibold'
-                      : 'border-transparent text-slate-600'
+                      ? 'text-sky-950 bg-white font-semibold'
+                      : 'text-slate-600'
                   }`}
                 >
-                  <History className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Riwayat</span>
+                  <History className="w-3.5 h-3.5 relative z-10" aria-hidden="true" />
+                  <span className="relative z-10">Riwayat</span>
+                  {mobilePane === 'history' && (
+                    <motion.span
+                      layoutId="assistant-mobile-pane-indicator"
+                      transition={TAB_INDICATOR_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-sky-800"
+                    />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -944,14 +952,22 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     setMobilePane('chat');
                     setMainMode('chat');
                   }}
-                  className={`py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+                  className={`relative py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
                     mobilePane === 'chat'
-                      ? 'border-sky-800 text-sky-950 bg-white font-semibold'
-                      : 'border-transparent text-slate-600'
+                      ? 'text-sky-950 bg-white font-semibold'
+                      : 'text-slate-600'
                   }`}
                 >
-                  <MessageCircleQuestion className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Asisten</span>
+                  <MessageCircleQuestion className="w-3.5 h-3.5 relative z-10" aria-hidden="true" />
+                  <span className="relative z-10">Asisten</span>
+                  {mobilePane === 'chat' && (
+                    <motion.span
+                      layoutId="assistant-mobile-pane-indicator"
+                      transition={TAB_INDICATOR_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-sky-800"
+                    />
+                  )}
                 </button>
               </div>
 
@@ -1010,7 +1026,16 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                         } lg:flex lg:col-span-8 lg:h-full flex-col min-h-0 overflow-hidden bg-slate-50/50`
                   }
                 >
+                  <AnimatePresence mode="wait" initial={false}>
                   {mainMode === 'todo' ? (
+                    <motion.div
+                      key="assistant-mode-todo"
+                      variants={subTabVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="flex-1 min-h-0 flex flex-col overflow-hidden"
+                    >
                     <TodoDashboardPanel
                       todos={storageState.todos}
                       largeText={largeText}
@@ -1062,8 +1087,16 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                       onResumeTodoGuide={handleResumeTodoGuide}
                       onBackToChat={() => setMainMode('chat')}
                     />
+                    </motion.div>
                   ) : (
-                    <>
+                    <motion.div
+                      key="assistant-mode-chat"
+                      variants={subTabVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="flex-1 min-h-0 flex flex-col overflow-hidden"
+                    >
                       {reportOpen && (
                         <IssueReportCard
                           context={context}
@@ -1311,8 +1344,9 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                           </button>
                         </div>
                       </form>
-                    </>
+                    </motion.div>
                   )}
+                  </AnimatePresence>
                 </div>
               </div>
             </motion.section>
