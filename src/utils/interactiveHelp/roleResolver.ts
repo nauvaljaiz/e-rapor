@@ -367,6 +367,7 @@ function getTabName(tab: AssistantTabId): string {
     settings: 'Pengaturan',
     teachers: 'Kelola Guru',
     admin: 'Panel Admin',
+    dapodik: 'Data Pokok',
   };
   return map[tab] || 'Ruang Kerja';
 }

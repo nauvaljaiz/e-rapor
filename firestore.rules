@@ -178,6 +178,30 @@ service cloud.firestore {
     }
 
     // --- Validation Blueprints ---
+    function isValidDapodikSection(sectionId) {
+      return sectionId in [
+        'sekolah',
+        'sarpras',
+        'gtk',
+        'peserta_didik',
+        'rombel',
+        'nilai',
+        'jadwal',
+        'pesan',
+        'sync',
+        'settings'
+      ];
+    }
+
+    function isValidDapodikDocument(sectionId, data) {
+      return data.keys().hasAll(['section', 'payload', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['section', 'payload', 'updatedBy', 'updatedAt', 'schemaVersion']) &&
+        data.section == sectionId &&
+        data.payload is map &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time &&
+        (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10));
+    }
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
       data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
@@ -806,6 +830,26 @@ service cloud.firestore {
           ]);
 
         allow delete: if isValidId(schoolId) && isValidId(noteId) && canAccessSchool(schoolId);
+      }
+
+      match /dapodik/{sectionId} {
+        allow get: if isValidId(schoolId) &&
+          isValidDapodikSection(sectionId) &&
+          isSchoolAdminOrCustomOwner(schoolId);
+
+        allow list: if isValidId(schoolId) &&
+          isSchoolAdminOrCustomOwner(schoolId);
+
+        allow create, update: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidDapodikSection(sectionId) &&
+          isSchoolAdminOrCustomOwner(schoolId) &&
+          isValidDapodikDocument(sectionId, incoming());
+
+        allow delete: if isVerified() &&
+          isValidId(schoolId) &&
+          isValidDapodikSection(sectionId) &&
+          isSchoolAdminOrCustomOwner(schoolId);
       }
     }
 

@@ -15,6 +15,7 @@ import {
 import { auth, googleProvider, testConnection } from './firebase';
 import { AdminGradesPanel } from './components/AdminGradesPanel';
 import { AnalyticsView } from './components/AnalyticsView';
+import { DapodikHub } from './components/DapodikHub';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradebookSheet } from './components/GradebookSheet';
 import { LoginLoadingScreen, LoginPage } from './components/LoginPage';
@@ -99,10 +100,10 @@ import {
   type ParsedCsvRow,
 } from './utils/grading';
 
-type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'teachers' | 'admin';
+type ActiveTab = 'gradebook' | 'analytics' | 'subjects' | 'rapor' | 'students' | 'settings' | 'teachers' | 'admin' | 'dapodik';
 
 function isAdminOnlyTab(tab: ActiveTab): boolean {
-  return tab === 'students' || tab === 'settings' || tab === 'teachers' || tab === 'admin';
+  return tab === 'students' || tab === 'settings' || tab === 'teachers' || tab === 'admin' || tab === 'dapodik';
 }
 
 function persistLocalWorkspaceForSession(
@@ -1281,6 +1282,7 @@ function AppShell() {
     { id: 'rapor', label: 'Rapor PDF' },
     ...(verifiedAdmin
       ? [
+          { id: 'dapodik' as const, label: 'Data Pokok' },
           { id: 'students' as const, label: 'Siswa' },
           { id: 'settings' as const, label: 'Pengaturan' },
           { id: 'teachers' as const, label: 'Kelola Guru' },
@@ -1746,6 +1748,30 @@ function AppShell() {
                 onSelectStudent={setSelectedStudentId}
                 onChangeSemester={setSelectedSemester}
                 onUpdateNote={handleUpdateNote}
+              />
+            )}
+
+            {activeTab === 'dapodik' && verifiedAdmin && user && (
+              <DapodikHub
+                schoolId={activeSchoolId || SINGLE_SCHOOL_ID}
+                school={workspace.school}
+                config={workspace.config}
+                students={workspace.students}
+                subjects={workspace.subjects}
+                grades={workspace.grades}
+                selectedSemester={selectedSemester}
+                userName={currentMember?.displayName || user.displayName || user.email || 'Admin'}
+                userEmail={user.email || ''}
+                isAdmin={verifiedAdmin}
+                isSyncingCloud={isSyncingCloud}
+                onSyncCloud={handleManualCloudSync}
+                onSaveSchoolProfile={async (patch) => {
+                  await handleSaveSettings(
+                    { ...workspace.school, ...patch },
+                    workspace.config,
+                  );
+                }}
+                onUpdateStudent={handleUpdateStudent}
               />
             )}
 

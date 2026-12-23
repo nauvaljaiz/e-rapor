@@ -8,7 +8,8 @@ export type AssistantTabId =
   | 'students'
   | 'settings'
   | 'teachers'
-  | 'admin';
+  | 'admin'
+  | 'dapodik';
 
 export type AssistantRole = 'admin' | 'teacher' | 'guest';
 
@@ -47,10 +48,11 @@ export const TAB_LABELS: Record<AssistantTabId, string> = {
   settings: 'Pengaturan',
   teachers: 'Kelola Guru',
   admin: 'Panel Admin',
+  dapodik: 'Data Pokok',
 };
 
 const VALID_TAB_IDS = new Set<string>(Object.keys(TAB_LABELS));
-const ADMIN_ONLY_TABS = new Set<AssistantTabId>(['students', 'settings', 'teachers', 'admin']);
+const ADMIN_ONLY_TABS = new Set<AssistantTabId>(['students', 'settings', 'teachers', 'admin', 'dapodik']);
 
 export function isValidAssistantTabId(value: string): value is AssistantTabId {
   return VALID_TAB_IDS.has(value);
