@@ -244,6 +244,12 @@ export const AppRoutes: React.FC = () => {
             students={workspace.students}
             subjects={visibleSubjects}
             grades={verifiedAdmin ? workspace.grades : visibleGrades}
+            notes={workspace.notes}
+            attendanceLogs={workspace.attendanceLogs}
+            subjectAttendanceSessions={workspace.subjectAttendanceSessions}
+            teachingAssignments={workspace.teachingAssignments}
+            learningPlans={workspace.learningPlans}
+            schedules={workspace.schedules}
             config={workspace.config}
             school={workspace.school}
             selectedSemester={selectedSemester}

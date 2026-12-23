@@ -633,6 +633,12 @@ export const StudentAnalyticsDetailModal: React.FC<{
               <StatusBadge tone="neutral">
                 Predikat {row.predikat.kode} ({row.predikat.label})
               </StatusBadge>
+              <StatusBadge tone={row.isRaporReady ? 'emerald' : 'neutral'}>
+                {row.isRaporReady ? 'Siap Cetak Rapor' : 'Rapor Belum Lengkap'}
+              </StatusBadge>
+              {row.isChronicAbsent && (
+                <StatusBadge tone="rose">Absensi Kronis</StatusBadge>
+              )}
               {row.semesterDelta !== null && (
                 <StatusBadge
                   tone={
@@ -702,6 +708,57 @@ export const StudentAnalyticsDetailModal: React.FC<{
               },
             ]}
           />
+
+          {/* 6-Component Mini Profile */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 space-y-2">
+            <div className="font-semibold text-slate-800">Profil 6 Komponen Penilaian Siswa</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {[
+                { label: 'Kehadiran', val: row.attendancePct },
+                { label: 'Keaktifan', val: row.avgKeaktifan },
+                { label: 'Sikap', val: row.avgSikap },
+                { label: 'Formatif', val: row.avgFormatif },
+                { label: 'Sumatif', val: row.avgSumatif },
+                { label: 'SAS', val: row.avgSas },
+              ].map((c) => (
+                <div key={c.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-600">{c.label}</span>
+                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {formatVal(c.val)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        c.val !== null && c.val < kkm ? 'bg-rose-500' : 'bg-sky-700'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, c.val ?? 0))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {(row.hasCatatanWali || row.ekstrakurikuler) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3 space-y-1">
+                <div className="text-[11px] font-semibold text-slate-700">Catatan Wali Kelas</div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  {row.hasCatatanWali ? row.catatanWali : 'Belum diisi oleh wali kelas.'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3 space-y-1">
+                <div className="text-[11px] font-semibold text-slate-700">Ekstrakurikuler</div>
+                <p className="text-[11px] text-slate-600">
+                  {row.ekstrakurikuler
+                    ? `${row.ekstrakurikuler}${row.predikatEkskul ? ` — ${row.predikatEkskul}` : ''}`
+                    : 'Belum tercatat ekstrakurikuler.'}
+                </p>
+              </div>
+            </div>
+          )}
 
           {row.riskReasons.length > 0 && (
             <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3.5 space-y-1 text-amber-950">

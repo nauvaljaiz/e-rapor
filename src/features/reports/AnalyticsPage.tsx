@@ -5,9 +5,11 @@ import {
   BarChart3,
   BookOpenCheck,
   ChevronDown,
+  ClipboardCheck,
   Download,
   FileSpreadsheet,
   Grid3X3,
+  Printer,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -27,6 +29,8 @@ import {
   StatusBadge,
 } from '../../shared/components';
 import type {
+  AssignmentLearningPlan,
+  ClassAttendanceSession,
   GradeLevel,
   GradingConfig,
   RombelId,
@@ -34,8 +38,12 @@ import type {
   SchoolProfile,
   Semester,
   Student,
+  StudentRaporNote,
   StudentSubjectGrade,
+  SubjectAttendanceSession,
   SubjectInfo,
+  TeachingAssignment,
+  TeachingSchedule,
 } from '../../types/rapor';
 import {
   buildAnalyticsCsv,
@@ -51,11 +59,26 @@ import {
   RISK_BADGE_MAP,
   StudentAnalyticsDetailModal,
 } from './AnalyticsDeepPanels';
+import {
+  AnalyticsBoxplotAndStatsPanel,
+  AnalyticsDailyAttendanceAndEkskulPanel,
+  AnalyticsKkmSimulatorPanel,
+  AnalyticsRadarAndKktpPanel,
+  AnalyticsReadinessAndTeacherPanel,
+  AnalyticsSideBySideComparator,
+  AnalyticsSubjectGroupPanel,
+} from './AnalyticsExtendedPanels';
 
 interface AnalyticsViewProps {
   students: Student[];
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
+  notes?: Record<string, StudentRaporNote>;
+  attendanceLogs?: Record<string, ClassAttendanceSession>;
+  subjectAttendanceSessions?: Record<string, SubjectAttendanceSession>;
+  teachingAssignments?: Record<string, TeachingAssignment>;
+  learningPlans?: Record<string, AssignmentLearningPlan>;
+  schedules?: Record<string, TeachingSchedule>;
   config: GradingConfig;
   school: SchoolProfile;
   selectedSemester: Semester;
@@ -68,10 +91,16 @@ interface AnalyticsViewProps {
   onNavigateTab: (tab: 'gradebook' | 'subjects' | 'students') => void;
 }
 
-type AnalyticsTabId = 'overview' | 'matrix' | 'competency' | 'attendance' | 'students';
+type AnalyticsTabId =
+  | 'overview'
+  | 'matrix'
+  | 'competency'
+  | 'attendance'
+  | 'readiness'
+  | 'students';
 type CompetencyFilterMode = 'all' | 'tp' | 'summative';
 type CompetencySortMode = 'order' | 'weakest';
-type StudentTableMode = 'ranking' | 'risk' | 'remedial' | 'all';
+type StudentTableMode = 'ranking' | 'risk' | 'remedial' | 'chronic' | 'all';
 
 function formatScore(val: number | null, suffix = ''): string {
   if (val === null || Number.isNaN(val)) return '—';
@@ -92,6 +121,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   students,
   subjects,
   grades,
+  notes,
+  attendanceLogs,
+  subjectAttendanceSessions,
+  teachingAssignments,
+  learningPlans,
+  schedules,
   config,
   school,
   selectedSemester,
@@ -119,6 +154,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         students,
         subjects,
         grades,
+        notes,
+        attendanceLogs,
+        subjectAttendanceSessions,
+        teachingAssignments,
+        learningPlans,
+        schedules,
         config,
         semester: selectedSemester,
         isAdmin,
@@ -133,6 +174,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       students,
       subjects,
       grades,
+      notes,
+      attendanceLogs,
+      subjectAttendanceSessions,
+      teachingAssignments,
+      learningPlans,
+      schedules,
       config,
       selectedSemester,
       isAdmin,
@@ -217,7 +264,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       selectedSemester,
       getScopeSlug(),
     );
-    notifySuccess(`Laporan analisis lengkap 5 sheet berhasil diunduh (${fname}).`);
+    notifySuccess(`Laporan analisis lengkap 8 sheet berhasil diunduh (${fname}).`);
+  };
+
+  const handlePrintAnalytics = () => {
+    window.print();
   };
 
   const filteredCompetencies = useMemo<CompetencyMasteryItem[]>(() => {
@@ -243,9 +294,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         ? report.remedialStudents
         : studentMode === 'risk'
           ? report.highRiskStudents
-          : studentMode === 'ranking'
-            ? report.topStudents
-            : report.studentRows;
+          : studentMode === 'chronic'
+            ? report.chronicAbsentStudents
+            : studentMode === 'ranking'
+              ? report.topStudents
+              : report.studentRows;
     const q = studentSearch.trim().toLowerCase();
     if (!q) return source;
     return source.filter(
@@ -257,6 +310,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   }, [
     report.remedialStudents,
     report.highRiskStudents,
+    report.chronicAbsentStudents,
     report.topStudents,
     report.studentRows,
     studentMode,
@@ -297,8 +351,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   }> = [
     { id: 'overview', label: 'Ringkasan & Tren', icon: BarChart3 },
     { id: 'matrix', label: 'Matriks & Perbandingan', icon: Grid3X3 },
-    { id: 'competency', label: 'Kompetensi & Komponen', icon: BookOpenCheck },
-    { id: 'attendance', label: 'Kehadiran & Demografi', icon: Activity },
+    { id: 'competency', label: 'Kompetensi & KKTP', icon: BookOpenCheck },
+    { id: 'attendance', label: 'Kehadiran & Ekskul', icon: Activity },
+    { id: 'readiness', label: 'Kesiapan Rapor & Guru', icon: ClipboardCheck },
     {
       id: 'students',
       label: 'Analisis Siswa & Risiko',
@@ -336,9 +391,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             )}
             <button
               type="button"
+              onClick={handlePrintAnalytics}
+              disabled={report.totalGradedEntries === 0}
+              className={`${BTN_SECONDARY} print:hidden`}
+            >
+              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cetak</span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportCsv}
               disabled={report.totalGradedEntries === 0}
-              className={BTN_SECONDARY}
+              className={`${BTN_SECONDARY} print:hidden`}
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>CSV</span>
@@ -347,10 +411,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               type="button"
               onClick={handleExportExcel}
               disabled={report.totalGradedEntries === 0}
-              className={BTN_PRIMARY}
+              className={`${BTN_PRIMARY} print:hidden`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Ekspor Excel Lengkap</span>
+              <span>Ekspor Excel (8 Sheet)</span>
             </button>
           </>
         }
@@ -937,6 +1001,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     </div>
                   </SectionCard>
                 </div>
+                {/* Boxplot & Advanced Percentiles (P10..P90, Skewness) */}
+                <AnalyticsBoxplotAndStatsPanel report={report} />
+
+                {/* Interactive What-If KKM Simulator */}
+                <AnalyticsKkmSimulatorPanel report={report} />
               </div>
             )}
 
@@ -953,6 +1022,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     setActiveTab('overview');
                   }}
                 />
+
+                {/* Head-to-Head Side-by-Side Comparator */}
+                <AnalyticsSideBySideComparator report={report} />
+
+                {/* Subject Group Breakdown (Wajib, Mulok, Pilihan, P5) */}
+                <AnalyticsSubjectGroupPanel report={report} />
 
                 {/* Per Subject & Per Rombel Tables */}
                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -1395,14 +1470,22 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     )}
                   </SectionCard>
                 </div>
+
+                {/* 6-Axis Radar Chart + Granular KKTP Indicator Mastery */}
+                <AnalyticsRadarAndKktpPanel report={report} />
               </div>
             )}
 
             {/* ===================================================== */}
-            {/* TAB 4: KEHADIRAN & DEMOGRAFI                          */}
+            {/* TAB 4: KEHADIRAN, DEMOGRAFI & EKSKUL                  */}
             {/* ===================================================== */}
             {activeTab === 'attendance' && (
               <div className="space-y-5">
+                <AnalyticsDailyAttendanceAndEkskulPanel
+                  report={report}
+                  onSelectStudentId={(sid) => setSelectedStudentId(sid)}
+                />
+
                 <AnalyticsAttendanceScatterPanel
                   report={report}
                   onSelectStudentId={(sid) => setSelectedStudentId(sid)}
@@ -1501,7 +1584,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             )}
 
             {/* ===================================================== */}
-            {/* TAB 5: ANALISIS SISWA & RISIKO                        */}
+            {/* TAB 5: KESIAPAN RAPOR & GURU                          */}
+            {/* ===================================================== */}
+            {activeTab === 'readiness' && (
+              <AnalyticsReadinessAndTeacherPanel report={report} />
+            )}
+
+            {/* ===================================================== */}
+            {/* TAB 6: ANALISIS SISWA & RISIKO                        */}
             {/* ===================================================== */}
             {activeTab === 'students' && (
               <div className="space-y-5">
@@ -1543,6 +1633,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                             { id: 'ranking', label: `Peringkat (${report.topStudents.length})` },
                             { id: 'risk', label: `Berisiko (${report.highRiskStudents.length})` },
                             { id: 'remedial', label: `Remedial (${report.remedialStudents.length})` },
+                            { id: 'chronic', label: `Absen Kronis (${report.chronicAbsentStudents.length})` },
                             { id: 'all', label: `Semua (${report.studentRows.length})` },
                           ] as const
                         ).map((mode) => (
