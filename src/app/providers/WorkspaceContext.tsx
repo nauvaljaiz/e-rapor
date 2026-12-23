@@ -33,6 +33,8 @@ import {
 import {
   addCloudAdmin,
   checkIsAdminUser,
+  createCloudScheduleChangeRequest,
+  createCloudScheduleNotification,
   createDefaultWorkspaceState,
   deleteCloudAttendanceSession,
   deleteCloudSchedule,
@@ -49,6 +51,7 @@ import {
   listSchoolMembers,
   loadCloudOverrides,
   loadLocalWorkspace,
+  markCloudScheduleNotificationRead,
   mergeClassSettingsOverrides,
   processOfflineAttendanceQueue,
   removeCloudAdmin,
@@ -76,6 +79,7 @@ import {
   subscribeCloudSubjects,
   subscribeTeacherMember,
   syncCloudStudentsRoster,
+  updateCloudScheduleChangeRequestStatus,
   updateSchoolMemberAssignment,
   type RaporWorkspaceState,
   type ResetSchoolDataResult,
@@ -91,6 +95,8 @@ import type {
   SchoolMemberRecord,
   SchoolProfile,
   SchoolTimetableConfig,
+  ScheduleChangeRequest,
+  ScheduleNotificationItem,
   Semester,
   Student,
   StudentRaporNote,
@@ -301,6 +307,18 @@ export interface WorkspaceContextValue {
   handleDeleteSchedule: (scheduleId: string) => Promise<void>;
   handleSaveTimetable: (config: SchoolTimetableConfig) => Promise<SchoolTimetableConfig>;
   handleSyncTimetableToTeachingSchedules: (config: SchoolTimetableConfig) => Promise<number>;
+  handleSubmitScheduleChangeRequest: (
+    req: Omit<ScheduleChangeRequest, 'id' | 'requesterUid' | 'status' | 'createdAt' | 'updatedAt'>,
+  ) => Promise<ScheduleChangeRequest>;
+  handleUpdateScheduleChangeRequestStatus: (
+    request: ScheduleChangeRequest,
+    nextStatus: ScheduleChangeRequest['status'],
+    reviewNote?: string,
+  ) => Promise<ScheduleChangeRequest>;
+  handleSendScheduleNotification: (
+    payload: Omit<ScheduleNotificationItem, 'id' | 'createdBy' | 'createdAt' | 'readByUids'>,
+  ) => Promise<ScheduleNotificationItem>;
+  handleMarkScheduleNotificationRead: (notif: ScheduleNotificationItem) => Promise<void>;
   handleSaveSubjectAttendanceSession: (
     session: Omit<SubjectAttendanceSession, 'dayOfWeek'> & {
       dayOfWeek?: SubjectAttendanceSession['dayOfWeek'];
@@ -640,6 +658,8 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       teachingAssignmentHistory: overrides.teachingAssignmentHistory || [],
       learningPlans: overrides.learningPlans || {},
       timetables: overrides.timetables || {},
+      scheduleChangeRequests: overrides.scheduleChangeRequests || {},
+      scheduleNotifications: overrides.scheduleNotifications || [],
       school: mergedSchool,
       config,
     };
@@ -825,6 +845,10 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
                   overrides.teachingAssignmentHistory || prev.teachingAssignmentHistory,
                 learningPlans: overrides.learningPlans || prev.learningPlans,
                 timetables: overrides.timetables || prev.timetables,
+                scheduleChangeRequests:
+                  overrides.scheduleChangeRequests || prev.scheduleChangeRequests,
+                scheduleNotifications:
+                  overrides.scheduleNotifications || prev.scheduleNotifications,
                 school: mergeClassSettingsOverrides(
                   prev.school,
                   overrides.classSettingsOverrides,
@@ -2077,6 +2101,105 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     return createdCount;
   };
 
+  const handleSubmitScheduleChangeRequest = async (
+    req: Omit<ScheduleChangeRequest, 'id' | 'requesterUid' | 'status' | 'createdAt' | 'updatedAt'>,
+  ): Promise<ScheduleChangeRequest> => {
+    if (!user || !isEmailVerified) {
+      throw new Error('Silakan masuk dengan akun terverifikasi terlebih dahulu.');
+    }
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    const saved = await createCloudScheduleChangeRequest(targetSchoolId, req);
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        scheduleChangeRequests: {
+          ...(prev.scheduleChangeRequests || {}),
+          [saved.id]: saved,
+        },
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user.uid, verifiedAdmin);
+      return next;
+    });
+    return saved;
+  };
+
+  const handleUpdateScheduleChangeRequestStatus = async (
+    request: ScheduleChangeRequest,
+    nextStatus: ScheduleChangeRequest['status'],
+    reviewNote?: string,
+  ): Promise<ScheduleChangeRequest> => {
+    if (!user || !isEmailVerified) {
+      throw new Error('Silakan masuk dengan akun terverifikasi terlebih dahulu.');
+    }
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    const actorName = currentMember?.displayName || user.displayName || user.email || 'Pengguna';
+    const updated = await updateCloudScheduleChangeRequestStatus(
+      targetSchoolId,
+      request,
+      nextStatus,
+      { isAdmin: verifiedAdmin, actorName, reviewNote },
+    );
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        scheduleChangeRequests: {
+          ...(prev.scheduleChangeRequests || {}),
+          [updated.id]: updated,
+        },
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user.uid, verifiedAdmin);
+      return next;
+    });
+    return updated;
+  };
+
+  const handleSendScheduleNotification = async (
+    payload: Omit<ScheduleNotificationItem, 'id' | 'createdBy' | 'createdAt' | 'readByUids'>,
+  ): Promise<ScheduleNotificationItem> => {
+    if (!verifiedAdmin || !user || !isEmailVerified) {
+      throw new Error('Hanya Operator/Admin yang dapat mengirim notifikasi jadwal.');
+    }
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    // Deduplicate identical recent notification within last 60 seconds
+    const recentDup = (workspaceRef.current.scheduleNotifications || []).find(
+      (n) =>
+        n.timetableId === payload.timetableId &&
+        n.recipientUid === payload.recipientUid &&
+        n.type === payload.type &&
+        n.title === payload.title &&
+        n.message === payload.message &&
+        Date.now() - new Date(n.createdAt).getTime() < 60_000,
+    );
+    if (recentDup) return recentDup;
+
+    const saved = await createCloudScheduleNotification(targetSchoolId, payload, {
+      isAdmin: verifiedAdmin,
+    });
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        scheduleNotifications: [saved, ...(prev.scheduleNotifications || [])].slice(0, 120),
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user.uid, verifiedAdmin);
+      return next;
+    });
+    return saved;
+  };
+
+  const handleMarkScheduleNotificationRead = async (
+    notif: ScheduleNotificationItem,
+  ): Promise<void> => {
+    if (!user || !isEmailVerified) return;
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    const updated = await markCloudScheduleNotificationRead(targetSchoolId, notif);
+    setWorkspace((prev) => ({
+      ...prev,
+      scheduleNotifications: (prev.scheduleNotifications || []).map((n) =>
+        n.id === updated.id ? updated : n,
+      ),
+    }));
+  };
+
   const handleSaveSubjectAttendanceSession = async (
     session: Omit<SubjectAttendanceSession, 'dayOfWeek'> & {
       dayOfWeek?: SubjectAttendanceSession['dayOfWeek'];
@@ -2521,6 +2644,10 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     handleDeleteSchedule,
     handleSaveTimetable,
     handleSyncTimetableToTeachingSchedules,
+    handleSubmitScheduleChangeRequest,
+    handleUpdateScheduleChangeRequestStatus,
+    handleSendScheduleNotification,
+    handleMarkScheduleNotificationRead,
     handleSaveSubjectAttendanceSession,
     handleSetSubjectAttendanceLock,
     handleDeleteSubjectAttendanceSession,

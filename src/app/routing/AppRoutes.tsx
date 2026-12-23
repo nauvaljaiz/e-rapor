@@ -132,6 +132,10 @@ export const AppRoutes: React.FC = () => {
     handleDeleteSchedule,
     handleSaveTimetable,
     handleSyncTimetableToTeachingSchedules,
+    handleSubmitScheduleChangeRequest,
+    handleUpdateScheduleChangeRequestStatus,
+    handleSendScheduleNotification,
+    handleMarkScheduleNotificationRead,
     handleSaveSubjectAttendanceSession,
     handleSetSubjectAttendanceLock,
     handleDeleteSubjectAttendanceSession,
@@ -339,11 +343,24 @@ export const AppRoutes: React.FC = () => {
             schoolMembers={schoolMembers}
             adminUsers={adminUsers}
             assignments={workspace.teachingAssignments}
+            learningPlans={workspace.learningPlans}
             schedules={workspace.schedules}
             timetables={workspace.timetables}
+            scheduleChangeRequests={workspace.scheduleChangeRequests || {}}
+            scheduleNotifications={workspace.scheduleNotifications || []}
             onSaveTimetable={handleSaveTimetable}
             onSyncTimetableToTeachingSchedules={handleSyncTimetableToTeachingSchedules}
-            onOpenMySubjects={() => navigate('/akademik/mata-pelajaran')}
+            onSubmitScheduleChangeRequest={handleSubmitScheduleChangeRequest}
+            onUpdateScheduleChangeRequestStatus={handleUpdateScheduleChangeRequestStatus}
+            onSendScheduleNotification={handleSendScheduleNotification}
+            onMarkScheduleNotificationRead={handleMarkScheduleNotificationRead}
+            onOpenMySubjects={(assignmentId) =>
+              navigate(
+                assignmentId
+                  ? buildAssignmentRoutePath(assignmentId)
+                  : '/akademik/mata-pelajaran',
+              )
+            }
             onOpenClassAttendance={(rombel) => {
               setSelectedRombel(rombel);
               navigate(buildClassRoutePath(rombel, 'subject_attendance'));

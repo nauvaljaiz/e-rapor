@@ -1,19 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CalendarDays,
   Clock,
+  Copy,
   FileSpreadsheet,
   Grid3X3,
   Layers,
+  LayoutDashboard,
+  Plus,
   Printer,
   RefreshCw,
   Save,
   School,
+  ShieldCheck,
+  SlidersHorizontal,
   UserCheck,
 } from 'lucide-react';
 import type {
   AdminUserRecord,
+  AssignmentLearningPlan,
   RombelId,
+  ScheduleChangeRequest,
+  ScheduleNotificationItem,
   SchoolMemberRecord,
   SchoolProfile,
   SchoolTimetableConfig,
@@ -21,6 +28,7 @@ import type {
   SubjectInfo,
   TeachingAssignment,
   TeachingSchedule,
+  TimetablePublicationStatus,
 } from '../../types/rapor';
 import {
   AnimatedTabPanel,
@@ -34,11 +42,18 @@ import {
 import {
   buildSubjectLetterCodeMap,
   buildTeacherCodeDirectory,
+  buildTimetableCellKey,
   buildTimetableConfigId,
   createInitialTimetableConfig,
   detectTimetableConflicts,
   exportTimetableToExcelFile,
+  getTimetableDayLabel,
 } from '../../utils/timetable';
+import {
+  getEffectiveTimetableStatus,
+  TIMETABLE_STATUS_LABELS,
+  validateTimetableSchedule,
+} from '../../utils/timetableValidation';
 import { formatCloudErrorMessage } from '../../core/errors';
 import { notifyError, notifySuccess } from '../../utils/notifications';
 import { TimetableMatrixEditor } from './TimetableMatrixEditor';
@@ -51,6 +66,14 @@ import {
   MasterPrintSchedulePanel,
   TeacherPersonalSchedulePanel,
 } from './TimetablePrintViews';
+import {
+  CopyScheduleModal,
+  ManualScheduleModal,
+  TimetableDashboardPanel,
+  TimetableOperationsSuite,
+  TimetableValidationAssistantPanel,
+} from './TimetableOperationsPanel';
+import { TeacherScheduleWorkspace } from './TeacherScheduleWorkspace';
 
 interface SchedulingPageProps {
   isAdmin: boolean;
@@ -65,17 +88,35 @@ interface SchedulingPageProps {
   schoolMembers: SchoolMemberRecord[];
   adminUsers: AdminUserRecord[];
   assignments: Record<string, TeachingAssignment>;
+  learningPlans: Record<string, AssignmentLearningPlan>;
   schedules: Record<string, TeachingSchedule>;
   timetables: Record<string, SchoolTimetableConfig>;
+  scheduleChangeRequests: Record<string, ScheduleChangeRequest>;
+  scheduleNotifications: ScheduleNotificationItem[];
   onSaveTimetable: (config: SchoolTimetableConfig) => Promise<SchoolTimetableConfig>;
   onSyncTimetableToTeachingSchedules: (config: SchoolTimetableConfig) => Promise<number>;
-  onOpenMySubjects: () => void;
+  onSubmitScheduleChangeRequest: (
+    req: Omit<ScheduleChangeRequest, 'id' | 'requesterUid' | 'status' | 'createdAt' | 'updatedAt'>,
+  ) => Promise<ScheduleChangeRequest>;
+  onUpdateScheduleChangeRequestStatus: (
+    request: ScheduleChangeRequest,
+    nextStatus: ScheduleChangeRequest['status'],
+    reviewNote?: string,
+  ) => Promise<ScheduleChangeRequest>;
+  onSendScheduleNotification: (
+    payload: Omit<ScheduleNotificationItem, 'id' | 'createdBy' | 'createdAt' | 'readByUids'>,
+  ) => Promise<ScheduleNotificationItem>;
+  onMarkScheduleNotificationRead: (notif: ScheduleNotificationItem) => Promise<void>;
+  onOpenMySubjects: (assignmentId?: string) => void;
   onOpenClassAttendance: (rombel: RombelId) => void;
 }
 
 type AdminSchedulingTab =
+  | 'dashboard'
   | 'matrix'
   | 'pembagian'
+  | 'validasi'
+  | 'operasional'
   | 'per_guru'
   | 'per_kelas'
   | 'cetak_induk'
@@ -96,10 +137,17 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
   schoolMembers,
   adminUsers,
   assignments,
+  learningPlans,
   schedules,
   timetables,
+  scheduleChangeRequests,
+  scheduleNotifications,
   onSaveTimetable,
   onSyncTimetableToTeachingSchedules,
+  onSubmitScheduleChangeRequest,
+  onUpdateScheduleChangeRequestStatus,
+  onSendScheduleNotification,
+  onMarkScheduleNotificationRead,
   onOpenMySubjects,
   onOpenClassAttendance,
 }) => {
@@ -126,10 +174,11 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isSyncingSchedules, setIsSyncingSchedules] = useState(false);
 
-  const [adminTab, setAdminTab] = useState<AdminSchedulingTab>('matrix');
+  const [adminTab, setAdminTab] = useState<AdminSchedulingTab>('dashboard');
   const [teacherTab, setTeacherTab] = useState<TeacherSchedulingTab>('my_schedule');
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
 
-  // Re-hydrate when period changes or incoming cloud update arrives (while clean)
   useEffect(() => {
     if (!isDirty) {
       setDraftConfig(persistedConfig);
@@ -146,6 +195,20 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
 
   const assignmentsList = useMemo(() => Object.values(assignments || {}), [assignments]);
   const schedulesList = useMemo(() => Object.values(schedules || {}), [schedules]);
+  const requestsList = useMemo(
+    () =>
+      Object.values(scheduleChangeRequests || {})
+        .filter((r) => r.academicYear === academicYear && r.semester === selectedSemester)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [scheduleChangeRequests, academicYear, selectedSemester],
+  );
+  const periodNotifications = useMemo(
+    () =>
+      (scheduleNotifications || []).filter(
+        (n) => n.academicYear === academicYear && n.semester === selectedSemester,
+      ),
+    [scheduleNotifications, academicYear, selectedSemester],
+  );
 
   const { teachers, codeByUid: teacherCodeMap } = useMemo(() => {
     const mergedMembers = [...schoolMembers];
@@ -193,6 +256,17 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
     [activeConfig, rombels],
   );
 
+  const fullValidation = useMemo(
+    () =>
+      validateTimetableSchedule({
+        config: activeConfig,
+        rombels,
+        subjects,
+        assignments: assignmentsList,
+      }),
+    [activeConfig, rombels, subjects, assignmentsList],
+  );
+
   const handleChangeConfig = (
     updater: (prev: SchoolTimetableConfig) => SchoolTimetableConfig,
   ) => {
@@ -201,24 +275,41 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
     setIsDirty(true);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (overrideConfig?: SchoolTimetableConfig, logSummary?: string) => {
     if (!isAdmin || isSaving) return;
     setIsSaving(true);
     try {
+      const base = overrideConfig || draftConfig;
+      const nowIso = new Date().toISOString();
+      const nextLogs = logSummary
+        ? [
+            {
+              id: `log_${Date.now()}`,
+              timestamp: nowIso,
+              actorUid: currentUserUid,
+              actorName: currentUserName,
+              action: 'save' as const,
+              summary: logSummary,
+            },
+            ...(base.changeLogs || []),
+          ].slice(0, 100)
+        : base.changeLogs;
+
       const payload: SchoolTimetableConfig = {
-        ...draftConfig,
+        ...base,
         id: periodId,
         academicYear,
         semester: selectedSemester,
         teacherCodeMap,
         subjectCodeMap,
+        ...(nextLogs ? { changeLogs: nextLogs } : {}),
       };
       const saved = await onSaveTimetable(payload);
       setDraftConfig(saved);
       setIsDirty(false);
       notifySuccess(
-        conflicts.length > 0
-          ? `Jadwal tersimpan (catatan: masih ada ${conflicts.length} bentrok guru yang perlu diselesaikan).`
+        fullValidation.invalidCount > 0
+          ? `Jadwal tersimpan (catatan: masih ada ${fullValidation.invalidCount} konflik keras yang perlu diselesaikan).`
           : 'Matriks penjadwalan guru berhasil disimpan ke cloud.',
       );
     } catch (error) {
@@ -228,11 +319,114 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
     }
   };
 
+  const handlePublishSchedule = async (notes: string) => {
+    if (!isAdmin) return;
+    if (fullValidation.invalidCount > 0) {
+      notifyError(
+        `Selesaikan ${fullValidation.invalidCount} konflik keras terlebih dahulu sebelum mempublikasikan jadwal.`,
+      );
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const prevStatus = getEffectiveTimetableStatus(draftConfig);
+    const nextVersion = (draftConfig.version || 0) + 1;
+    const nextStatus: TimetablePublicationStatus =
+      prevStatus === 'published' || prevStatus === 'revised' ? 'revised' : 'published';
+
+    const nextConfig: SchoolTimetableConfig = {
+      ...draftConfig,
+      id: periodId,
+      academicYear,
+      semester: selectedSemester,
+      status: nextStatus,
+      version: nextVersion,
+      publishedAt: nowIso,
+      publishedBy: currentUserUid,
+      publishedByName: currentUserName,
+      publicationNotes: notes.trim() || undefined,
+      publications: [
+        {
+          version: nextVersion,
+          status: nextStatus,
+          publishedAt: nowIso,
+          publishedBy: currentUserUid,
+          publishedByName: currentUserName,
+          notes: notes.trim() || undefined,
+        },
+        ...(draftConfig.publications || []),
+      ].slice(0, 50),
+      changeLogs: [
+        {
+          id: `log_${Date.now()}`,
+          timestamp: nowIso,
+          actorUid: currentUserUid,
+          actorName: currentUserName,
+          action: 'publish' as const,
+          summary: `${nextStatus === 'revised' ? 'Mempublikasikan revisi' : 'Mempublikasikan'} jadwal v${nextVersion}${notes.trim() ? `: ${notes.trim()}` : ''}`,
+        },
+        ...(draftConfig.changeLogs || []),
+      ].slice(0, 100),
+      teacherCodeMap,
+      subjectCodeMap,
+    };
+
+    try {
+      const saved = await onSaveTimetable(nextConfig);
+      setDraftConfig(saved);
+      setIsDirty(false);
+      await onSyncTimetableToTeachingSchedules(saved);
+      await onSendScheduleNotification({
+        timetableId: periodId,
+        academicYear,
+        semester: selectedSemester,
+        recipientUid: 'all',
+        type: nextStatus === 'revised' ? 'changed' : 'published',
+        title:
+          nextStatus === 'revised'
+            ? `Revisi Jadwal v${nextVersion} Diterbitkan`
+            : `Jadwal Pelajaran TA ${academicYear} Sem ${selectedSemester} Diterbitkan`,
+        message:
+          notes.trim() ||
+          `Operator/Admin Sekolah telah mempublikasikan jadwal mengajar resmi v${nextVersion}. Silakan periksa halaman Jadwal Mengajar Saya.`,
+      });
+      notifySuccess(
+        `Jadwal v${nextVersion} berhasil dipublikasikan, disinkronkan ke Absensi Mapel, dan notifikasi dikirim ke semua guru.`,
+      );
+    } catch (error) {
+      notifyError(formatCloudErrorMessage(error));
+    }
+  };
+
+  const handleChangePublicationStatus = async (status: TimetablePublicationStatus) => {
+    if (!isAdmin) return;
+    if (status === 'valid' && fullValidation.invalidCount > 0) {
+      notifyError('Jadwal belum dapat ditandai Valid karena masih ada konflik keras.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const nextConfig: SchoolTimetableConfig = {
+      ...draftConfig,
+      status,
+      changeLogs: [
+        {
+          id: `log_${Date.now()}`,
+          timestamp: nowIso,
+          actorUid: currentUserUid,
+          actorName: currentUserName,
+          action: 'status_change' as const,
+          summary: `Mengubah status jadwal menjadi ${TIMETABLE_STATUS_LABELS[status]}`,
+        },
+        ...(draftConfig.changeLogs || []),
+      ].slice(0, 100),
+    };
+    await handleSave(nextConfig);
+  };
+
   const handleSyncToAttendanceSchedules = async () => {
     if (!isAdmin || isSyncingSchedules) return;
-    if (conflicts.length > 0) {
+    if (fullValidation.invalidCount > 0) {
       notifyError(
-        `Selesaikan ${conflicts.length} bentrok jadwal guru terlebih dahulu sebelum menyinkronkan ke Absensi Mapel.`,
+        `Selesaikan ${fullValidation.invalidCount} konflik jadwal terlebih dahulu sebelum menyinkronkan ke Absensi Mapel.`,
       );
       return;
     }
@@ -261,6 +455,36 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
     }
   };
 
+  const handleReviewChangeRequest = async (
+    req: ScheduleChangeRequest,
+    nextStatus: 'approved' | 'rejected',
+    reviewNote: string,
+  ) => {
+    try {
+      await onUpdateScheduleChangeRequestStatus(req, nextStatus, reviewNote);
+      await onSendScheduleNotification({
+        timetableId: periodId,
+        academicYear,
+        semester: selectedSemester,
+        recipientUid: req.requesterUid,
+        type: nextStatus === 'approved' ? 'request_approved' : 'request_rejected',
+        title:
+          nextStatus === 'approved'
+            ? `Permintaan Perubahan Jadwal Disetujui · Kelas ${req.sourceRombel}`
+            : `Permintaan Perubahan Jadwal Ditolak · Kelas ${req.sourceRombel}`,
+        message: reviewNote.trim()
+          ? `Permintaan Anda untuk ${getTimetableDayLabel(req.sourceDay)} Jam ${req.sourcePeriodNo} ${nextStatus === 'approved' ? 'disetujui' : 'ditolak'}. Catatan: ${reviewNote.trim()}`
+          : `Permintaan perubahan jadwal Anda untuk ${getTimetableDayLabel(req.sourceDay)} Jam ${req.sourcePeriodNo} telah ${nextStatus === 'approved' ? 'disetujui' : 'ditolak'} oleh ${currentUserName}.`,
+        relatedCellKey: req.sourceCellKey,
+      });
+      notifySuccess(
+        `Permintaan ${req.requesterName} telah ${nextStatus === 'approved' ? 'disetujui' : 'ditolak'} & notifikasi dikirim.`,
+      );
+    } catch (error) {
+      notifyError(formatCloudErrorMessage(error));
+    }
+  };
+
   const handleExportExcel = async (focusTeacherUid?: string) => {
     try {
       await exportTimetableToExcelFile({
@@ -284,23 +508,27 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
   };
 
   // ============================================================
-  // RENDER: GURU BIASA / WALI KELAS (Read-Only Personal Schedule)
+  // RENDER: GURU BIASA / WALI KELAS (Jadwal Mengajar Saya)
   // ============================================================
   if (!isAdmin) {
     return (
       <PageContainer testId="teacher-scheduling-page">
         <PageHeader
           title="Jadwal Mengajar Saya"
-          description="Lihat jadwal mengajar pribadi per hari dan jam pelajaran, cetak jadwal resmi, atau buka Absensi Mata Pelajaran langsung."
+          description="Pusat jadwal mengajar pribadi, agenda harian, detail perangkat pembelajaran (TP/KKTP), notifikasi perubahan, dan pengajuan penyesuaian jadwal."
           meta={
             <>
+              <span className="font-medium text-slate-700">{currentUserName}</span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
               <span className="tabular-nums font-medium text-slate-700">
                 TA {academicYear}
               </span>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span>Semester {selectedSemester}</span>
               <span className="text-slate-300" aria-hidden="true">·</span>
-              <StatusBadge tone="sky">Dikelola Operator/Admin</StatusBadge>
+              <StatusBadge tone="sky">
+                {TIMETABLE_STATUS_LABELS[getEffectiveTimetableStatus(activeConfig)]}
+              </StatusBadge>
             </>
           }
           actions={
@@ -380,16 +608,30 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
               onExportExcel={() => void handleExportExcel(currentUserUid)}
             />
           ) : (
-            <TeacherPersonalSchedulePanel
+            <TeacherScheduleWorkspace
               config={activeConfig}
               school={school}
               subjects={subjects}
               rombels={rombels}
               teachers={teachers}
               subjectCodeMap={subjectCodeMap}
-              selectedTeacherUid={currentUserUid}
-              canSelectOtherTeachers={false}
+              currentUserUid={currentUserUid}
+              currentUserName={currentUserName}
+              assignments={assignments}
+              learningPlans={learningPlans}
               fallbackSchedules={schedulesList}
+              changeRequests={requestsList}
+              notifications={periodNotifications}
+              onSubmitChangeRequest={onSubmitScheduleChangeRequest}
+              onCancelChangeRequest={async (req) => {
+                try {
+                  await onUpdateScheduleChangeRequestStatus(req, 'cancelled');
+                  notifySuccess('Permintaan perubahan jadwal dibatalkan.');
+                } catch (err) {
+                  notifyError(formatCloudErrorMessage(err));
+                }
+              }}
+              onMarkNotificationRead={onMarkScheduleNotificationRead}
               onPrint={handlePrint}
               onExportExcel={() => void handleExportExcel(currentUserUid)}
               onOpenMySubjects={onOpenMySubjects}
@@ -402,25 +644,44 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
   }
 
   // ============================================================
-  // RENDER: OPERATOR / ADMIN (Full 6-Tab Scheduling Suite)
+  // RENDER: OPERATOR / ADMIN (Full Scheduling Management Suite)
   // ============================================================
+  const pendingRequestsCount = requestsList.filter((r) => r.status === 'pending').length;
+  const pubStatus = getEffectiveTimetableStatus(activeConfig);
+
   const adminTabs: Array<{
     id: AdminSchedulingTab;
     label: string;
     icon: React.FC<{ className?: string }>;
     badge?: string | number;
   }> = [
+    { id: 'dashboard', label: 'Dashboard & Kalender', icon: LayoutDashboard },
     {
       id: 'matrix',
       label: 'Matriks Jadwal (Edit)',
       icon: Grid3X3,
-      badge: conflicts.length > 0 ? `${conflicts.length}!` : undefined,
+      badge: fullValidation.invalidCount > 0 ? `${fullValidation.invalidCount}!` : undefined,
     },
     {
       id: 'pembagian',
       label: 'Pembagian Jam & Kurikulum',
       icon: Layers,
       badge: activeConfig.teacherLoads.length || undefined,
+    },
+    {
+      id: 'validasi',
+      label: 'Validasi & Optimasi',
+      icon: ShieldCheck,
+      badge:
+        fullValidation.invalidCount + fullValidation.warningCount > 0
+          ? fullValidation.invalidCount + fullValidation.warningCount
+          : undefined,
+    },
+    {
+      id: 'operasional',
+      label: 'Ruangan, Ketersediaan & Usulan',
+      icon: SlidersHorizontal,
+      badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
     },
     { id: 'per_guru', label: 'Jadwal per Guru', icon: UserCheck },
     { id: 'per_kelas', label: 'Jadwal per Kelas', icon: School },
@@ -431,8 +692,8 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
   return (
     <PageContainer testId="admin-scheduling-page">
       <PageHeader
-        title="Penjadwalan Guru & Matriks Jadwal Sekolah"
-        description="Susun struktur kurikulum, pembagian jam guru, dan matriks jadwal anti-bentrok, lalu cetak per sekolah, per kelas, maupun per guru."
+        title="Manajemen Penjadwalan Guru & Jadwal Sekolah"
+        description="Susun, validasi bentrok, optimalkan distribusi jam, publikasikan jadwal resmi, dan kelola penggantian sesi secara terpusat."
         meta={
           <>
             <span className="tabular-nums font-medium text-slate-700">
@@ -443,12 +704,22 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
             <span className="text-slate-300" aria-hidden="true">·</span>
             <span className="tabular-nums">{rombels.length} Kelas</span>
             <span className="text-slate-300" aria-hidden="true">·</span>
-            <StatusBadge tone={conflicts.length > 0 ? 'rose' : isDirty ? 'amber' : 'emerald'}>
-              {conflicts.length > 0
-                ? `${conflicts.length} Bentrok Guru`
+            <StatusBadge
+              tone={
+                fullValidation.invalidCount > 0
+                  ? 'rose'
+                  : isDirty
+                    ? 'amber'
+                    : pubStatus === 'published' || pubStatus === 'revised'
+                      ? 'emerald'
+                      : 'sky'
+              }
+            >
+              {fullValidation.invalidCount > 0
+                ? `${fullValidation.invalidCount} Konflik Keras`
                 : isDirty
-                  ? 'Perubahan belum disimpan'
-                  : 'Jadwal Tersinkron'}
+                  ? 'Draf belum disimpan'
+                  : `${TIMETABLE_STATUS_LABELS[pubStatus]} v${activeConfig.version || 1}`}
             </StatusBadge>
           </>
         }
@@ -465,33 +736,49 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
             </select>
             <button
               type="button"
+              onClick={() => setIsManualModalOpen(true)}
+              className={BTN_SECONDARY}
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tambah Manual</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCopyModalOpen(true)}
+              className={BTN_SECONDARY}
+            >
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Salin Jadwal</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void handleExportExcel()}
               className={BTN_SECONDARY}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Ekspor Excel</span>
+              <span>Excel</span>
             </button>
             <button
               type="button"
               onClick={() => void handleSyncToAttendanceSchedules()}
-              disabled={isSyncingSchedules || conflicts.length > 0}
+              disabled={isSyncingSchedules || fullValidation.invalidCount > 0}
               className={BTN_SECONDARY}
-              title="Publikasikan jadwal matriks ke Absensi Mata Pelajaran & Dashboard Guru"
+              title="Sinkronkan matriks ke Absensi Mata Pelajaran & Dashboard Guru"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isSyncingSchedules ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isSyncingSchedules ? 'Menyinkronkan...' : 'Sinkron Absensi Mapel'}</span>
+              <span>{isSyncingSchedules ? 'Sinkron...' : 'Sinkron Absensi'}</span>
             </button>
             <button
               type="button"
-              onClick={() => void handleSave()}
+              onClick={() => void handleSave(undefined, 'Menyimpan pembaruan matriks jadwal')}
               disabled={isSaving}
               className={BTN_PRIMARY}
             >
               <Save className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{isSaving ? 'Menyimpan...' : 'Simpan Jadwal'}</span>
+              <span>{isSaving ? 'Menyimpan...' : 'Simpan Draf'}</span>
             </button>
           </div>
         }
@@ -546,6 +833,24 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
       </div>
 
       <AnimatedTabPanel panelKey={adminTab}>
+        {adminTab === 'dashboard' && (
+          <TimetableDashboardPanel
+            config={activeConfig}
+            rombels={rombels}
+            subjects={subjects}
+            teachers={teachers}
+            assignments={assignmentsList}
+            validation={fullValidation}
+            pendingRequestsCount={pendingRequestsCount}
+            onChangeConfig={handleChangeConfig}
+            onPublishSchedule={handlePublishSchedule}
+            onChangePublicationStatus={handleChangePublicationStatus}
+            onOpenManualModal={() => setIsManualModalOpen(true)}
+            onOpenCopyModal={() => setIsCopyModalOpen(true)}
+            onJumpToTab={(t) => setAdminTab(t as AdminSchedulingTab)}
+          />
+        )}
+
         {adminTab === 'matrix' && (
           <TimetableMatrixEditor
             config={activeConfig}
@@ -571,6 +876,51 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
             subjectCodeMap={subjectCodeMap}
             teacherCodeMap={teacherCodeMap}
             onChangeConfig={handleChangeConfig}
+          />
+        )}
+
+        {adminTab === 'validasi' && (
+          <TimetableValidationAssistantPanel
+            config={activeConfig}
+            rombels={rombels}
+            subjects={subjects}
+            validation={fullValidation}
+            onApplyRecommendations={(nextCfg, count) => {
+              const nowIso = new Date().toISOString();
+              handleChangeConfig(() => ({
+                ...nextCfg,
+                changeLogs: [
+                  {
+                    id: `log_${Date.now()}`,
+                    timestamp: nowIso,
+                    actorUid: currentUserUid,
+                    actorName: currentUserName,
+                    action: 'optimize_apply' as const,
+                    summary: `Menerapkan ${count} slot rekomendasi dari Asisten Optimasi`,
+                  },
+                  ...(nextCfg.changeLogs || []),
+                ].slice(0, 100),
+              }));
+              notifySuccess(`${count} slot rekomendasi berhasil diterapkan ke draf matriks.`);
+            }}
+            onJumpToMatrix={() => setAdminTab('matrix')}
+          />
+        )}
+
+        {adminTab === 'operasional' && (
+          <TimetableOperationsSuite
+            config={activeConfig}
+            rombels={rombels}
+            subjects={subjects}
+            teachers={teachers}
+            changeRequests={requestsList}
+            currentUserUid={currentUserUid}
+            currentUserName={currentUserName}
+            onChangeConfig={handleChangeConfig}
+            onReviewRequest={handleReviewChangeRequest}
+            onSendNotification={async (payload) => {
+              await onSendScheduleNotification(payload);
+            }}
           />
         )}
 
@@ -630,6 +980,57 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
           />
         )}
       </AnimatedTabPanel>
+
+      {/* Manual / Block Scheduling Modal */}
+      <ManualScheduleModal
+        isOpen={isManualModalOpen}
+        onClose={() => setIsManualModalOpen(false)}
+        config={activeConfig}
+        rombels={rombels}
+        subjects={subjects}
+        teachers={teachers}
+        assignments={assignmentsList}
+        onApplyPlacement={({ day, periodNos, rombel, entry }) => {
+          handleChangeConfig((prev) => {
+            const nextCells = { ...prev.cells };
+            for (const pNo of periodNos) {
+              nextCells[buildTimetableCellKey(day, pNo, rombel)] = entry;
+            }
+            return { ...prev, cells: nextCells };
+          });
+          notifySuccess(
+            `${periodNos.length} jam pelajaran (${getTimetableDayLabel(day)}, Kelas ${rombel}) ditambahkan ke draf.`,
+          );
+        }}
+      />
+
+      {/* Copy Schedule with Conflict Preview Modal */}
+      <CopyScheduleModal
+        isOpen={isCopyModalOpen}
+        onClose={() => setIsCopyModalOpen(false)}
+        config={activeConfig}
+        allTimetables={timetables}
+        rombels={rombels}
+        subjects={subjects}
+        assignments={assignmentsList}
+        onApplyConfig={(nextCfg, summary) => {
+          const nowIso = new Date().toISOString();
+          handleChangeConfig(() => ({
+            ...nextCfg,
+            changeLogs: [
+              {
+                id: `log_${Date.now()}`,
+                timestamp: nowIso,
+                actorUid: currentUserUid,
+                actorName: currentUserName,
+                action: 'copy_schedule' as const,
+                summary,
+              },
+              ...(nextCfg.changeLogs || []),
+            ].slice(0, 100),
+          }));
+        }}
+      />
     </PageContainer>
   );
 };

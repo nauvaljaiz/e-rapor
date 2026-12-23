@@ -1548,18 +1548,29 @@ service cloud.firestore {
             'curriculumTargetJp', 'teacherLoads', 'cells', 'updatedBy', 'updatedAt'
           ]) &&
           data.keys().hasOnly([
-            'academicYear', 'semester', 'meta', 'activeDays', 'periods',
+            'academicYear', 'semester', 'status', 'version',
+            'publishedAt', 'publishedBy', 'publishedByName', 'publicationNotes', 'publications',
+            'meta', 'activeDays', 'periods', 'dayPeriodOverrides',
+            'rooms', 'teacherAvailability',
             'curriculumTargetJp', 'teacherLoads', 'cells',
+            'substitutions', 'cancellations', 'changeLogs',
             'teacherCodeMap', 'subjectCodeMap', 'updatedBy', 'updatedAt'
           ]) &&
           data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20 &&
           isValidSemester(data.semester) &&
+          (!('status' in data) || data.status in ['draft', 'review', 'valid', 'published', 'revised', 'archived']) &&
+          (!('version' in data) || (data.version is int && data.version >= 1 && data.version <= 1000)) &&
           data.meta is map &&
           data.activeDays is list && data.activeDays.size() >= 1 && data.activeDays.size() <= 6 &&
           data.periods is list && data.periods.size() >= 1 && data.periods.size() <= 24 &&
           data.curriculumTargetJp is map &&
           data.teacherLoads is list && data.teacherLoads.size() <= 300 &&
           data.cells is map &&
+          (!('rooms' in data) || (data.rooms is list && data.rooms.size() <= 100)) &&
+          (!('substitutions' in data) || (data.substitutions is list && data.substitutions.size() <= 200)) &&
+          (!('cancellations' in data) || (data.cancellations is list && data.cancellations.size() <= 200)) &&
+          (!('publications' in data) || (data.publications is list && data.publications.size() <= 50)) &&
+          (!('changeLogs' in data) || (data.changeLogs is list && data.changeLogs.size() <= 100)) &&
           isValidId(data.updatedBy) &&
           data.updatedBy == request.auth.uid &&
           data.updatedAt == request.time;
@@ -1575,6 +1586,110 @@ service cloud.firestore {
         allow delete: if isValidId(schoolId) &&
           isValidId(timetableId) &&
           isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      // --- Permintaan Perubahan Jadwal oleh Guru (Create/Cancel sendiri, Approve/Reject Admin) ---
+      match /scheduleChangeRequests/{requestId} {
+        function isValidScheduleChangeRequestCreate(data) {
+          return data.keys().hasAll([
+            'timetableId', 'academicYear', 'semester', 'requesterUid', 'requesterName',
+            'requestType', 'sourceCellKey', 'sourceDay', 'sourcePeriodNo', 'sourceRombel',
+            'subjectId', 'reason', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'timetableId', 'academicYear', 'semester', 'requesterUid', 'requesterName',
+            'requestType', 'sourceCellKey', 'sourceDay', 'sourcePeriodNo', 'sourceRombel',
+            'subjectId', 'proposedDay', 'proposedPeriodNo', 'proposedRoomId', 'proposedRoomName',
+            'targetTeacherUid', 'targetTeacherName', 'reason', 'status',
+            'reviewedBy', 'reviewedByName', 'reviewNote', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidId(data.timetableId) &&
+          isValidSemester(data.semester) &&
+          isValidId(data.requesterUid) &&
+          data.requesterUid == request.auth.uid &&
+          data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 100 &&
+          data.requestType in ['reschedule', 'swap', 'session_change', 'room_change'] &&
+          data.sourceDay is int && data.sourceDay >= 1 && data.sourceDay <= 6 &&
+          data.sourcePeriodNo is int && data.sourcePeriodNo >= 1 && data.sourcePeriodNo <= 24 &&
+          isValidRombel(data.sourceRombel) &&
+          isValidSubjectId(data.subjectId) &&
+          data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 500 &&
+          data.status == 'pending' &&
+          data.createdAt == request.time &&
+          data.updatedAt == request.time;
+        }
+
+        allow get, list: if isValidId(schoolId) && isVerified() && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().requesterUid == request.auth.uid
+        );
+
+        allow create: if isValidId(schoolId) &&
+          isValidId(requestId) &&
+          isVerified() &&
+          canAccessSchool(schoolId) &&
+          isValidScheduleChangeRequestCreate(incoming());
+
+        allow update: if isValidId(schoolId) &&
+          isValidId(requestId) &&
+          isVerified() &&
+          incoming().updatedAt == request.time &&
+          incoming().requesterUid == existing().requesterUid &&
+          incoming().timetableId == existing().timetableId &&
+          (
+            (
+              isSchoolAdminOrCustomOwner(schoolId) &&
+              incoming().status in ['pending', 'approved', 'rejected', 'cancelled']
+            ) ||
+            (
+              existing().requesterUid == request.auth.uid &&
+              existing().status == 'pending' &&
+              incoming().status == 'cancelled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidId(schoolId) && isValidId(requestId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      // --- Notifikasi Perubahan & Publikasi Jadwal ---
+      match /scheduleNotifications/{notifId} {
+        allow get, list: if isValidId(schoolId) && isVerified() && canAccessSchool(schoolId) && (
+          isSchoolAdminOrCustomOwner(schoolId) ||
+          existing().recipientUid == 'all' ||
+          existing().recipientUid == request.auth.uid
+        );
+
+        allow create: if isValidId(schoolId) &&
+          isValidId(notifId) &&
+          isSchoolAdminOrCustomOwner(schoolId) &&
+          incoming().keys().hasAll([
+            'timetableId', 'academicYear', 'semester', 'recipientUid',
+            'type', 'title', 'message', 'createdBy', 'createdAt', 'readByUids'
+          ]) &&
+          incoming().keys().hasOnly([
+            'timetableId', 'academicYear', 'semester', 'recipientUid',
+            'type', 'title', 'message', 'relatedCellKey', 'createdBy', 'createdAt', 'readByUids'
+          ]) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().readByUids is list;
+
+        allow update: if isValidId(schoolId) &&
+          isValidId(notifId) &&
+          isVerified() &&
+          canAccessSchool(schoolId) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            (
+              (existing().recipientUid == 'all' || existing().recipientUid == request.auth.uid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
+              incoming().readByUids is list &&
+              incoming().readByUids.size() <= 200
+            )
+          );
+
+        allow delete: if isValidId(schoolId) && isValidId(notifId) && isSchoolAdminOrCustomOwner(schoolId);
       }
     }
 

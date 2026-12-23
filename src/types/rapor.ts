@@ -441,11 +441,22 @@ export interface ComputedGradeSummary {
 
 export type TimetableDay = 1 | 2 | 3 | 4 | 5 | 6; // 1=Senin .. 6=Sabtu
 
+export type TimetableSessionType =
+  | 'lesson'
+  | 'break'
+  | 'ceremony'
+  | 'school_activity'
+  | 'special'
+  | 'other';
+
 export interface TimetablePeriodSlot {
-  periodNo: number; // 1..20
+  periodNo: number; // 1..24
   startTime: string; // HH:mm
   endTime: string; // HH:mm
+  durationMinutes?: number;
+  sessionType?: TimetableSessionType;
   isBreak?: boolean;
+  isActive?: boolean;
   label?: string; // e.g., "ISTIRAHAT 1", "ISTIRAHAT - SHOLAT"
 }
 
@@ -456,7 +467,13 @@ export interface TimetableCellEntry {
   subjectId?: string;
   teacherUid?: string;
   teacherName?: string;
+  assignmentId?: string;
+  roomId?: string;
+  roomName?: string;
   activityLabel?: string; // e.g., "UPACARA", "ISTIRAHAT", "SHOLAT JUMAT"
+  notes?: string;
+  startTimeOverride?: string; // Optional HH:mm override for custom time slots
+  endTimeOverride?: string; // Optional HH:mm override
 }
 
 export interface TimetableTeacherLoadRow {
@@ -475,16 +492,197 @@ export interface TimetablePrintMeta {
   regency?: string;
 }
 
+export type TimetableRoomType =
+  | 'classroom'
+  | 'lab'
+  | 'library'
+  | 'hall'
+  | 'field'
+  | 'other';
+
+export interface TimetableRoom {
+  id: string;
+  code: string;
+  name: string;
+  type: TimetableRoomType;
+  capacity?: number;
+  defaultRombel?: RombelId;
+  allowConcurrentUse?: boolean;
+  isActive: boolean;
+  notes?: string;
+}
+
+export type TeacherTimePreference = 'any' | 'morning' | 'midday' | 'afternoon';
+
+export interface TeacherAvailabilityProfile {
+  teacherUid: string;
+  availableDays: TimetableDay[]; // Hard constraint: days teacher can teach
+  unavailableSlots: string[]; // Hard constraint: "${day}_${periodNo}"
+  preferredDays?: TimetableDay[]; // Soft constraint
+  preferredTimeOfDay?: TeacherTimePreference; // Soft constraint
+  maxDailyJp?: number; // Soft constraint
+  notes?: string;
+}
+
+export type TimetablePublicationStatus =
+  | 'draft'
+  | 'review'
+  | 'valid'
+  | 'published'
+  | 'revised'
+  | 'archived';
+
+export interface TimetablePublicationRecord {
+  version: number;
+  status: TimetablePublicationStatus;
+  publishedAt: string;
+  publishedBy: string;
+  publishedByName: string;
+  effectiveFrom?: string;
+  notes?: string;
+}
+
+export interface TimetableChangeLogEntry {
+  id: string;
+  timestamp: string;
+  actorUid: string;
+  actorName: string;
+  action:
+    | 'save'
+    | 'publish'
+    | 'status_change'
+    | 'copy_schedule'
+    | 'optimize_apply'
+    | 'substitution'
+    | 'cancellation'
+    | 'request_decision'
+    | 'sync_attendance';
+  summary: string;
+}
+
+export type ScheduleRequestType =
+  | 'reschedule'
+  | 'swap'
+  | 'session_change'
+  | 'room_change';
+
+export type ScheduleRequestStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'cancelled';
+
+export interface ScheduleChangeRequest {
+  id: string;
+  timetableId: string;
+  academicYear: string;
+  semester: Semester;
+  requesterUid: string;
+  requesterName: string;
+  requestType: ScheduleRequestType;
+  sourceCellKey: string;
+  sourceDay: TimetableDay;
+  sourcePeriodNo: number;
+  sourceRombel: RombelId;
+  subjectId: string;
+  proposedDay?: TimetableDay;
+  proposedPeriodNo?: number;
+  proposedRoomId?: string;
+  proposedRoomName?: string;
+  targetTeacherUid?: string;
+  targetTeacherName?: string;
+  reason: string;
+  status: ScheduleRequestStatus;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ScheduleSubstitution {
+  id: string;
+  timetableId: string;
+  date: string; // YYYY-MM-DD
+  day: TimetableDay;
+  periodNo: number;
+  rombel: RombelId;
+  subjectId: string;
+  originalTeacherUid: string;
+  originalTeacherName: string;
+  substituteTeacherUid: string;
+  substituteTeacherName: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdBy: string;
+  createdByName?: string;
+  approvedBy?: string;
+  createdAt: string;
+}
+
+export interface ScheduleCancellation {
+  id: string;
+  timetableId: string;
+  date: string; // YYYY-MM-DD
+  day: TimetableDay;
+  periodNo: number;
+  rombel: RombelId;
+  subjectId: string;
+  teacherUid: string;
+  teacherName: string;
+  reason: string;
+  status: 'approved' | 'reverted';
+  requestedBy: string;
+  approvedBy: string;
+  createdAt: string;
+}
+
+export type ScheduleNotificationType =
+  | 'published'
+  | 'changed'
+  | 'substitution'
+  | 'cancellation'
+  | 'request_approved'
+  | 'request_rejected';
+
+export interface ScheduleNotificationItem {
+  id: string;
+  timetableId: string;
+  academicYear: string;
+  semester: Semester;
+  recipientUid: string; // specific teacher UID or 'all'
+  type: ScheduleNotificationType;
+  title: string;
+  message: string;
+  relatedCellKey?: string;
+  createdBy: string;
+  createdAt: string;
+  readByUids: string[];
+}
+
 export interface SchoolTimetableConfig {
   id: string; // `${academicYearSanitized}_sem${semester}`
   academicYear: string;
   semester: Semester;
+  status?: TimetablePublicationStatus;
+  version?: number;
+  publishedAt?: string;
+  publishedBy?: string;
+  publishedByName?: string;
+  publicationNotes?: string;
+  publications?: TimetablePublicationRecord[];
   meta: TimetablePrintMeta;
   activeDays: TimetableDay[];
   periods: TimetablePeriodSlot[];
+  dayPeriodOverrides?: Partial<Record<TimetableDay, TimetablePeriodSlot[]>>;
+  rooms?: TimetableRoom[];
+  teacherAvailability?: Record<string, TeacherAvailabilityProfile>;
   curriculumTargetJp: Record<string, Record<RombelId, number>>; // subjectId -> rombel -> JP/pekan
   teacherLoads: TimetableTeacherLoadRow[];
   cells: Record<string, TimetableCellEntry>; // `${day}_${periodNo}_${rombel}`
+  substitutions?: ScheduleSubstitution[];
+  cancellations?: ScheduleCancellation[];
+  changeLogs?: TimetableChangeLogEntry[];
   teacherCodeMap?: Record<string, number>; // teacherUid -> numeric code (1, 2, 3...)
   subjectCodeMap?: Record<string, string>; // subjectId -> Excel letter code (A, B, ..., Z, AA...)
   updatedAt?: string;

@@ -30,6 +30,8 @@ import type {
   SchoolMemberRecord,
   SchoolProfile,
   SchoolTimetableConfig,
+  ScheduleChangeRequest,
+  ScheduleNotificationItem,
   SchoolWorkspaceSummary,
   Semester,
   Student,
@@ -175,6 +177,8 @@ export interface RaporWorkspaceState {
   teachingAssignmentHistory: TeachingAssignmentHistoryEntry[];
   learningPlans: Record<string, AssignmentLearningPlan>;
   timetables: Record<string, SchoolTimetableConfig>;
+  scheduleChangeRequests: Record<string, ScheduleChangeRequest>;
+  scheduleNotifications: ScheduleNotificationItem[];
   config: GradingConfig;
   school: SchoolProfile;
 }
@@ -354,6 +358,8 @@ export function createDefaultWorkspaceState(): RaporWorkspaceState {
     teachingAssignmentHistory: [],
     learningPlans: {},
     timetables: {},
+    scheduleChangeRequests: {},
+    scheduleNotifications: [],
     config: { ...DEFAULT_GRADING_CONFIG },
     school: {
       ...DEFAULT_SCHOOL_PROFILE,
@@ -495,6 +501,13 @@ export function loadLocalWorkspace(): RaporWorkspaceState {
         parsed.timetables && typeof parsed.timetables === 'object'
           ? (parsed.timetables as Record<string, SchoolTimetableConfig>)
           : {},
+      scheduleChangeRequests:
+        parsed.scheduleChangeRequests && typeof parsed.scheduleChangeRequests === 'object'
+          ? (parsed.scheduleChangeRequests as Record<string, ScheduleChangeRequest>)
+          : {},
+      scheduleNotifications: Array.isArray(parsed.scheduleNotifications)
+        ? (parsed.scheduleNotifications as ScheduleNotificationItem[]).slice(0, 120)
+        : [],
       config: mergedConfig,
       school: parsed.school
         ? syncHomeroomTeachersAndClassProfiles({
@@ -915,6 +928,8 @@ export async function loadCloudOverrides(
   teachingAssignmentHistory: TeachingAssignmentHistoryEntry[];
   learningPlans: Record<string, AssignmentLearningPlan>;
   timetables: Record<string, SchoolTimetableConfig>;
+  scheduleChangeRequests: Record<string, ScheduleChangeRequest>;
+  scheduleNotifications: ScheduleNotificationItem[];
 }> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const subjectsPath = `schools/${schoolId}/subjects`;
@@ -929,6 +944,8 @@ export async function loadCloudOverrides(
   const assignmentHistoryPath = `schools/${schoolId}/teachingAssignmentHistory`;
   const learningPlansPath = `schools/${schoolId}/learningPlans`;
   const timetablesPath = `schools/${schoolId}/timetables`;
+  const scheduleRequestsPath = `schools/${schoolId}/scheduleChangeRequests`;
+  const scheduleNotificationsPath = `schools/${schoolId}/scheduleNotifications`;
 
   const subjectRows: Array<{ sortOrder: number; subject: SubjectInfo }> = [];
   const students: Student[] = [];
@@ -1485,6 +1502,13 @@ export async function loadCloudOverrides(
         id: docSnap.id,
         academicYear: String(d.academicYear),
         semester: d.semester === '2' ? '2' : '1',
+        ...(typeof d.status === 'string' ? { status: d.status as SchoolTimetableConfig['status'] } : {}),
+        ...(typeof d.version === 'number' ? { version: d.version } : {}),
+        ...(typeof d.publishedAt === 'string' ? { publishedAt: d.publishedAt } : {}),
+        ...(typeof d.publishedBy === 'string' ? { publishedBy: d.publishedBy } : {}),
+        ...(typeof d.publishedByName === 'string' ? { publishedByName: d.publishedByName } : {}),
+        ...(typeof d.publicationNotes === 'string' ? { publicationNotes: d.publicationNotes } : {}),
+        ...(Array.isArray(d.publications) ? { publications: d.publications } : {}),
         meta:
           d.meta && typeof d.meta === 'object'
             ? {
@@ -1499,12 +1523,22 @@ export async function loadCloudOverrides(
             : { wakaKurikulumName: '', scheduleDate: '' },
         activeDays: Array.isArray(d.activeDays) ? d.activeDays : [1, 2, 3, 4, 5, 6],
         periods: d.periods,
+        ...(d.dayPeriodOverrides && typeof d.dayPeriodOverrides === 'object'
+          ? { dayPeriodOverrides: d.dayPeriodOverrides }
+          : {}),
+        ...(Array.isArray(d.rooms) ? { rooms: d.rooms } : {}),
+        ...(d.teacherAvailability && typeof d.teacherAvailability === 'object'
+          ? { teacherAvailability: d.teacherAvailability }
+          : {}),
         curriculumTargetJp:
           d.curriculumTargetJp && typeof d.curriculumTargetJp === 'object'
             ? d.curriculumTargetJp
             : {},
         teacherLoads: Array.isArray(d.teacherLoads) ? d.teacherLoads : [],
         cells: d.cells && typeof d.cells === 'object' ? d.cells : {},
+        ...(Array.isArray(d.substitutions) ? { substitutions: d.substitutions } : {}),
+        ...(Array.isArray(d.cancellations) ? { cancellations: d.cancellations } : {}),
+        ...(Array.isArray(d.changeLogs) ? { changeLogs: d.changeLogs } : {}),
         ...(d.teacherCodeMap && typeof d.teacherCodeMap === 'object'
           ? { teacherCodeMap: d.teacherCodeMap }
           : {}),
@@ -1519,6 +1553,96 @@ export async function loadCloudOverrides(
     console.warn('Matriks jadwal pelajaran dilewati:', error);
   }
 
+  // Schedule Change Requests (Admin reads all; Teacher reads own via where requesterUid == uid)
+  const scheduleChangeRequests: Record<string, ScheduleChangeRequest> = {};
+  try {
+    const reqQuery = isAdminActor
+      ? query(collection(db, scheduleRequestsPath), limit(200))
+      : options?.authorUid
+        ? query(
+            collection(db, scheduleRequestsPath),
+            where('requesterUid', '==', options.authorUid),
+            limit(100),
+          )
+        : null;
+    if (reqQuery) {
+      const reqSnap = await getDocs(reqQuery);
+      reqSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (!d.requesterUid || !d.sourceCellKey) return;
+        scheduleChangeRequests[docSnap.id] = {
+          id: docSnap.id,
+          timetableId: String(d.timetableId || ''),
+          academicYear: String(d.academicYear || '2025/2026'),
+          semester: d.semester === '2' ? '2' : '1',
+          requesterUid: String(d.requesterUid),
+          requesterName: String(d.requesterName || ''),
+          requestType: d.requestType || 'reschedule',
+          sourceCellKey: String(d.sourceCellKey),
+          sourceDay: Number(d.sourceDay || 1) as ScheduleChangeRequest['sourceDay'],
+          sourcePeriodNo: Number(d.sourcePeriodNo || 1),
+          sourceRombel: String(d.sourceRombel || '1A') as RombelId,
+          subjectId: String(d.subjectId || ''),
+          ...(d.proposedDay ? { proposedDay: Number(d.proposedDay) as ScheduleChangeRequest['sourceDay'] } : {}),
+          ...(d.proposedPeriodNo ? { proposedPeriodNo: Number(d.proposedPeriodNo) } : {}),
+          ...(d.proposedRoomId ? { proposedRoomId: String(d.proposedRoomId) } : {}),
+          ...(d.proposedRoomName ? { proposedRoomName: String(d.proposedRoomName) } : {}),
+          ...(d.targetTeacherUid ? { targetTeacherUid: String(d.targetTeacherUid) } : {}),
+          ...(d.targetTeacherName ? { targetTeacherName: String(d.targetTeacherName) } : {}),
+          reason: String(d.reason || ''),
+          status: d.status || 'pending',
+          ...(d.reviewedBy ? { reviewedBy: String(d.reviewedBy) } : {}),
+          ...(d.reviewedByName ? { reviewedByName: String(d.reviewedByName) } : {}),
+          ...(d.reviewNote ? { reviewNote: String(d.reviewNote) } : {}),
+          createdAt: firestoreTimestampToIso(d.createdAt) || new Date().toISOString(),
+          updatedAt: firestoreTimestampToIso(d.updatedAt),
+        };
+      });
+    }
+  } catch (error) {
+    console.warn('Permintaan perubahan jadwal dilewati:', error);
+  }
+
+  // Schedule Notifications (Admin reads all; Teacher reads 'all' + own uid)
+  const scheduleNotifMap = new Map<string, ScheduleNotificationItem>();
+  const collectNotifSnap = (snap: Awaited<ReturnType<typeof getDocs>>) => {
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      if (!d.title) return;
+      scheduleNotifMap.set(docSnap.id, {
+        id: docSnap.id,
+        timetableId: String(d.timetableId || ''),
+        academicYear: String(d.academicYear || '2025/2026'),
+        semester: d.semester === '2' ? '2' : '1',
+        recipientUid: String(d.recipientUid || 'all'),
+        type: (d.type as ScheduleNotificationItem['type']) || 'changed',
+        title: String(d.title || ''),
+        message: String(d.message || ''),
+        ...(typeof d.relatedCellKey === 'string' ? { relatedCellKey: d.relatedCellKey } : {}),
+        createdBy: String(d.createdBy || ''),
+        createdAt: firestoreTimestampToIso(d.createdAt) || new Date().toISOString(),
+        readByUids: Array.isArray(d.readByUids) ? (d.readByUids as string[]) : [],
+      });
+    });
+  };
+  try {
+    if (isAdminActor) {
+      collectNotifSnap(await getDocs(query(collection(db, scheduleNotificationsPath), limit(100))));
+    } else if (options?.authorUid) {
+      const [allSnap, mineSnap] = await Promise.all([
+        getDocs(query(collection(db, scheduleNotificationsPath), where('recipientUid', '==', 'all'), limit(50))),
+        getDocs(query(collection(db, scheduleNotificationsPath), where('recipientUid', '==', options.authorUid), limit(50))),
+      ]);
+      collectNotifSnap(allSnap);
+      collectNotifSnap(mineSnap);
+    }
+  } catch (error) {
+    console.warn('Notifikasi jadwal dilewati:', error);
+  }
+  const scheduleNotifications = Array.from(scheduleNotifMap.values()).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+
   return {
     subjects,
     students: sortStudentsAlphabetically(students),
@@ -1532,6 +1656,8 @@ export async function loadCloudOverrides(
     teachingAssignmentHistory,
     learningPlans,
     timetables,
+    scheduleChangeRequests,
+    scheduleNotifications,
   };
 }
 
@@ -4064,12 +4190,25 @@ export async function saveCloudTimetable(
     await setDoc(ref, {
       academicYear: cleanConfig.academicYear,
       semester: cleanConfig.semester,
+      ...(cleanConfig.status ? { status: cleanConfig.status } : {}),
+      ...(cleanConfig.version ? { version: cleanConfig.version } : {}),
+      ...(cleanConfig.publishedAt ? { publishedAt: cleanConfig.publishedAt } : {}),
+      ...(cleanConfig.publishedBy ? { publishedBy: cleanConfig.publishedBy } : {}),
+      ...(cleanConfig.publishedByName ? { publishedByName: cleanConfig.publishedByName } : {}),
+      ...(cleanConfig.publicationNotes ? { publicationNotes: cleanConfig.publicationNotes } : {}),
+      ...(cleanConfig.publications ? { publications: cleanConfig.publications.slice(0, 50) } : {}),
       meta: cleanConfig.meta,
       activeDays: cleanConfig.activeDays,
       periods: cleanConfig.periods,
+      ...(cleanConfig.dayPeriodOverrides ? { dayPeriodOverrides: cleanConfig.dayPeriodOverrides } : {}),
+      ...(cleanConfig.rooms ? { rooms: cleanConfig.rooms.slice(0, 100) } : {}),
+      ...(cleanConfig.teacherAvailability ? { teacherAvailability: cleanConfig.teacherAvailability } : {}),
       curriculumTargetJp: cleanConfig.curriculumTargetJp,
       teacherLoads: cleanConfig.teacherLoads,
       cells: cleanConfig.cells,
+      ...(cleanConfig.substitutions ? { substitutions: cleanConfig.substitutions.slice(0, 200) } : {}),
+      ...(cleanConfig.cancellations ? { cancellations: cleanConfig.cancellations.slice(0, 200) } : {}),
+      ...(cleanConfig.changeLogs ? { changeLogs: cleanConfig.changeLogs.slice(0, 100) } : {}),
       ...(cleanConfig.teacherCodeMap ? { teacherCodeMap: cleanConfig.teacherCodeMap } : {}),
       ...(cleanConfig.subjectCodeMap ? { subjectCodeMap: cleanConfig.subjectCodeMap } : {}),
       updatedBy: actorUid,
@@ -4080,4 +4219,168 @@ export async function saveCloudTimetable(
   }
 
   return cleanConfig;
+}
+
+export async function createCloudScheduleChangeRequest(
+  targetSchoolIdRaw: string,
+  req: Omit<ScheduleChangeRequest, 'id' | 'requesterUid' | 'status' | 'createdAt' | 'updatedAt'>,
+): Promise<ScheduleChangeRequest> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const reqId = sanitizeId(`sreq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const reqPath = `schools/${schoolId}/scheduleChangeRequests/${reqId}`;
+  const ref = doc(db, 'schools', schoolId, 'scheduleChangeRequests', reqId);
+  const nowIso = new Date().toISOString();
+
+  const clean: ScheduleChangeRequest = {
+    ...req,
+    id: reqId,
+    timetableId: sanitizeId(req.timetableId),
+    requesterUid: actorUid,
+    requesterName: (req.requesterName || actorUid).trim().slice(0, 100),
+    reason: req.reason.trim().slice(0, 500),
+    status: 'pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  try {
+    await setDoc(ref, {
+      timetableId: clean.timetableId,
+      academicYear: clean.academicYear,
+      semester: clean.semester,
+      requesterUid: clean.requesterUid,
+      requesterName: clean.requesterName,
+      requestType: clean.requestType,
+      sourceCellKey: clean.sourceCellKey,
+      sourceDay: clean.sourceDay,
+      sourcePeriodNo: clean.sourcePeriodNo,
+      sourceRombel: clean.sourceRombel,
+      subjectId: clean.subjectId,
+      ...(clean.proposedDay ? { proposedDay: clean.proposedDay } : {}),
+      ...(clean.proposedPeriodNo ? { proposedPeriodNo: clean.proposedPeriodNo } : {}),
+      ...(clean.proposedRoomId ? { proposedRoomId: clean.proposedRoomId } : {}),
+      ...(clean.proposedRoomName ? { proposedRoomName: clean.proposedRoomName } : {}),
+      ...(clean.targetTeacherUid ? { targetTeacherUid: clean.targetTeacherUid } : {}),
+      ...(clean.targetTeacherName ? { targetTeacherName: clean.targetTeacherName } : {}),
+      reason: clean.reason,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, reqPath);
+  }
+  return clean;
+}
+
+export async function updateCloudScheduleChangeRequestStatus(
+  targetSchoolIdRaw: string,
+  request: ScheduleChangeRequest,
+  nextStatus: ScheduleChangeRequest['status'],
+  meta: { isAdmin: boolean; actorName: string; reviewNote?: string },
+): Promise<ScheduleChangeRequest> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  if (!meta.isAdmin && (request.requesterUid !== actorUid || nextStatus !== 'cancelled')) {
+    throw new Error('Akses ditolak: Guru hanya dapat membatalkan permintaannya sendiri yang masih menunggu.');
+  }
+  const reqId = sanitizeId(request.id);
+  const reqPath = `schools/${schoolId}/scheduleChangeRequests/${reqId}`;
+  const ref = doc(db, 'schools', schoolId, 'scheduleChangeRequests', reqId);
+  const nowIso = new Date().toISOString();
+
+  const patch: Record<string, unknown> = {
+    status: nextStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (meta.isAdmin) {
+    patch.reviewedBy = actorUid;
+    patch.reviewedByName = meta.actorName.trim().slice(0, 100);
+    if (meta.reviewNote?.trim()) {
+      patch.reviewNote = meta.reviewNote.trim().slice(0, 400);
+    }
+  }
+
+  try {
+    await updateDoc(ref, patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, reqPath);
+  }
+
+  return {
+    ...request,
+    status: nextStatus,
+    ...(meta.isAdmin
+      ? {
+          reviewedBy: actorUid,
+          reviewedByName: meta.actorName.trim().slice(0, 100),
+          reviewNote: meta.reviewNote?.trim() || request.reviewNote,
+        }
+      : {}),
+    updatedAt: nowIso,
+  };
+}
+
+export async function createCloudScheduleNotification(
+  targetSchoolIdRaw: string,
+  payload: Omit<ScheduleNotificationItem, 'id' | 'createdBy' | 'createdAt' | 'readByUids'>,
+  meta: { isAdmin: boolean },
+): Promise<ScheduleNotificationItem> {
+  if (!meta.isAdmin) {
+    throw new Error('Hanya Operator/Admin yang dapat mengirim notifikasi jadwal sekolah.');
+  }
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const notifId = sanitizeId(`snotif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const notifPath = `schools/${schoolId}/scheduleNotifications/${notifId}`;
+  const ref = doc(db, 'schools', schoolId, 'scheduleNotifications', notifId);
+  const nowIso = new Date().toISOString();
+
+  const clean: ScheduleNotificationItem = {
+    ...payload,
+    id: notifId,
+    timetableId: sanitizeId(payload.timetableId),
+    title: payload.title.trim().slice(0, 140),
+    message: payload.message.trim().slice(0, 600),
+    createdBy: actorUid,
+    createdAt: nowIso,
+    readByUids: [],
+  };
+
+  try {
+    await setDoc(ref, {
+      timetableId: clean.timetableId,
+      academicYear: clean.academicYear,
+      semester: clean.semester,
+      recipientUid: clean.recipientUid,
+      type: clean.type,
+      title: clean.title,
+      message: clean.message,
+      ...(clean.relatedCellKey ? { relatedCellKey: clean.relatedCellKey } : {}),
+      createdBy: actorUid,
+      createdAt: serverTimestamp(),
+      readByUids: [],
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, notifPath);
+  }
+  return clean;
+}
+
+export async function markCloudScheduleNotificationRead(
+  targetSchoolIdRaw: string,
+  notif: ScheduleNotificationItem,
+): Promise<ScheduleNotificationItem> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  if (notif.readByUids.includes(actorUid)) return notif;
+  const nextReadBy = [...notif.readByUids, actorUid].slice(0, 200);
+  const ref = doc(db, 'schools', schoolId, 'scheduleNotifications', sanitizeId(notif.id));
+  try {
+    await updateDoc(ref, { readByUids: nextReadBy });
+  } catch (error) {
+    console.warn('Gagal menandai notifikasi jadwal dibaca:', error);
+  }
+  return { ...notif, readByUids: nextReadBy };
 }
