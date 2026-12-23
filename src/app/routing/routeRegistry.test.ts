@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ASSISTANT_TAB_TO_PATH,
+  buildAssignmentRoutePath,
   buildClassRoutePath,
   buildRaporRoutePath,
   CANONICAL_ROUTES,
@@ -94,6 +95,31 @@ test('nested /rapor/:rombel/:studentId matches accurately', () => {
   assert.equal(m.status, 'matched');
   assert.equal(m.raporRombel, '4B');
   assert.equal(m.raporStudentId, '4B_1024');
+});
+
+test('nested /akademik/mata-pelajaran/:assignmentId matches accurately and redirects legacy alias', () => {
+  const path = buildAssignmentRoutePath('2026_2027_1_4A_mtk_guru-1');
+  assert.equal(path, '/akademik/mata-pelajaran/2026_2027_1_4A_mtk_guru-1');
+  const matched = matchAppRoute(path);
+  assert.equal(matched.status, 'matched');
+  assert.equal(matched.route?.view, 'subjects');
+  assert.equal(matched.assignmentId, '2026_2027_1_4A_mtk_guru-1');
+
+  const legacyAlias = matchAppRoute('/mata-pelajaran-saya');
+  assert.equal(legacyAlias.status, 'redirect');
+  assert.equal(legacyAlias.redirectTo, '/akademik/mata-pelajaran');
+
+  const scheduling = matchAppRoute('/akademik/jadwal');
+  assert.equal(scheduling.status, 'matched');
+  assert.equal(scheduling.route?.view, 'scheduling');
+
+  const legacyJadwal = matchAppRoute('/jadwal');
+  assert.equal(legacyJadwal.status, 'redirect');
+  assert.equal(legacyJadwal.redirectTo, '/akademik/jadwal');
+
+  const legacyPenjadwalan = matchAppRoute('/penjadwalan');
+  assert.equal(legacyPenjadwalan.status, 'redirect');
+  assert.equal(legacyPenjadwalan.redirectTo, '/akademik/jadwal');
 });
 
 test('every AssistantTabId maps to a valid canonical route', () => {

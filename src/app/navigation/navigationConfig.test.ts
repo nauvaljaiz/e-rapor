@@ -73,7 +73,15 @@ test('Admin sees all 7 modules including Data Pokok and Pengaturan', () => {
     ['dashboard', 'school_data', 'academics', 'classes', 'report_cards', 'reports', 'settings'],
   );
   const academics = nav.find((m) => m.id === 'academics');
-  assert.equal(academics?.children?.length, 3);
+  assert.equal(academics?.children?.length, 4);
+  assert.equal(
+    academics?.children?.find((c) => c.id === 'ac-subjects')?.label,
+    'Katalog Mapel & Penugasan',
+  );
+  assert.equal(
+    academics?.children?.find((c) => c.id === 'ac-scheduling')?.label,
+    'Penjadwalan Guru',
+  );
 });
 
 test('Wali Kelas sees Dashboard, Akademik (without Admin Ledger), Kelas & Kehadiran, Rapor, Laporan — no Admin menus', () => {
@@ -86,7 +94,15 @@ test('Wali Kelas sees Dashboard, Akademik (without Admin Ledger), Kelas & Kehadi
   const academics = nav.find((m) => m.id === 'academics');
   assert.deepEqual(
     academics?.children?.map((c) => c.id),
-    ['ac-gradebook', 'ac-subjects'],
+    ['ac-gradebook', 'ac-subjects', 'ac-scheduling'],
+  );
+  assert.equal(
+    academics?.children?.find((c) => c.id === 'ac-subjects')?.label,
+    'Mata Pelajaran Saya',
+  );
+  assert.equal(
+    academics?.children?.find((c) => c.id === 'ac-scheduling')?.label,
+    'Jadwal Mengajar',
   );
   assert.equal(canAccessRoutePermission('admin_only', homeroomProfile), false);
 });
@@ -111,4 +127,11 @@ test('active route matching accurately highlights parent and exact child on nest
   assert.equal(isNavChildActive(dashboardChild, '/data-pokok'), true);
   assert.equal(isNavChildActive(dashboardChild, '/data-pokok/gtk/tendik'), false);
   assert.equal(isNavChildActive(gtkChild, '/data-pokok/gtk/tendik'), true);
+
+  const academics = NAVIGATION_TREE.find((m) => m.id === 'academics')!;
+  const mySubjectsChild = academics.children!.find((c) => c.id === 'ac-subjects')!;
+  assert.equal(
+    isNavChildActive(mySubjectsChild, '/akademik/mata-pelajaran/2026_2027_1_4A_mtk_guru-1'),
+    true,
+  );
 });

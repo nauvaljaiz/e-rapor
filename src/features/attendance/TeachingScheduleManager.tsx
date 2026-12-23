@@ -529,7 +529,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                       };
                     });
                   }}
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   {sortedRombels.map((r) => (
                     <option key={r} value={r}>
@@ -561,7 +561,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                       };
                     });
                   }}
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   {subjects.length === 0 && <option value="">Belum ada mapel</option>}
                   {subjects.map((s) => (
@@ -579,7 +579,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                 <select
                   value={form.teacherUid}
                   onChange={(e) => setForm((p) => ({ ...p, teacherUid: e.target.value }))}
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   {teacherOptions.length === 0 && (
                     <option value="">Belum ada akun guru terdaftar</option>
@@ -613,7 +613,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                   onChange={(e) =>
                     setForm((p) => ({ ...p, dayOfWeek: Number(e.target.value) as IsoWeekday }))
                   }
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   {WEEKDAYS.map((d) => (
                     <option key={d} value={d}>
@@ -631,7 +631,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                   type="time"
                   value={form.startTime}
                   onChange={(e) => setForm((p) => ({ ...p, startTime: e.target.value }))}
-                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
 
@@ -643,7 +643,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                   type="time"
                   value={form.endTime}
                   onChange={(e) => setForm((p) => ({ ...p, endTime: e.target.value }))}
-                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
 
@@ -657,7 +657,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                     onChange={(e) =>
                       setForm((p) => ({ ...p, semester: e.target.value === '2' ? '2' : '1' }))
                     }
-                    className="w-full h-9 px-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    className="w-full h-9 px-2 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                   >
                     <option value="1">Sem 1</option>
                     <option value="2">Sem 2</option>
@@ -673,7 +673,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                     value={form.academicYear}
                     onChange={(e) => setForm((p) => ({ ...p, academicYear: e.target.value }))}
                     placeholder="2025/2026"
-                    className="w-full h-9 px-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    className="w-full h-9 px-2 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                   />
                 </div>
               </div>
@@ -686,7 +686,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                   type="date"
                   value={form.effectiveFrom}
                   onChange={(e) => setForm((p) => ({ ...p, effectiveFrom: e.target.value }))}
-                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
 
@@ -698,7 +698,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                   type="date"
                   value={form.effectiveTo}
                   onChange={(e) => setForm((p) => ({ ...p, effectiveTo: e.target.value }))}
-                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
 
@@ -712,7 +712,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                   value={form.notes}
                   onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
                   placeholder="Contoh: Ruang Lab / Jam ke-1 s.d. 2"
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
             </div>
@@ -732,7 +732,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
                 <button
                   type="button"
                   onClick={() => setIsFormOpen(false)}
-                  className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                  className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Batal
                 </button>
@@ -768,7 +768,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
             aria-label="Filter kelas jadwal"
             value={filterRombel}
             onChange={(e) => setFilterRombel(e.target.value)}
-            className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
           >
             <option value="ALL">Semua Kelas</option>
             {sortedRombels.map((r) => (
@@ -781,7 +781,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
             aria-label="Filter guru jadwal"
             value={filterTeacher}
             onChange={(e) => setFilterTeacher(e.target.value)}
-            className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
           >
             <option value="ALL">Semua Guru</option>
             {teacherOptions.map((t) => (
@@ -796,7 +796,7 @@ export const TeachingScheduleManager: React.FC<TeachingScheduleManagerProps> = (
             onChange={(e) =>
               setFilterStatus(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE')
             }
-            className="sm:col-span-2 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="sm:col-span-2 h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
           >
             <option value="ALL">Semua</option>
             <option value="ACTIVE">Aktif</option>

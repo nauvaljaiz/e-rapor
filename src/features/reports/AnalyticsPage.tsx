@@ -299,7 +299,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 value={subjectFilter}
                 onChange={(e) => setSubjectFilter(e.target.value)}
                 disabled={report.accessibleSubjects.length === 0}
-                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200"
+                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200"
               >
                 {report.accessibleSubjects.length === 0 ? (
                   <option value="ALL">Belum ada mapel tersedia</option>
@@ -343,7 +343,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   setRombelFilter('ALL');
                 }}
                 disabled={availableGradeLevels.length === 0}
-                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200"
+                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200"
               >
                 <option value="ALL">Semua Tingkat</option>
                 {availableGradeLevels.map((lvl) => (
@@ -373,7 +373,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 value={rombelFilter}
                 onChange={(e) => setRombelFilter(e.target.value)}
                 disabled={selectableRombels.length === 0}
-                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200"
+                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200"
               >
                 <option value="ALL">Semua Rombel ({selectableRombels.length})</option>
                 {selectableRombels.map((r) => (
@@ -402,7 +402,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 id="analytics-semester-filter"
                 value={selectedSemester}
                 onChange={(e) => onChangeSemester(e.target.value as Semester)}
-                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20"
+                className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20"
               >
                 <option value="1">Semester 1</option>
                 <option value="2">Semester 2</option>
@@ -429,8 +429,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
             {report.scopeMode === 'teacher'
-              ? 'Halaman analisis hanya menampilkan mata pelajaran yang Anda buat atau ditugaskan oleh Admin. Buat mata pelajaran Anda terlebih dahulu di halaman Atur Mapel.'
-              : 'Tambahkan atau muat mata pelajaran Kurikulum Merdeka SD terlebih dahulu untuk mulai melihat analisis nilai.'}
+              ? 'Halaman analisis hanya menampilkan mata pelajaran yang secara resmi ditugaskan oleh Operator/Admin Sekolah kepada akun Anda.'
+              : 'Tambahkan atau muat master mata pelajaran Kurikulum Merdeka SD terlebih dahulu untuk mulai melihat analisis nilai.'}
           </p>
           <div className="pt-2">
             <button
@@ -439,7 +439,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               className="inline-flex items-center justify-center gap-1.5 px-4 min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900 whitespace-nowrap"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              {report.scopeMode === 'teacher' ? 'Buat / Atur Mapel Saya' : 'Atur Mapel & Kelas'}
+              {report.scopeMode === 'teacher' ? 'Lihat Mata Pelajaran Saya' : 'Katalog Mapel & Penugasan'}
             </button>
           </div>
         </AnimatedSection>
@@ -974,7 +974,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     onClick={() =>
                       setCompetencySort((prev) => (prev === 'order' ? 'weakest' : 'order'))
                     }
-                    className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                    className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
                   >
                     {competencySort === 'weakest' ? 'Urutan: Terendah Dulu' : 'Urutan: Standar'}
                   </button>
@@ -988,7 +988,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               ) : (
                 <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[380px] overflow-y-auto">
                   <table className="w-full min-w-[540px] border-collapse text-xs">
-                    <thead className="bg-slate-100 border-b border-slate-200 sticky top-0">
+                    <thead className="bg-slate-50/90 border-b border-slate-200/80 sticky top-0">
                       <tr>
                         <th className="px-3 py-2.5 text-left font-semibold text-slate-700">
                           Kode &amp; Topik
@@ -1092,7 +1092,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
               <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[300px] overflow-y-auto">
                 <table className="w-full min-w-[560px] border-collapse text-xs">
-                  <thead className="bg-slate-100 border-b border-slate-200 sticky top-0 z-10">
+                  <thead className="bg-slate-50/90 border-b border-slate-200/80 sticky top-0 z-10">
                     <tr>
                       <th className="px-3 py-2 text-left font-semibold text-slate-700">
                         Mata Pelajaran
@@ -1202,7 +1202,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
               <div className="border border-slate-200 rounded-lg overflow-x-auto">
                 <table className="w-full min-w-[440px] border-collapse text-xs">
-                  <thead className="bg-slate-100 border-b border-slate-200">
+                  <thead className="bg-slate-50/90 border-b border-slate-200/80">
                     <tr>
                       <th className="px-3 py-2.5 text-left font-semibold text-slate-700">
                         Rombel
@@ -1427,7 +1427,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     onChange={(e) => setStudentSearch(e.target.value)}
                     placeholder="Cari nama / NIS..."
                     aria-label="Cari siswa pada analisis"
-                    className="w-full h-11 sm:h-9 pl-9 pr-3 text-base sm:text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    className="w-full h-11 sm:h-9 pl-9 pr-3 text-base sm:text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                   />
                 </div>
               </div>
@@ -1443,7 +1443,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             ) : (
               <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[460px] overflow-y-auto">
                 <table className="w-full min-w-[780px] border-collapse text-xs">
-                  <thead className="bg-slate-100 border-b border-slate-200 sticky top-0">
+                  <thead className="bg-slate-50/90 border-b border-slate-200/80 sticky top-0">
                     <tr>
                       <th className="px-3 py-2.5 text-center w-12 font-semibold text-slate-700">
                         {studentMode === 'ranking' ? 'Rank' : 'No'}

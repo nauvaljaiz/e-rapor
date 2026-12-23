@@ -449,7 +449,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama siswa / NIS / kelas..."
               aria-label="Cari murid di panel admin"
-              className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+              className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
             />
           </div>
         </div>
@@ -538,7 +538,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
 
             <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-[540px] overflow-y-auto shadow-2xs">
               <table className="w-full border-collapse text-xs">
-                <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 sticky top-0 z-20">
+                <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-700 sticky top-0 z-20">
                   <tr>
                     <th className="sticky left-0 z-30 bg-slate-100 px-2.5 py-2.5 text-center w-10 border-r border-slate-200 font-semibold">
                       No
@@ -799,7 +799,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                   value={newAdminUid}
                   onChange={(e) => setNewAdminUid(e.target.value)}
                   placeholder="Salin UID akun guru..."
-                  className="w-full h-9 px-3 font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-3 font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
               <div>
@@ -812,7 +812,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                   value={newAdminEmail}
                   onChange={(e) => setNewAdminEmail(e.target.value)}
                   placeholder="admin@sekolah.sch.id"
-                  className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-9 px-3 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
             </div>
@@ -826,7 +826,7 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
                 value={newAdminName}
                 onChange={(e) => setNewAdminName(e.target.value)}
                 placeholder="Nama pengelola / kepala sekolah"
-                className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="w-full h-9 px-3 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               />
             </div>
             <button
@@ -1011,7 +1011,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
             Tutup
@@ -1179,7 +1179,7 @@ const AdminInlineGradeEditor: React.FC<AdminInlineGradeEditorProps> = ({
               customDescription: e.target.value,
             });
           }}
-          className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+          className="w-full h-9 px-3 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
         />
       </div>
       {editorError && (

@@ -17,11 +17,26 @@ export interface SubjectGradeConfig {
   teacherName?: string;
 }
 
+export type SubjectGroup =
+  | 'Wajib'
+  | 'Pilihan'
+  | 'Muatan Lokal'
+  | 'P5'
+  | 'Ekstrakurikuler';
+
 export interface SubjectInfo {
   id: string;
   code: string;
   name: string;
   shortName: string;
+  group?: SubjectGroup;
+  jenjang?: 'SD';
+  curriculum?: string;
+  jpPerWeek?: number;
+  isActive?: boolean;
+  description?: string;
+  officialReferenceCode?: string;
+  cpReference?: string;
   teacherName?: string;
   authorId?: string;
   kkm?: number;
@@ -34,6 +49,116 @@ export interface SubjectInfo {
   tpKktpCounts?: number[];
   tpKktpLabels?: Partial<Record<`tp${number}`, string[]>>;
   gradeConfigs?: Partial<Record<GradeLevel, SubjectGradeConfig>>;
+}
+
+export type TeachingAssignmentStatus = 'active' | 'inactive' | 'ended';
+
+export interface TeachingAssignment {
+  id: string;
+  teacherUid: string;
+  teacherName: string;
+  subjectId: string;
+  rombel: RombelId;
+  curriculum: string;
+  academicYear: string;
+  semester: Semester;
+  jpPerWeek?: number;
+  status: TeachingAssignmentStatus;
+  startDate: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  assignedByUid: string;
+  assignedByName: string;
+  allowCoTeaching?: boolean;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type TeachingAssignmentHistoryAction =
+  | 'created'
+  | 'reassigned'
+  | 'updated'
+  | 'deactivated'
+  | 'reactivated'
+  | 'ended';
+
+export interface TeachingAssignmentHistoryEntry {
+  id: string;
+  assignmentId: string;
+  action: TeachingAssignmentHistoryAction;
+  subjectId: string;
+  subjectName: string;
+  rombel: RombelId;
+  academicYear: string;
+  semester: Semester;
+  previousTeacherUid?: string;
+  previousTeacherName?: string;
+  newTeacherUid?: string;
+  newTeacherName?: string;
+  actorUid: string;
+  actorName: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface LearningTargetCriterion {
+  id: string;
+  order: number;
+  title: string;
+  description: string;
+  indicator: string;
+  assessmentType: 'Formatif' | 'Sumatif' | 'Unjuk Kerja' | 'Proyek' | 'Observasi';
+  passingThreshold: number;
+}
+
+export interface LearningTargetItem {
+  id: string;
+  order: number;
+  code: string;
+  title: string;
+  description: string;
+  unitOrTopic: string;
+  kktpItems: LearningTargetCriterion[];
+  updatedAt?: string;
+}
+
+export type LearningResourceKind = 'ATP' | 'Materi' | 'Modul Ajar' | 'Asesmen';
+
+export interface LearningResourceItem {
+  id: string;
+  kind: LearningResourceKind;
+  title: string;
+  description: string;
+  unitOrTopic: string;
+  urlOrRef?: string;
+  updatedAt?: string;
+}
+
+export interface LearningPlanHistoryEntry {
+  id: string;
+  timestamp: string;
+  actorUid: string;
+  actorName: string;
+  section: 'TP' | 'KKTP' | 'Materi' | 'Pengaturan';
+  summary: string;
+}
+
+export interface AssignmentLearningPlan {
+  id: string; // matches assignmentId
+  assignmentId: string;
+  subjectId: string;
+  rombel: RombelId;
+  teacherUid: string;
+  curriculum: string;
+  academicYear: string;
+  semester: Semester;
+  slmCount: number;
+  kkmOverride?: number;
+  learningTargets: LearningTargetItem[];
+  learningResources: LearningResourceItem[];
+  history: LearningPlanHistoryEntry[];
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface Student {
@@ -308,4 +433,60 @@ export interface ComputedGradeSummary {
   nilaiRapor: number | null;
   predikat: PredikatInfo;
   deskripsi: string;
+}
+
+// ============================================================
+// Penjadwalan Guru & Matriks Jadwal Pelajaran Sekolah
+// ============================================================
+
+export type TimetableDay = 1 | 2 | 3 | 4 | 5 | 6; // 1=Senin .. 6=Sabtu
+
+export interface TimetablePeriodSlot {
+  periodNo: number; // 1..20
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  isBreak?: boolean;
+  label?: string; // e.g., "ISTIRAHAT 1", "ISTIRAHAT - SHOLAT"
+}
+
+export type TimetableCellKind = 'lesson' | 'activity';
+
+export interface TimetableCellEntry {
+  kind: TimetableCellKind;
+  subjectId?: string;
+  teacherUid?: string;
+  teacherName?: string;
+  activityLabel?: string; // e.g., "UPACARA", "ISTIRAHAT", "SHOLAT JUMAT"
+}
+
+export interface TimetableTeacherLoadRow {
+  id: string;
+  teacherUid: string;
+  teacherName: string;
+  subjectId: string;
+  hoursByRombel: Record<RombelId, number>;
+}
+
+export interface TimetablePrintMeta {
+  wakaKurikulumName: string;
+  wakaKurikulumNip?: string;
+  scheduleDate: string; // e.g., "21 Desember 2026"
+  district?: string;
+  regency?: string;
+}
+
+export interface SchoolTimetableConfig {
+  id: string; // `${academicYearSanitized}_sem${semester}`
+  academicYear: string;
+  semester: Semester;
+  meta: TimetablePrintMeta;
+  activeDays: TimetableDay[];
+  periods: TimetablePeriodSlot[];
+  curriculumTargetJp: Record<string, Record<RombelId, number>>; // subjectId -> rombel -> JP/pekan
+  teacherLoads: TimetableTeacherLoadRow[];
+  cells: Record<string, TimetableCellEntry>; // `${day}_${periodNo}_${rombel}`
+  teacherCodeMap?: Record<string, number>; // teacherUid -> numeric code (1, 2, 3...)
+  subjectCodeMap?: Record<string, string>; // subjectId -> Excel letter code (A, B, ..., Z, AA...)
+  updatedAt?: string;
+  updatedBy?: string;
 }

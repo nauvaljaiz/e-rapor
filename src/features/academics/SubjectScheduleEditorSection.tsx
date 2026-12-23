@@ -487,7 +487,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
               setSelectedSemester(e.target.value === '2' ? '2' : '1');
               setSlotForm(null);
             }}
-            className="h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
           >
             <option value="1">Semester 1</option>
             <option value="2">Semester 2</option>
@@ -502,7 +502,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
               setSlotForm(null);
             }}
             placeholder="2025/2026"
-            className="w-28 h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="w-28 h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
           />
         </div>
       </div>
@@ -762,7 +762,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
                                   : null,
                               )
                             }
-                            className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           >
                             {WEEKDAYS.map((d) => (
                               <option key={d} value={d}>
@@ -785,7 +785,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
                                 prev ? { ...prev, startTime: e.target.value } : null,
                               )
                             }
-                            className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           />
                         </div>
 
@@ -802,7 +802,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
                                 prev ? { ...prev, endTime: e.target.value } : null,
                               )
                             }
-                            className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           />
                         </div>
 
@@ -828,7 +828,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
                                 prev ? { ...prev, teacherUid: e.target.value } : null,
                               )
                             }
-                            className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           >
                             {teacherOptions.length === 0 && (
                               <option value="">Belum ada akun guru terdaftar</option>
@@ -869,7 +869,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
                               )
                             }
                             placeholder="Contoh: Jam ke-1 s.d. 2 / Ruang Lab"
-                            className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           />
                         </div>
                       </div>
@@ -896,7 +896,7 @@ export const SubjectScheduleEditorSection: React.FC<SubjectScheduleEditorSection
                               setSlotForm(null);
                               setSlotError(null);
                             }}
-                            className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                            className="h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50"
                           >
                             Batal
                           </button>

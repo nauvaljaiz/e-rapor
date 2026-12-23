@@ -533,7 +533,7 @@ test('regular teachers only see and edit grades for their assigned subjects and 
   assert.equal(canEditSubjectGrade('mtk', '3A', subjects, true, newTeacher), false);
 });
 
-test('teachers can manage and grade subjects they authored, and students sort alphabetically per class', () => {
+test('teachers strictly see and grade only explicitly assigned subjects (no authorId bypass), and students sort alphabetically per class', () => {
   const subjectsWithAuthors = [
     {
       id: 'mtk',
@@ -564,6 +564,7 @@ test('teachers can manage and grade subjects they authored, and students sort al
   };
   const guru1Member = { role: 'teacher' as const, assignedSubjectIds: [], assignedRombels: [] };
 
+  // Without explicit assignment from Operator/Admin, legacy authorId alone grants ZERO access
   const visibleForGuru1 = filterSubjectsForTeacher(
     subjectsWithAuthors,
     false,
@@ -571,18 +572,18 @@ test('teachers can manage and grade subjects they authored, and students sort al
     ['1A', '1B'],
     'guru_1',
   );
-  assert.deepEqual(visibleForGuru1.map((s) => s.id), ['pjok_guru1']);
+  assert.deepEqual(visibleForGuru1.map((s) => s.id), []);
   assert.deepEqual(
     Object.keys(filterGradesForTeacher(grades, false, guru1Member, subjectsWithAuthors, 'guru_1')),
-    ['1_1A_pjok_guru1_s1'],
+    [],
   );
-  assert.equal(canEditSubjectGrade('pjok_guru1', '1A', subjectsWithAuthors, false, guru1Member, 'guru_1'), true);
+  assert.equal(canEditSubjectGrade('pjok_guru1', '1A', subjectsWithAuthors, false, guru1Member, 'guru_1'), false);
   assert.equal(canEditSubjectGrade('mtk', '1A', subjectsWithAuthors, false, guru1Member, 'guru_1'), false);
 
   const restrictedGuru1 = { role: 'teacher' as const, assignedSubjectIds: ['mtk'], assignedRombels: ['1A'] };
   assert.equal(canEditSubjectGrade('mtk', '1A', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), true);
   assert.equal(canEditSubjectGrade('mtk', '1B', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), false);
-  assert.equal(canEditSubjectGrade('pjok_guru1', '1B', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), true);
+  assert.equal(canEditSubjectGrade('pjok_guru1', '1B', subjectsWithAuthors, false, restrictedGuru1, 'guru_1'), false);
 
   const unsorted: Student[] = [
     { id: '1B_2', nis: '2', name: 'ZAINAL', gender: 'L', rombel: '1B' },
@@ -882,7 +883,7 @@ test('non-admin account with stale member role=admin cannot view or edit other t
     assignedRombels: [],
   };
 
-  // Without explicit admin flag or ownership/assignment, stale member.role='admin' gets ZERO access to other teachers' subjects
+  // Without explicit admin flag or official assignment, stale member.role='admin' gets ZERO access (even if authorId matches)
   assert.equal(
     canEditSubjectGrade('sub_other', '4A', subjects, false, staleAdminMember, 'guru-a'),
     false,
@@ -891,10 +892,9 @@ test('non-admin account with stale member role=admin cannot view or edit other t
     canEditSubjectGrade('sub_assigned', '4A', subjects, false, staleAdminMember, 'guru-a'),
     false,
   );
-  // Still allowed on self-authored subject
   assert.equal(
     canEditSubjectGrade('sub_own', '4A', subjects, false, staleAdminMember, 'guru-a'),
-    true,
+    false,
   );
 
   const visibleWithStaleRole = filterSubjectsForTeacher(
@@ -906,7 +906,7 @@ test('non-admin account with stale member role=admin cannot view or edit other t
   );
   assert.deepEqual(
     visibleWithStaleRole.map((s) => s.id),
-    ['sub_own'],
+    [],
   );
 
   const sampleGrades = {
@@ -919,10 +919,10 @@ test('non-admin account with stale member role=admin cannot view or edit other t
     Object.keys(
       filterGradesForTeacher(sampleGrades, false, staleAdminMember, subjects, 'guru-a'),
     ),
-    ['1_4A_sub_own_s1'],
+    [],
   );
 
-  // When assigned strictly to sub_assigned in rombel 4A, 4B and sub_other remain denied
+  // When assigned strictly to sub_assigned in rombel 4A, 4B, sub_own, and sub_other remain denied
   const scopedMember = {
     role: 'teacher' as const,
     assignedSubjectIds: ['sub_assigned'],
@@ -940,18 +940,17 @@ test('non-admin account with stale member role=admin cannot view or edit other t
     canEditSubjectGrade('sub_assigned', '4B', subjects, false, scopedMember, 'guru-a'),
     false,
   );
-  // Authored subject remains accessible even when assignedRombels=['4A']
   assert.equal(
     canEditSubjectGrade('sub_own', '4B', subjects, false, scopedMember, 'guru-a'),
-    true,
+    false,
   );
   assert.deepEqual(
     Object.keys(filterGradesForTeacher(sampleGrades, false, scopedMember, subjects, 'guru-a')),
-    ['1_4A_sub_own_s1', '1_4A_sub_assigned_s1'],
+    ['1_4A_sub_assigned_s1'],
   );
 });
 
-test('penanggung jawab teachers can manage assigned subjects without cross-teacher edit or delete privileges', async () => {
+test('centralized master subjects: only Operator/Admin can manage or delete master subjects', async () => {
   const { canDeleteSubject, canManageSubject, sanitizeSubjectId } = await import('./grading');
 
   const adminCreatedSubject: SubjectInfo = {
@@ -981,17 +980,16 @@ test('penanggung jawab teachers can manage assigned subjects without cross-teach
     assignedSubjectIds: ['Mapel_Khusus_Kelas4_2026'],
   };
 
-  // Penanggung jawab teacher CAN manage both self-authored and admin-assigned subjects
-  assert.equal(canManageSubject(selfCreatedSubject, false, assignedTeacherMember, 'guru-a'), true);
-  assert.equal(canManageSubject(adminCreatedSubject, false, assignedTeacherMember, 'guru-a'), true);
-  // Cross-teacher unauthorized edits remain strictly denied
+  // Non-admin teachers NEVER manage or delete master subject identity (even if legacy authorId or assignedSubjectIds match)
+  assert.equal(canManageSubject(selfCreatedSubject, false, assignedTeacherMember, 'guru-a'), false);
+  assert.equal(canManageSubject(adminCreatedSubject, false, assignedTeacherMember, 'guru-a'), false);
   assert.equal(canManageSubject(otherTeacherSubject, false, assignedTeacherMember, 'guru-a'), false);
   assert.equal(canManageSubject(adminCreatedSubject, false, assignedTeacherMember, undefined), false);
-  // Admin can manage any subject
+  // Operator/Admin can manage any master subject
   assert.equal(canManageSubject(otherTeacherSubject, true, assignedTeacherMember, 'admin-uid'), true);
 
-  // Assigned teachers cannot delete admin/other-authored subjects, only self-authored (or admin)
-  assert.equal(canDeleteSubject(selfCreatedSubject, false, 'guru-a'), true);
+  // Only Operator/Admin can delete/deactivate master subjects
+  assert.equal(canDeleteSubject(selfCreatedSubject, false, 'guru-a'), false);
   assert.equal(canDeleteSubject(adminCreatedSubject, false, 'guru-a'), false);
   assert.equal(canDeleteSubject(otherTeacherSubject, false, 'guru-a'), false);
   assert.equal(canDeleteSubject(adminCreatedSubject, true, 'admin-uid'), true);

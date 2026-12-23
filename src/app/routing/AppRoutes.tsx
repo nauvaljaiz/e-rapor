@@ -4,6 +4,7 @@ import { useWorkspace } from '../providers/WorkspaceContext';
 import { useAppRouter } from './RouterContext';
 import {
   ASSISTANT_TAB_TO_PATH,
+  buildAssignmentRoutePath,
   buildClassRoutePath,
   buildRaporRoutePath,
   getDapodikRoutePath,
@@ -26,6 +27,16 @@ const GradebookSheet = lazy(() =>
 const SubjectSetupPage = lazy(() =>
   import('../../features/academics/SubjectSetupPage').then((m) => ({
     default: m.SubjectSetupPage,
+  })),
+);
+const MySubjectsPage = lazy(() =>
+  import('../../features/academics/MySubjectsPage').then((m) => ({
+    default: m.MySubjectsPage,
+  })),
+);
+const SchedulingPage = lazy(() =>
+  import('../../features/scheduling/SchedulingPage').then((m) => ({
+    default: m.SchedulingPage,
   })),
 );
 const AdminGradesPanel = lazy(() =>
@@ -98,6 +109,9 @@ export const AppRoutes: React.FC = () => {
     handleRemoveAdminUser,
     handleChangeRombel,
     handleSaveSubjects,
+    handleSaveTeachingAssignment,
+    handleUpdateTeachingAssignmentStatus,
+    handleSaveLearningPlan,
     handleUpdateGrade,
     handleSaveGradesBatch,
     handleUpdateNote,
@@ -116,6 +130,8 @@ export const AppRoutes: React.FC = () => {
     handleDeleteAttendanceSession,
     handleSaveSchedule,
     handleDeleteSchedule,
+    handleSaveTimetable,
+    handleSyncTimetableToTeachingSchedules,
     handleSaveSubjectAttendanceSession,
     handleSetSubjectAttendanceLock,
     handleDeleteSubjectAttendanceSession,
@@ -244,6 +260,40 @@ export const AppRoutes: React.FC = () => {
         );
 
       case 'subjects':
+        if (!verifiedAdmin) {
+          return (
+            <MySubjectsPage
+              currentUserUid={user?.uid || ''}
+              teacherName={
+                currentMember?.displayName || user?.displayName || user?.email || 'Guru'
+              }
+              isAdmin={verifiedAdmin}
+              academicYear={workspace.school.academicYear}
+              selectedSemester={selectedSemester}
+              subjects={workspace.subjects}
+              students={workspace.students}
+              grades={visibleGrades}
+              schedules={workspace.schedules}
+              assignments={workspace.teachingAssignments}
+              learningPlans={workspace.learningPlans}
+              selectedAssignmentId={matched.assignmentId}
+              onOpenAssignment={(assignmentId) =>
+                navigate(buildAssignmentRoutePath(assignmentId))
+              }
+              onBackToList={() => navigate('/akademik/mata-pelajaran')}
+              onSaveLearningPlan={handleSaveLearningPlan}
+              onOpenGradebook={(rombel, subjectId) => {
+                setSelectedRombel(rombel);
+                setSelectedSubjectId(subjectId);
+                navigate('/akademik/penilaian');
+              }}
+              onOpenClassSchedule={(rombel) => {
+                setSelectedRombel(rombel);
+                navigate(buildClassRoutePath(rombel, 'subject_attendance'));
+              }}
+            />
+          );
+        }
         return (
           <SubjectSetupPage
             subjects={workspace.subjects}
@@ -255,14 +305,49 @@ export const AppRoutes: React.FC = () => {
             currentUserUid={user?.uid}
             teacherName={currentMember?.displayName || user?.displayName || user?.email}
             schedules={workspace.schedules}
+            grades={workspace.grades}
+            teachingAssignments={workspace.teachingAssignments}
+            teachingAssignmentHistory={workspace.teachingAssignmentHistory}
+            learningPlans={workspace.learningPlans}
             schoolMembers={schoolMembers}
             adminUsers={adminUsers}
             defaultSemester={selectedSemester}
             academicYear={workspace.school.academicYear}
             onSaveSchedule={handleSaveSchedule}
             onDeleteSchedule={handleDeleteSchedule}
+            onSaveTeachingAssignment={handleSaveTeachingAssignment}
+            onUpdateTeachingAssignmentStatus={handleUpdateTeachingAssignmentStatus}
             onBackToGradebook={() => navigate('/akademik/penilaian')}
             onSaveSubjects={handleSaveSubjects}
+          />
+        );
+
+      case 'scheduling':
+        return (
+          <SchedulingPage
+            isAdmin={verifiedAdmin}
+            currentUserUid={user?.uid || ''}
+            currentUserName={
+              currentMember?.displayName || user?.displayName || user?.email || 'Guru'
+            }
+            homeroomRombels={userAccessProfile.homeroomRombels}
+            school={workspace.school}
+            selectedSemester={selectedSemester}
+            onChangeSemester={setSelectedSemester}
+            rombels={schoolRombels}
+            subjects={workspace.subjects}
+            schoolMembers={schoolMembers}
+            adminUsers={adminUsers}
+            assignments={workspace.teachingAssignments}
+            schedules={workspace.schedules}
+            timetables={workspace.timetables}
+            onSaveTimetable={handleSaveTimetable}
+            onSyncTimetableToTeachingSchedules={handleSyncTimetableToTeachingSchedules}
+            onOpenMySubjects={() => navigate('/akademik/mata-pelajaran')}
+            onOpenClassAttendance={(rombel) => {
+              setSelectedRombel(rombel);
+              navigate(buildClassRoutePath(rombel, 'subject_attendance'));
+            }}
           />
         );
 

@@ -744,7 +744,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
               aria-label="Pilih Semester Absensi Mapel"
               value={semester}
               onChange={(e) => onChangeSemester(e.target.value === '2' ? '2' : '1')}
-              className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+              className="h-9 px-3 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
             >
               <option value="1">Semester 1</option>
               <option value="2">Semester 2</option>
@@ -805,7 +805,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                       setStatusMessage(null);
                     }
                   }}
-                  className="h-9 px-3 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="h-9 px-3 text-xs font-mono tabular-nums bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
 
@@ -961,7 +961,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                       type="button"
                       disabled={isLocking}
                       onClick={() => void handleToggleLock()}
-                      className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                      className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50"
                     >
                       {activeOption.existingSession.status === 'locked' ? (
                         <>
@@ -1004,7 +1004,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                         <button
                           type="button"
                           onClick={handleResetDraft}
-                          className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                          className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50"
                         >
                           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                           Reset
@@ -1167,7 +1167,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                 type="button"
                 onClick={handleDownloadRecapCsv}
                 disabled={filteredRecapSessions.length === 0}
-                className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 Unduh CSV Rekap Mapel
@@ -1179,7 +1179,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                 aria-label="Filter Kelas Rekap Mapel"
                 value={recapRombel}
                 onChange={(e) => setRecapRombel(e.target.value)}
-                className="h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               >
                 <option value="ALL">Semua Kelas ({allAccessibleRombels.length})</option>
                 {allAccessibleRombels.map((r) => (
@@ -1193,7 +1193,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                 aria-label="Filter Mapel Rekap"
                 value={recapSubjectId}
                 onChange={(e) => setRecapSubjectId(e.target.value)}
-                className="h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               >
                 <option value="ALL">Semua Mapel</option>
                 {subjects.map((s) => (
@@ -1207,7 +1207,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                 aria-label="Filter Guru Rekap"
                 value={recapTeacherUid}
                 onChange={(e) => setRecapTeacherUid(e.target.value)}
-                className="h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               >
                 <option value="ALL">Semua Guru</option>
                 {availableTeachersInRecap.map(([uid, name]) => (
@@ -1222,7 +1222,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                 aria-label="Filter Bulan Rekap Mapel"
                 value={recapMonth}
                 onChange={(e) => setRecapMonth(e.target.value)}
-                className="h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               />
 
               <select
@@ -1233,7 +1233,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                     e.target.value === 'ALL' ? 'ALL' : e.target.value === '2' ? '2' : '1',
                   )
                 }
-                className="h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="h-9 px-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               >
                 <option value="ALL">Semua Semester</option>
                 <option value="1">Semester 1</option>
@@ -1244,7 +1244,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                 aria-label="Filter Tahun Ajaran Rekap Mapel"
                 value={recapAcademicYear}
                 onChange={(e) => setRecapAcademicYear(e.target.value)}
-                className="h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               >
                 <option value="ALL">Semua TA</option>
                 {availableYearsInRecap.map((yr) => (
@@ -1329,7 +1329,7 @@ export const SubjectAttendancePanel: React.FC<SubjectAttendancePanelProps> = ({
                   value={recapStudentSearch}
                   onChange={(e) => setRecapStudentSearch(e.target.value)}
                   placeholder="Cari nama / NIS siswa..."
-                  className="w-full h-8 pl-8 pr-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-8 pl-8 pr-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
             </div>

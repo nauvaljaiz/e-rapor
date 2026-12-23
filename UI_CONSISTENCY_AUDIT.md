@@ -43,3 +43,21 @@
 - **Unit Tests (`npx tsx --test`)**: 154/154 lulus (tidak ada regresi logika bisnis, routing, maupun otorisasi).
 - **Production Build (`vite build`)**: Lulus dengan code splitting utuh.
 - **Identitas Visual**: 100% dipertahankan (`Plus Jakarta Sans`, `Public Sans`, `JetBrains Mono`, palet `slate`/`sky` institutional light, tanpa library UI baru).
+
+---
+
+## 4. Hasil Live Browser Screenshot QA (`http://localhost:3000`)
+
+Pengujian visual langsung dilakukan di Google Chrome pada **Desktop (`1440×900`)**, **Laptop (`1280×800`)**, **Tablet (`768×1024`)**, dan **Mobile (`390×844`)**:
+
+| Area Diperiksa | Temuan Audit Browser | Perbaikan & Status Re-Verifikasi |
+|---|---|---|
+| **LoginPage — Tinggi Kontrol** | Tombol Google `44px` vs input/tombol utama `48px` di desktop | Diselaraskan ke `h-12` (`48px`) di seluruh breakpoint — **PASS** |
+| **LoginPage — Lebar Kartu Responsif** | Kartu di tablet (`448px`) lebih lebar daripada desktop (`420px`) | Diselaraskan monoton ke `max-w-[392px] sm:max-w-[420px]` — **PASS** |
+| **LoginPage — Kontras & Copy Register** | Placeholder `slate-400` kontras rendah, divider `"Atau masuk dengan"` tetap tampil saat daftar, gap tombol `Daftar Akun` rapat | Placeholder `slate-500`, resting border `border-slate-200/80`, divider adaptif `"Atau daftar dengan"`, gap `pt-2.5` — **PASS** |
+| **LoginPage — Touch Target Link** | Link sekunder (`Lupa kata sandi?`, `Daftar sekarang`, `Masuk di sini`) hanya `16px` | Diperbesar ke `min-h-[36px]` — **PASS** |
+| **Asisten e-Rapor — Kliping Panduan Aktif** | `max-h-[54%]` memotong tombol aksi panduan dan menjepit area chat menjadi `176px` | Diubah menjadi bar ringkasan 1 baris + tombol **Detail Panduan** yang auto-scroll ke atas dan memperluas ruang chat ke `462px` — **PASS** |
+| **Asisten e-Rapor — Kliping Quick Prompt** | Tombol prompt ke-4 terpotong di bawah pada `1440×900` | Tinggi panel dinaikkan ke `min(680px, calc(100vh - 3rem))` — seluruh 4 tombol tampil penuh (`clipped: false`) — **PASS** |
+| **Asisten e-Rapor — Akses To-Do Mobile** | Tab To-Do tidak bisa dijangkau pada `390×844` dan ikon header hanya `36×36px` | Tab bar mobile diperluas menjadi 3 kolom (`Asisten \| Riwayat \| To-Do`) dan ikon header diperbesar ke `40×40px` — **PASS** |
+| **Aksesibilitas & Console Health** | 2 landmark `banner` ganda saat drawer terbuka | `<header>` drawer diganti `<div>` (`bannerCount: 1`), **0 console errors**, **0 horizontal overflow**, 90/90 request sukses — **PASS** |
+| **Global Form & Table Harmonization** | 127 input `border-slate-300` & 14 `<thead>` `bg-slate-100` tidak seragam lintas 13 file | Seluruhnya diselaraskan ke `border-slate-200 hover:border-slate-300` dan `bg-slate-50/90 border-b border-slate-200/80` — **PASS** |

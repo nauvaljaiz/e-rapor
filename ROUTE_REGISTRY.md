@@ -14,7 +14,9 @@ Sumber kebenaran tunggal definisi route berada pada `src/app/routing/routeRegist
 | `/data-pokok/siswa` | Daftar & Impor Siswa | `school_data` | `admin_only` | `features/school-data/StudentsRosterPage` |
 | `/data-pokok/:slug` | Sub-halaman Data Pokok Sekolah (lihat §2) | `school_data` | `admin_only` | `features/school-data/DapodikHub` |
 | `/akademik/penilaian` | Input Nilai | `academics` | `authenticated` | `features/academics/GradebookPage` |
-| `/akademik/mata-pelajaran` | Katalog Mapel & Jadwal | `academics` | `authenticated` | `features/academics/SubjectSetupPage` |
+| `/akademik/mata-pelajaran` | Katalog Mapel & Penugasan (Admin) / Mata Pelajaran Saya (Guru) | `academics` | `authenticated` (dipisah peran di `AppRoutes`) | `features/academics/SubjectSetupPage` (Admin) / `features/academics/MySubjectsPage` (Guru) |
+| `/akademik/mata-pelajaran/:assignmentId` | Pengelolaan Pembelajaran Penugasan (TP, KKTP, Materi, Jadwal & Riwayat) | `academics` | `authenticated` (+ guard kepemilikan `assignmentId` & backend Firestore rules) | `features/academics/MySubjectsPage` |
+| `/akademik/jadwal` | Penjadwalan Guru (Admin) / Jadwal Mengajar Saya (Guru) | `academics` | `authenticated` (dipisah peran di `SchedulingPage` & backend `timetables`) | `features/scheduling/SchedulingPage` |
 | `/akademik/rekap-admin` | Leger & Panel Admin Nilai | `academics` | `admin_only` | `features/academics/AdminGradesPage` |
 | `/kelas` | Kelas & Kehadiran | `classes` | `classes_access` | `features/attendance/ClassesPage` |
 | `/kelas/:classId` | Detail Kelas | `classes` | `classes_access` | `features/attendance/ClassesPage` |
@@ -52,7 +54,8 @@ Seluruh 40+ rute internal `DapodikRouteId` dipetakan secara bidireksional oleh `
 |---|---|
 | `/`, `/home`, `/beranda` | `/dashboard` |
 | `/gradebook`, `/input-nilai`, `/akademik` | `/akademik/penilaian` |
-| `/subjects`, `/mapel`, `/atur-mapel` | `/akademik/mata-pelajaran` |
+| `/subjects`, `/mapel`, `/atur-mapel`, `/mata-pelajaran-saya`, `/penugasan-mapel` | `/akademik/mata-pelajaran` |
+| `/jadwal`, `/jadwal-guru`, `/penjadwalan` | `/akademik/jadwal` |
 | `/admin`, `/panel-admin` | `/akademik/rekap-admin` |
 | `/analytics`, `/analisis`, `/laporan` | `/laporan/analisis` |
 | `/classes`, `/absensi` | `/kelas` |

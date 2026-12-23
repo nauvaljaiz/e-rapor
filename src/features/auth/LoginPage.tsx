@@ -407,7 +407,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.3, ease: EASE_SMOOTH }}
           aria-labelledby="login-heading"
-          className="w-full max-w-[392px] sm:max-w-[448px] lg:max-w-[420px] rounded-3xl sm:rounded-[28px] border border-white/90 px-5 py-7 sm:px-9 sm:py-9 backdrop-blur-xl shadow-[0_24px_60px_-16px_rgba(14,116,190,0.22),0_4px_16px_rgba(15,23,42,0.06)]"
+          className="w-full max-w-[392px] sm:max-w-[420px] rounded-3xl sm:rounded-[28px] border border-white/90 px-5 py-7 sm:px-8 sm:py-8 backdrop-blur-xl shadow-[0_24px_60px_-16px_rgba(14,116,190,0.22),0_4px_16px_rgba(15,23,42,0.06)]"
           style={{
             background:
               'linear-gradient(180deg, rgba(209,241,254,0.92) 0%, rgba(238,249,255,0.96) 34%, rgba(255,255,255,0.98) 68%, rgba(255,255,255,0.99) 100%)',
@@ -490,7 +490,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 type="button"
                 onClick={() => void handleResendClick()}
                 disabled={busy}
-                className="w-full h-12 lg:h-11 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.04)] text-sm font-medium text-slate-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                className="w-full h-12 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.04)] text-sm font-medium text-slate-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
               >
                 Kirim Ulang Email Verifikasi
               </button>
@@ -515,8 +515,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     <label htmlFor="login-fullname" className="sr-only">
                       Nama Lengkap
                     </label>
-                    <div className="h-12 px-3.5 rounded-xl bg-[#EFF2F6] hover:bg-[#E9EDF2] focus-within:bg-white border border-transparent focus-within:border-sky-400/70 focus-within:ring-2 focus-within:ring-sky-500/20 flex items-center gap-2.5 transition-colors">
-                      <UserIcon className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                    <div className="h-12 px-3.5 rounded-xl bg-[#EFF2F6] hover:bg-[#E9EDF2] focus-within:bg-white border border-slate-200/80 focus-within:border-sky-600/70 focus-within:ring-2 focus-within:ring-sky-500/20 flex items-center gap-2.5 transition-colors">
+                      <UserIcon className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
                       <input
                         id="login-fullname"
                         type="text"
@@ -530,7 +530,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         }
                         placeholder="Nama Lengkap & Gelar"
                         disabled={busy}
-                        className="w-full bg-transparent text-base lg:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                        className="w-full bg-transparent text-base lg:text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -540,8 +540,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <label htmlFor="login-email" className="sr-only">
                     Email
                   </label>
-                  <div className="h-12 px-3.5 rounded-xl bg-[#EFF2F6] hover:bg-[#E9EDF2] focus-within:bg-white border border-transparent focus-within:border-sky-400/70 focus-within:ring-2 focus-within:ring-sky-500/20 flex items-center gap-2.5 transition-colors">
-                    <Mail className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                  <div className="h-12 px-3.5 rounded-xl bg-[#EFF2F6] hover:bg-[#E9EDF2] focus-within:bg-white border border-slate-200/80 focus-within:border-sky-600/70 focus-within:ring-2 focus-within:ring-sky-500/20 flex items-center gap-2.5 transition-colors">
+                    <Mail className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
                     <input
                       id="login-email"
                       type="email"
@@ -551,7 +551,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="Email"
                       disabled={busy}
-                      className="w-full bg-transparent text-base lg:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      className="w-full bg-transparent text-base lg:text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -561,8 +561,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     <label htmlFor="login-password" className="sr-only">
                       Kata Sandi
                     </label>
-                    <div className="h-12 pl-3.5 pr-1 rounded-xl bg-[#EFF2F6] hover:bg-[#E9EDF2] focus-within:bg-white border border-transparent focus-within:border-sky-400/70 focus-within:ring-2 focus-within:ring-sky-500/20 flex items-center gap-2.5 transition-colors">
-                      <Lock className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                    <div className="h-12 pl-3.5 pr-1 rounded-xl bg-[#EFF2F6] hover:bg-[#E9EDF2] focus-within:bg-white border border-slate-200/80 focus-within:border-sky-600/70 focus-within:ring-2 focus-within:ring-sky-500/20 flex items-center gap-2.5 transition-colors">
+                      <Lock className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
                       <input
                         id="login-password"
                         type={showPassword ? 'text' : 'password'}
@@ -571,7 +571,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Kata sandi"
                         disabled={busy}
-                        className="w-full bg-transparent text-base lg:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                        className="w-full bg-transparent text-base lg:text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -590,18 +590,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 )}
 
                 {mode === 'signin' && (
-                  <div className="flex justify-end -my-1.5 lg:my-0 lg:pt-0.5">
+                  <div className="flex justify-end -my-1">
                     <button
                       type="button"
                       onClick={() => switchMode('reset')}
-                      className="min-h-[44px] lg:min-h-0 inline-flex items-center text-xs font-medium text-slate-600 hover:text-slate-900 px-2 -mr-2 lg:px-1 lg:mr-0 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                      className="min-h-[36px] inline-flex items-center text-xs font-medium text-slate-600 hover:text-slate-900 px-2 -mr-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 cursor-pointer"
                     >
                       Lupa kata sandi?
                     </button>
                   </div>
                 )}
 
-                <div className="pt-1">
+                <div className={mode === 'signup' ? 'pt-2.5' : 'pt-1'}>
                   <button
                     type="submit"
                     disabled={busy}
@@ -631,21 +631,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
               ) : (
                 <>
-                  {/* Dotted Divider matching reference */}
+                  {/* Crisp Divider */}
                   <div className="my-4 sm:my-5 flex items-center gap-3">
-                    <div className="flex-1 border-b border-dotted border-slate-300/95" />
-                    <span className="text-xs text-slate-400 whitespace-nowrap">
-                      Atau masuk dengan
+                    <div className="flex-1 border-b border-slate-200" />
+                    <span className="text-xs text-slate-500 whitespace-nowrap">
+                      {mode === 'signup' ? 'Atau daftar dengan' : 'Atau masuk dengan'}
                     </span>
-                    <div className="flex-1 border-b border-dotted border-slate-300/95" />
+                    <div className="flex-1 border-b border-slate-200" />
                   </div>
 
-                  {/* Working Google Auth Provider Button (48px touch height on phone/tablet) */}
+                  {/* Working Google Auth Provider Button (uniform 48px height across all breakpoints) */}
                   <button
                     type="button"
                     onClick={() => void handleGoogleClick()}
                     disabled={busy}
-                    className="w-full h-12 lg:h-11 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/85 shadow-[0_2px_10px_rgba(15,23,42,0.04)] flex items-center justify-center gap-2.5 text-sm font-medium text-slate-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                    className="w-full h-12 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.04)] flex items-center justify-center gap-2.5 text-sm font-medium text-slate-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 cursor-pointer"
                   >
                     {isAuthenticating && !submitting ? (
                       <Loader2 className="w-4 h-4 animate-spin text-slate-500" aria-hidden="true" />
@@ -656,14 +656,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
 
                   {/* Clean Toggle Between Sign In and Sign Up */}
-                  <p className="mt-3 lg:mt-5 text-center text-xs text-slate-500 flex items-center justify-center gap-1 flex-wrap">
+                  <p className="mt-4 text-center text-xs text-slate-600 flex items-center justify-center gap-1 flex-wrap">
                     {mode === 'signin' ? (
                       <>
                         <span>Belum punya akun?</span>
                         <button
                           type="button"
                           onClick={() => switchMode('signup')}
-                          className="min-h-[44px] lg:min-h-0 inline-flex items-center font-semibold text-slate-800 hover:text-sky-800 underline-offset-2 hover:underline px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded"
+                          className="min-h-[36px] inline-flex items-center font-semibold text-slate-900 hover:text-sky-800 underline-offset-2 hover:underline px-2 -my-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded-lg cursor-pointer"
                         >
                           Daftar sekarang
                         </button>
@@ -674,7 +674,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         <button
                           type="button"
                           onClick={() => switchMode('signin')}
-                          className="min-h-[44px] lg:min-h-0 inline-flex items-center font-semibold text-slate-800 hover:text-sky-800 underline-offset-2 hover:underline px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded"
+                          className="min-h-[36px] inline-flex items-center font-semibold text-slate-900 hover:text-sky-800 underline-offset-2 hover:underline px-2 -my-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 rounded-lg cursor-pointer"
                         >
                           Masuk di sini
                         </button>

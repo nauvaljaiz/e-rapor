@@ -1134,7 +1134,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                   value={newClassInput}
                   onChange={(e) => setNewClassInput(e.target.value)}
                   placeholder="Tambah kelas baru (cth: 1A, 1E, 4B)..."
-                  className="flex-1 min-w-0 h-10 sm:h-9 px-3 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="flex-1 min-w-0 h-10 sm:h-9 px-3 text-xs sm:text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
                 <button
                   type="submit"
@@ -1407,7 +1407,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                               onChangeRombel(activeRombel);
                               onNavigateTab('students');
                             }}
-                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-0 lg:h-9 px-2 sm:px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-0 lg:h-9 px-2 sm:px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
                           >
                             <span>Siswa</span>
                             <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1419,7 +1419,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                             onChangeRombel(activeRombel);
                             onNavigateTab('rapor');
                           }}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-0 lg:h-9 px-2 sm:px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-0 lg:h-9 px-2 sm:px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
                         >
                           <span>Rapor PDF</span>
                           <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1884,7 +1884,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                             }
                             updateActiveProfile(patch);
                           }}
-                          className="w-full h-10 sm:h-9 px-3 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                          className="w-full h-10 sm:h-9 px-3 text-xs sm:text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                         >
                           <option value="">-- Belum ditautkan ke akun guru --</option>
                           {memberOptionsForHomeroom.map((opt) => (
@@ -1915,7 +1915,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                               updateActiveProfile({ homeroomTeacher: e.target.value })
                             }
                             placeholder="Contoh: Siti Aminah, S.Pd."
-                            className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           />
                           {showHomeroomSuggestion && (
                             <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-md px-2.5 py-1">
@@ -1954,7 +1954,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                               updateActiveProfile({ homeroomTeacherNip: e.target.value })
                             }
                             placeholder="19850101..."
-                            className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           />
                         </div>
                       </div>
@@ -2022,7 +2022,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                             updateActiveProfile({ assistantTeacher: e.target.value })
                           }
                           placeholder="Contoh: Rahma Putri, S.Pd."
-                          className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                          className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                         />
                         {showAssistantSuggestion && (
                           <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-md px-2.5 py-1">
@@ -2064,7 +2064,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                                 updateActiveProfile({ assistantRole: e.target.value })
                               }
                               placeholder="Asisten Wali Kelas / GPK"
-                              className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                              className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                             />
                           </div>
 
@@ -2084,7 +2084,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                                 updateActiveProfile({ assistantTeacherNip: e.target.value })
                               }
                               placeholder="NIP / NUPTK (opsional)"
-                              className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                              className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                             />
                           </div>
                         </>
@@ -2121,7 +2121,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                         value={activeProfile.room || ''}
                         onChange={(e) => updateActiveProfile({ room: e.target.value })}
                         placeholder="Contoh: Gedung A · Ruang 01"
-                        className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                        className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                       />
                     </div>
 
@@ -2149,7 +2149,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                           updateActiveProfile({ capacity: num });
                         }}
                         placeholder="Contoh: 28"
-                        className="w-full h-10 sm:h-9 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                        className="w-full h-10 sm:h-9 px-3 text-sm font-mono tabular-nums bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                       />
                       {activeProfile.capacity !== undefined && activeProfile.capacity > 0 && (
                         <div className="mt-1.5 space-y-1">
@@ -2212,7 +2212,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                       value={activeProfile.notes || ''}
                       onChange={(e) => updateActiveProfile({ notes: e.target.value })}
                       placeholder="Contoh: Fokus pendampingan literasi dasar, jadwal piket ruang, atau catatan koordinasi wali kelas..."
-                      className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700 resize-y"
+                      className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700 resize-y"
                     />
                   </div>
                 </div>
@@ -2255,7 +2255,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                         <button
                           type="button"
                           onClick={handleResetDraft}
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
                         >
                           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                           Reset Draf

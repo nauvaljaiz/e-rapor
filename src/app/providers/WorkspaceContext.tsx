@@ -59,12 +59,15 @@ import {
   saveCloudClassSettingsOverride,
   saveCloudGrade,
   saveCloudGradesBatch,
+  saveCloudLearningPlan,
   saveCloudRaporNote,
   saveCloudSchedule,
   saveCloudSchoolSettings,
   saveCloudStudent,
   saveCloudSubjectAttendanceSession,
   saveCloudSubjects,
+  saveCloudTeachingAssignment,
+  saveCloudTimetable,
   saveLocalWorkspace,
   setCloudSubjectAttendanceLock,
   setLocalWorkspaceOwnerUid,
@@ -79,6 +82,7 @@ import {
 } from '../../core/api';
 import type {
   AdminUserRecord,
+  AssignmentLearningPlan,
   ClassAttendanceSession,
   ClassProfile,
   GradingConfig,
@@ -86,14 +90,26 @@ import type {
   RombelId,
   SchoolMemberRecord,
   SchoolProfile,
+  SchoolTimetableConfig,
   Semester,
   Student,
   StudentRaporNote,
   StudentSubjectGrade,
   SubjectAttendanceSession,
   SubjectInfo,
+  TeachingAssignment,
+  TeachingAssignmentHistoryAction,
+  TeachingAssignmentStatus,
   TeachingSchedule,
 } from '../../types/rapor';
+import {
+  canEditAssignmentLearningPlan,
+  deriveMemberScopeFromAssignments,
+  findAssignmentForSubjectRombel,
+  getActiveAssignmentsForTeacher,
+  resolveSubjectWithAssignmentContext,
+  validateTeachingAssignmentConflict,
+} from '../../utils/teachingAssignments';
 import { buildAttendanceSessionId } from '../../utils/attendance';
 import {
   canEditClassAttendance,
@@ -113,6 +129,7 @@ import {
   buildSubjectAttendanceSessionId,
   findScheduleTimeConflict,
 } from '../../utils/subjectAttendance';
+import { convertTimetableToTeachingSchedules } from '../../utils/timetable';
 import {
   canEditSubjectGrade,
   canManageSubject,
@@ -237,6 +254,21 @@ export interface WorkspaceContextValue {
   handleRemoveAdminUser: (uid: string) => Promise<void>;
   handleChangeRombel: (rombel: RombelId, options?: { enforceGradebookGuard?: boolean }) => void;
   handleSaveSubjects: (nextEditedSubjects: SubjectInfo[]) => Promise<void>;
+  handleSaveTeachingAssignment: (
+    assignment: Omit<TeachingAssignment, 'id' | 'assignedByUid' | 'assignedByName'> & {
+      id?: string;
+    },
+    actionOverride?: TeachingAssignmentHistoryAction,
+  ) => Promise<TeachingAssignment>;
+  handleUpdateTeachingAssignmentStatus: (
+    assignmentId: string,
+    nextStatus: TeachingAssignmentStatus,
+    endDate?: string,
+  ) => Promise<void>;
+  handleSaveLearningPlan: (
+    assignmentId: string,
+    plan: AssignmentLearningPlan,
+  ) => Promise<AssignmentLearningPlan>;
   handleUpdateGrade: (updated: StudentSubjectGrade) => void;
   handleSaveGradesBatch: (records: StudentSubjectGrade[]) => Promise<void>;
   handleUpdateNote: (note: StudentRaporNote) => void;
@@ -267,6 +299,8 @@ export interface WorkspaceContextValue {
   ) => Promise<void>;
   handleSaveSchedule: (schedule: Omit<TeachingSchedule, 'id'> & { id?: string }) => Promise<void>;
   handleDeleteSchedule: (scheduleId: string) => Promise<void>;
+  handleSaveTimetable: (config: SchoolTimetableConfig) => Promise<SchoolTimetableConfig>;
+  handleSyncTimetableToTeachingSchedules: (config: SchoolTimetableConfig) => Promise<number>;
   handleSaveSubjectAttendanceSession: (
     session: Omit<SubjectAttendanceSession, 'dayOfWeek'> & {
       dayOfWeek?: SubjectAttendanceSession['dayOfWeek'];
@@ -380,20 +414,90 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     [isSignedIn, verifiedAdmin, accessCtx],
   );
 
-  const visibleSubjects = isSignedIn
+  const effectiveTeacherMember = useMemo(() => {
+    if (verifiedAdmin || !user?.uid) return currentMember;
+    const allAssignments = Object.values(workspace.teachingAssignments || {});
+    const derived = deriveMemberScopeFromAssignments(allAssignments, user.uid, {
+      academicYear: workspace.school.academicYear,
+      semester: selectedSemester,
+    });
+    if (derived.assignedSubjectIds.length === 0) return currentMember;
+    const mergedSubIds = Array.from(
+      new Set([...(currentMember?.assignedSubjectIds || []), ...derived.assignedSubjectIds]),
+    );
+    const mergedRombels = Array.from(
+      new Set([...(currentMember?.assignedRombels || []), ...derived.assignedRombels]),
+    );
+    return {
+      ...(currentMember || {
+        uid: user.uid,
+        displayName: user.displayName || user.email || user.uid,
+        role: 'teacher' as const,
+      }),
+      assignedSubjectIds: mergedSubIds,
+      assignedRombels: mergedRombels,
+    };
+  }, [
+    verifiedAdmin,
+    user?.uid,
+    user?.displayName,
+    user?.email,
+    currentMember,
+    workspace.teachingAssignments,
+    workspace.school.academicYear,
+    selectedSemester,
+  ]);
+
+  const rawVisibleSubjects = isSignedIn
     ? filterSubjectsForTeacher(
-        workspace.subjects,
+        workspace.subjects.filter((s) => verifiedAdmin || s.isActive !== false),
         verifiedAdmin,
-        currentMember,
+        effectiveTeacherMember,
         schoolRombels,
         user?.uid,
       )
     : workspace.subjects;
+
+  const visibleSubjects = useMemo(() => {
+    const allAssignments = Object.values(workspace.teachingAssignments || {});
+    if (allAssignments.length === 0 && Object.keys(workspace.learningPlans || {}).length === 0) {
+      return rawVisibleSubjects;
+    }
+    return rawVisibleSubjects.map((sub) => {
+      if (!selectedRombel) return sub;
+      const matchedAsg = findAssignmentForSubjectRombel({
+        assignments: allAssignments,
+        subjectId: sub.id,
+        rombel: selectedRombel,
+        academicYear: workspace.school.academicYear,
+        semester: selectedSemester,
+        preferredTeacherUid: verifiedAdmin ? null : user?.uid,
+      });
+      if (!matchedAsg) return sub;
+      const plan = workspace.learningPlans?.[matchedAsg.id] || null;
+      return resolveSubjectWithAssignmentContext({
+        subject: sub,
+        rombel: selectedRombel,
+        assignment: matchedAsg,
+        learningPlan: plan,
+      });
+    });
+  }, [
+    rawVisibleSubjects,
+    workspace.teachingAssignments,
+    workspace.learningPlans,
+    workspace.school.academicYear,
+    selectedRombel,
+    selectedSemester,
+    verifiedAdmin,
+    user?.uid,
+  ]);
+
   const visibleGrades = isSignedIn
     ? filterGradesForTeacher(
         workspace.grades,
         verifiedAdmin,
-        currentMember,
+        effectiveTeacherMember,
         workspace.subjects,
         user?.uid,
       )
@@ -532,6 +636,10 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       schedules: overrides.schedules,
       subjectAttendanceSessions: overrides.subjectAttendanceSessions,
       attendanceAuditLogs: [],
+      teachingAssignments: overrides.teachingAssignments || {},
+      teachingAssignmentHistory: overrides.teachingAssignmentHistory || [],
+      learningPlans: overrides.learningPlans || {},
+      timetables: overrides.timetables || {},
       school: mergedSchool,
       config,
     };
@@ -712,6 +820,11 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
                 attendanceLogs: overrides.attendanceLogs,
                 schedules: overrides.schedules,
                 subjectAttendanceSessions: overrides.subjectAttendanceSessions,
+                teachingAssignments: overrides.teachingAssignments || prev.teachingAssignments,
+                teachingAssignmentHistory:
+                  overrides.teachingAssignmentHistory || prev.teachingAssignmentHistory,
+                learningPlans: overrides.learningPlans || prev.learningPlans,
+                timetables: overrides.timetables || prev.timetables,
                 school: mergeClassSettingsOverrides(
                   prev.school,
                   overrides.classSettingsOverrides,
@@ -934,59 +1047,25 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
   };
 
   const handleSaveSubjects = async (nextEditedSubjects: SubjectInfo[]) => {
+    if (isSignedIn && !verifiedAdmin) {
+      throw new Error(
+        'Akses ditolak: Master mata pelajaran hanya dapat dikelola oleh Operator/Admin Sekolah.',
+      );
+    }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const previousIds = new Set(workspace.subjects.map((s) => s.id));
-    const isFullListEditor = verifiedAdmin || !isSignedIn;
 
-    const authorizedEditedSubjects = isFullListEditor
-      ? nextEditedSubjects
-      : nextEditedSubjects.filter(
-          (s) =>
-            Boolean(user?.uid) &&
-            (canManageSubject(s, false, currentMember, user?.uid) ||
-              (!s.authorId && !previousIds.has(s.id))),
-        );
-
-    const stampedEdited = authorizedEditedSubjects.map((s) => {
-      const resolvedAuthorId =
-        s.authorId ||
-        (user?.uid && (verifiedAdmin || !previousIds.has(s.id)) ? user.uid : undefined);
+    const stampedEdited = nextEditedSubjects.map((s) => {
+      const resolvedAuthorId = s.authorId || (user?.uid ? user.uid : undefined);
       return {
         ...s,
         ...(resolvedAuthorId ? { authorId: resolvedAuthorId } : {}),
       };
     });
 
-    const editedIdSet = new Set(stampedEdited.map((s) => s.id));
-    const mergedAllSubjects = isFullListEditor
-      ? stampedEdited
-      : [
-          ...workspace.subjects.filter(
-            (s) =>
-              !canManageSubject(s, false, currentMember, user?.uid) && !editedIdSet.has(s.id),
-          ),
-          ...stampedEdited,
-        ];
-
     if (user && isEmailVerified && targetSchoolId) {
       try {
-        let activeMember = currentMember;
-        if (!verifiedAdmin && !activeMember) {
-          activeMember = await ensureCurrentTeacherMember(
-            targetSchoolId,
-            user.uid,
-            user.email,
-            user.displayName,
-            false,
-          );
-          setCurrentMember(activeMember);
-        }
-        await saveCloudSubjects(
-          targetSchoolId,
-          stampedEdited,
-          verifiedAdmin ? undefined : user.uid,
-          verifiedAdmin ? undefined : activeMember?.assignedSubjectIds,
-        );
+        await saveCloudSubjects(targetSchoolId, stampedEdited);
         markTeacherSetupComplete(user.uid);
       } catch (err) {
         console.warn('Gagal menyinkronkan mapel ke Firestore:', err);
@@ -999,25 +1078,17 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
         ...prev,
-        subjects: mergedAllSubjects,
+        subjects: stampedEdited,
       };
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
 
-    const nextVisible = isSignedIn
-      ? filterSubjectsForTeacher(
-          mergedAllSubjects,
-          verifiedAdmin,
-          currentMember,
-          schoolRombels,
-          user?.uid,
-        )
-      : mergedAllSubjects;
-
-    const assigned = verifiedAdmin
-      ? getEffectiveAdminRombels(workspace.students, nextVisible, workspace.school)
-      : getAssignedRombels(nextVisible, schoolRombels);
+    const assigned = getEffectiveAdminRombels(
+      workspace.students,
+      stampedEdited,
+      workspace.school,
+    );
     if (newlyAdded) {
       const allowedRombels = getEffectiveRombelsForSubject(newlyAdded, schoolRombels);
       if (allowedRombels.includes(selectedRombel)) {
@@ -1035,11 +1106,182 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
         setSelectedRombel(nextRombel);
         setSelectedStudentId(null);
       }
-      const validForCurrent = getSubjectsForRombel(nextRombel, nextVisible);
+      const validForCurrent = getSubjectsForRombel(nextRombel, stampedEdited);
       if (validForCurrent.length > 0 && !validForCurrent.some((s) => s.id === selectedSubjectId)) {
         setSelectedSubjectId(validForCurrent[0].id);
       }
     }
+  };
+
+  const syncTeacherMemberFromAssignments = async (
+    targetSchoolId: string,
+    affectedTeacherUids: string[],
+    allAssignmentsMap: Record<string, TeachingAssignment>,
+  ) => {
+    const allList = Object.values(allAssignmentsMap);
+    const uniqueUids = Array.from(new Set(affectedTeacherUids.filter(Boolean)));
+    for (const teacherUid of uniqueUids) {
+      const member = schoolMembers.find((m) => m.uid === teacherUid);
+      if (!member) continue;
+      const derived = deriveMemberScopeFromAssignments(allList, teacherUid);
+      const isTargetAdmin =
+        adminUsers.some((a) => a.uid === teacherUid) || isBootstrappedAdminEmail(member.email);
+      try {
+        await updateSchoolMemberAssignment(
+          targetSchoolId,
+          teacherUid,
+          derived.assignedSubjectIds,
+          derived.assignedRombels,
+          isTargetAdmin ? 'admin' : 'teacher',
+          member.homeroomRombels,
+        );
+      } catch (err) {
+        console.warn('Gagal menyinkronkan cakupan anggota guru dari penugasan:', teacherUid, err);
+      }
+    }
+    if (uniqueUids.length > 0) {
+      try {
+        const refreshed = await listSchoolMembers(targetSchoolId);
+        setSchoolMembers(refreshed);
+      } catch {
+        // ignore refresh failure
+      }
+    }
+  };
+
+  const handleSaveTeachingAssignment = async (
+    assignmentInput: Omit<TeachingAssignment, 'id' | 'assignedByUid' | 'assignedByName'> & {
+      id?: string;
+    },
+    actionOverride?: TeachingAssignmentHistoryAction,
+  ): Promise<TeachingAssignment> => {
+    if (!verifiedAdmin || !user || !isEmailVerified) {
+      throw new Error(
+        'Akses ditolak: Hanya Operator/Admin Sekolah yang dapat membuat atau mengubah penugasan guru.',
+      );
+    }
+
+    const existingList = Object.values(workspaceRef.current.teachingAssignments || {});
+    const previousAssignment = assignmentInput.id
+      ? workspaceRef.current.teachingAssignments?.[assignmentInput.id] || null
+      : null;
+
+    const conflict = validateTeachingAssignmentConflict(existingList, {
+      id: assignmentInput.id || '',
+      teacherUid: assignmentInput.teacherUid,
+      subjectId: assignmentInput.subjectId,
+      rombel: assignmentInput.rombel,
+      academicYear: assignmentInput.academicYear,
+      semester: assignmentInput.semester,
+      status: assignmentInput.status,
+      allowCoTeaching: assignmentInput.allowCoTeaching,
+    });
+    if (conflict.blocking) {
+      throw new Error(conflict.reason || 'Terjadi bentrok penugasan guru pada rombel dan periode ini.');
+    }
+
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    const actorName = currentMember?.displayName || user.displayName || user.email || 'Admin';
+    const subjectObj = workspaceRef.current.subjects.find((s) => s.id === assignmentInput.subjectId);
+    const subjectName = subjectObj?.name || assignmentInput.subjectId;
+
+    const { assignment, historyEntry } = await saveCloudTeachingAssignment(
+      targetSchoolId,
+      assignmentInput,
+      {
+        isAdmin: true,
+        actorName,
+        subjectName,
+        previousAssignment,
+        action: actionOverride,
+      },
+    );
+
+    const nextAssignmentsMap = {
+      ...(workspaceRef.current.teachingAssignments || {}),
+      [assignment.id]: assignment,
+    };
+
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        teachingAssignments: nextAssignmentsMap,
+        teachingAssignmentHistory: [historyEntry, ...(prev.teachingAssignmentHistory || [])].slice(
+          0,
+          300,
+        ),
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user.uid, verifiedAdmin);
+      return next;
+    });
+
+    await syncTeacherMemberFromAssignments(
+      targetSchoolId,
+      [assignment.teacherUid, previousAssignment?.teacherUid || ''],
+      nextAssignmentsMap,
+    );
+
+    return assignment;
+  };
+
+  const handleUpdateTeachingAssignmentStatus = async (
+    assignmentId: string,
+    nextStatus: TeachingAssignmentStatus,
+    endDate?: string,
+  ): Promise<void> => {
+    const existing = workspaceRef.current.teachingAssignments?.[assignmentId];
+    if (!existing) {
+      throw new Error('Data penugasan tidak ditemukan.');
+    }
+    const actionOverride: TeachingAssignmentHistoryAction =
+      nextStatus === 'ended'
+        ? 'ended'
+        : nextStatus === 'inactive'
+          ? 'deactivated'
+          : 'reactivated';
+    await handleSaveTeachingAssignment(
+      {
+        ...existing,
+        status: nextStatus,
+        endDate:
+          nextStatus === 'ended'
+            ? endDate || existing.endDate || new Date().toISOString().slice(0, 10)
+            : existing.endDate,
+      },
+      actionOverride,
+    );
+  };
+
+  const handleSaveLearningPlan = async (
+    assignmentId: string,
+    plan: AssignmentLearningPlan,
+  ): Promise<AssignmentLearningPlan> => {
+    if (!user || !isEmailVerified) {
+      throw new Error('Silakan masuk dengan akun terverifikasi terlebih dahulu.');
+    }
+    const assignment = workspaceRef.current.teachingAssignments?.[assignmentId] || null;
+    if (!canEditAssignmentLearningPlan(assignment, user.uid, verifiedAdmin)) {
+      throw new Error(
+        'Akses ditolak: Anda hanya dapat mengelola TP, KKTP, dan materi pada penugasan aktif milik Anda.',
+      );
+    }
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    const saved = await saveCloudLearningPlan(targetSchoolId, plan, assignment!, {
+      isAdmin: verifiedAdmin,
+      currentUserUid: user.uid,
+    });
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        learningPlans: {
+          ...(prev.learningPlans || {}),
+          [saved.id]: saved,
+        },
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user.uid, verifiedAdmin);
+      return next;
+    });
+    return saved;
   };
 
   const handleUpdateGrade = (updated: StudentSubjectGrade) => {
@@ -1049,7 +1291,7 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
         updated.rombel,
         workspace.subjects,
         verifiedAdmin,
-        isSignedIn ? currentMember : null,
+        isSignedIn ? effectiveTeacherMember : null,
         user?.uid,
       )
     ) {
@@ -1081,7 +1323,7 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     if (records.length === 0) return;
 
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    let effectiveMember: SchoolMemberRecord | null = isSignedIn ? currentMember : null;
+    let effectiveMember: SchoolMemberRecord | null = isSignedIn ? effectiveTeacherMember : null;
 
     if (user && isEmailVerified && targetSchoolId && !verifiedAdmin && !effectiveMember) {
       setIsSyncingCloud(true);
@@ -1750,6 +1992,91 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     });
   };
 
+  const handleSaveTimetable = async (
+    config: SchoolTimetableConfig,
+  ): Promise<SchoolTimetableConfig> => {
+    if (!verifiedAdmin) {
+      throw new Error(
+        'Akses ditolak: Hanya Operator/Admin Sekolah yang dapat menyimpan matriks penjadwalan.',
+      );
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    let saved: SchoolTimetableConfig = {
+      ...config,
+      updatedAt: new Date().toISOString(),
+      updatedBy: user?.uid,
+    };
+    if (user && isEmailVerified && targetSchoolId) {
+      saved = await saveCloudTimetable(targetSchoolId, config, { isAdmin: verifiedAdmin });
+    }
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        timetables: {
+          ...(prev.timetables || {}),
+          [saved.id]: saved,
+        },
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+      return next;
+    });
+    return saved;
+  };
+
+  const handleSyncTimetableToTeachingSchedules = async (
+    config: SchoolTimetableConfig,
+  ): Promise<number> => {
+    if (!verifiedAdmin) {
+      throw new Error(
+        'Akses ditolak: Hanya Operator/Admin Sekolah yang dapat menyinkronkan jadwal ke Absensi Mapel.',
+      );
+    }
+    const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const blocks = convertTimetableToTeachingSchedules({
+      config,
+      rombels: schoolRombels,
+    });
+
+    const nextSchedulesMap: Record<string, TeachingSchedule> = {
+      ...workspace.schedules,
+    };
+
+    for (const [id, existing] of Object.entries(workspace.schedules)) {
+      if (
+        existing.academicYear.trim() === config.academicYear.trim() &&
+        existing.semester === config.semester &&
+        existing.notes === 'Disinkronkan dari Matriks Penjadwalan Sekolah'
+      ) {
+        if (user && isEmailVerified && targetSchoolId) {
+          await deleteCloudSchedule(targetSchoolId, id);
+        }
+        delete nextSchedulesMap[id];
+      }
+    }
+
+    let createdCount = 0;
+    for (const block of blocks) {
+      if (user && isEmailVerified && targetSchoolId) {
+        const saved = await saveCloudSchedule(targetSchoolId, block);
+        nextSchedulesMap[saved.id] = saved;
+      } else {
+        const localId = `tt_${block.semester}_${block.rombel}_${block.subjectId}_${block.dayOfWeek}_${block.startTime.replace(':', '')}`;
+        nextSchedulesMap[localId] = { ...block, id: localId };
+      }
+      createdCount++;
+    }
+
+    setWorkspace((prev) => {
+      const next: RaporWorkspaceState = {
+        ...prev,
+        schedules: nextSchedulesMap,
+      };
+      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+      return next;
+    });
+    return createdCount;
+  };
+
   const handleSaveSubjectAttendanceSession = async (
     session: Omit<SubjectAttendanceSession, 'dayOfWeek'> & {
       dayOfWeek?: SubjectAttendanceSession['dayOfWeek'];
@@ -2171,6 +2498,9 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     handleRemoveAdminUser,
     handleChangeRombel,
     handleSaveSubjects,
+    handleSaveTeachingAssignment,
+    handleUpdateTeachingAssignmentStatus,
+    handleSaveLearningPlan,
     handleUpdateGrade,
     handleSaveGradesBatch,
     handleUpdateNote,
@@ -2189,6 +2519,8 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     handleDeleteAttendanceSession,
     handleSaveSchedule,
     handleDeleteSchedule,
+    handleSaveTimetable,
+    handleSyncTimetableToTeachingSchedules,
     handleSaveSubjectAttendanceSession,
     handleSetSubjectAttendanceLock,
     handleDeleteSubjectAttendanceSession,

@@ -1185,7 +1185,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               className={BTN_SECONDARY}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Atur Mapel</span>
+              <span>{isAdmin ? 'Katalog Mapel' : 'Mata Pelajaran Saya'}</span>
             </button>
             {resolvedActiveSubject && (
               <>
@@ -1365,7 +1365,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     value={resolvedActiveSubject?.id || ''}
                     onChange={(e) => onChangeSubject(e.target.value)}
                     disabled={availableSubjects.length === 0}
-                    className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
+                    className="appearance-none w-full h-10 pl-3 pr-9 text-sm font-medium bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 truncate hover:border-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/20 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                   >
                     {availableSubjects.length === 0 ? (
                       <option value="">
@@ -1401,7 +1401,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                  {isAdmin ? 'Atur Mapel' : 'Buat / Atur Mapel Saya'}
+                  {isAdmin ? 'Atur Mapel' : 'Mata Pelajaran Saya'}
                 </button>
               </div>
             </div>
@@ -1417,7 +1417,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 id="select-semester"
                 value={selectedSemester}
                 onChange={(e) => onChangeSemester(e.target.value as Semester)}
-                className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="w-full h-10 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700"
               >
                 <option value="1">Semester 1</option>
                 <option value="2">Semester 2</option>
@@ -1552,7 +1552,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari nama murid atau NIS..."
             aria-label="Cari nama murid atau NIS"
-            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-700"
           />
         </div>
 
@@ -1570,7 +1570,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             type="button"
             onClick={handleExportXlsx}
             disabled={!activeSubject}
-            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
             Unduh XLSX
@@ -1666,10 +1666,10 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
               {!isAdmin && isSignedIn
-                ? `Akun Anda sudah otomatis masuk ke sekolah ini (${students.length} siswa tersinkron). Anda dapat membuat mata pelajaran tanggung jawab Anda sendiri atau menunggu Admin menugaskannya di Panel Admin.`
+                ? `Akun Anda sudah terhubung ke sekolah ini (${students.length} siswa tersinkron). Hubungi Operator/Admin Sekolah untuk menugaskan mata pelajaran dan rombel Anda.`
                 : selectedRombel && availableSubjects.length === 0
-                  ? `Nilai hanya dapat diisi untuk kelas yang sudah memiliki mata pelajaran aktif. Tambahkan Rombel ${selectedRombel} pada pengaturan mapel terlebih dahulu.`
-                  : 'Guru hanya dapat mengisi nilai pada mapel dan kelas yang ditugaskan. Atur daftar mata pelajaran untuk mulai mengisi nilai.'}
+                  ? `Nilai hanya dapat diisi untuk kelas yang sudah memiliki mata pelajaran aktif. Tambahkan Rombel ${selectedRombel} pada katalog master mapel terlebih dahulu.`
+                  : 'Guru hanya dapat mengisi nilai pada mata pelajaran dan rombel yang secara resmi ditugaskan oleh Operator/Admin.'}
             </p>
             <div className="pt-1 flex justify-center">
               <button
@@ -1678,7 +1678,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 min-h-[42px] sm:min-h-[40px] py-2 text-xs font-medium text-white bg-sky-800 rounded-lg hover:bg-sky-900"
               >
                 <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-                {isAdmin ? 'Atur Mapel & Kelas' : 'Buat / Atur Mapel Saya'}
+                {isAdmin ? 'Katalog Mapel & Penugasan' : 'Lihat Mata Pelajaran Saya'}
               </button>
             </div>
           </div>

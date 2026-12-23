@@ -386,7 +386,7 @@ const FAQS: StaticFaq[] = [
       'simpan pengaturan mapel',
     ],
     reply:
-      'Untuk membuat atau mengatur mata pelajaran:\n\n1. Buka **Atur Mapel**. Guru dapat memilih **Buat / Atur Mapel Saya** jika tombol tersebut tersedia.\n2. Pilih mapel dari daftar atau tekan **Tambah Mapel**.\n3. Lengkapi **Nama Mata Pelajaran**, **Kode Singkat**, dan nama guru.\n4. Pilih kelas/rombel yang diajar.\n5. Atur jumlah TP (1–10), KKTP untuk setiap TP (1–8), dan SLM (0–8) pada pengaturan tingkat kelas.\n6. Tekan **Simpan Pengaturan Mapel** atau **Simpan Perubahan**, lalu konfirmasi.\n\nJika mapel harus digunakan oleh guru lain, Admin juga perlu menetapkan mapel dan kelas itu di **Kelola Guru**.',
+      'Pengelolaan master mata pelajaran bersifat terpusat oleh Operator/Admin:\n\n1. Buka **Katalog Mapel & Penugasan**, pilih mapel dari daftar atau tekan **Tambah Mapel** pada tab **Master Mata Pelajaran**.\n2. Lengkapi **Nama Mata Pelajaran**, **Kode Singkat**, kelompok, kurikulum, referensi CP, dan kelas/rombel.\n3. Atur jumlah TP (1–10), KKTP (1–8), dan SLM (0–8), lalu tekan **Simpan** dan konfirmasi.\n4. Tetapkan guru pengampu pada tab **Penugasan Guru & Riwayat** atau melalui menu **Kelola Guru**.\n\nGuru biasa tidak dapat membuat atau mengubah master mata pelajaran, tetapi dapat mengelola TP, KKTP, dan materi pada menu **Mata Pelajaran Saya** sesuai tugas resmi dari Admin.',
     actions: ['subjects', 'teachers'],
     followUps: [
       'Bagaimana cara memilih semua rombel?',

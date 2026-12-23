@@ -409,7 +409,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               value={selectedRombel}
               onChange={(e) => onChangeRombel(e.target.value as RombelId)}
               disabled={assignedRombels.length === 0}
-              className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700 disabled:bg-slate-50 disabled:text-slate-500"
+              className="w-full h-10 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700 disabled:bg-slate-50 disabled:text-slate-500"
             >
               {assignedRombels.length === 0 ? (
                 <option value="">Belum ada rombel</option>
@@ -433,7 +433,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               id="rapor-semester"
               value={selectedSemester}
               onChange={(e) => onChangeSemester(e.target.value as Semester)}
-              className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700"
+              className="w-full h-10 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-700"
             >
               <option value="1">Semester 1</option>
               <option value="2">Semester 2</option>
@@ -452,7 +452,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari siswa di rombel ini..."
             aria-label="Cari siswa di rombel"
-            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
           />
         </div>
 
@@ -519,7 +519,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               type="button"
               onClick={handlePrint}
               disabled={!activeStudent}
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 text-center"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 text-center"
             >
               <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="truncate">Cetak / Print</span>
@@ -538,7 +538,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               type="button"
               onClick={handleDownloadClassPdf}
               disabled={classStudents.length === 0}
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 text-center"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 min-h-[40px] py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 text-center"
             >
               <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="truncate">PDF Kelas {selectedRombel}</span>
@@ -588,7 +588,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setNoteError(null);
                     setNoteDraft({ ...activeNote, ekstrakurikuler: e.target.value });
                   }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
               <div>
@@ -606,7 +606,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setNoteError(null);
                     setNoteDraft({ ...activeNote, predikatEkskul: e.target.value });
                   }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 >
                   <option value="">Belum dipilih</option>
                   <option value="Sangat Baik">Sangat Baik</option>
@@ -632,7 +632,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                   setNoteError(null);
                   setNoteDraft({ ...activeNote, catatanWali: e.target.value });
                 }}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               />
             </div>
             {noteError && (
@@ -714,7 +714,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setSignatureStatus(null);
                     setSchoolDraft({ ...schoolDraft, headmasterName: e.target.value });
                   }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
               <div>
@@ -731,7 +731,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setSignatureStatus(null);
                     setSchoolDraft({ ...schoolDraft, headmasterNip: e.target.value });
                   }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
             </div>
@@ -751,7 +751,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                     setSignatureStatus(null);
                     setSchoolDraft({ ...schoolDraft, reportDate: e.target.value });
                   }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
               <div>
@@ -790,7 +790,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                       setHomeroomTeacherInSchool(schoolDraft, selectedRombel, e.target.value),
                     );
                   }}
-                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 sm:h-9 px-3 text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
                 {canEditSignature && onOpenClasses && (
                   <p className="mt-1.5 text-[11px] text-slate-500">

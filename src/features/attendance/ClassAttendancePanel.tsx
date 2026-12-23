@@ -859,7 +859,7 @@ export const ClassAttendancePanel: React.FC<ClassAttendancePanelProps> = ({
               data-testid="attendance-semester-select"
               value={semester}
               onChange={(e) => onChangeSemester(e.target.value === '2' ? '2' : '1')}
-              className="sm:col-span-4 lg:w-auto w-full h-10 lg:h-9 px-3 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+              className="sm:col-span-4 lg:w-auto w-full h-10 lg:h-9 px-3 text-xs sm:text-sm bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
             >
               <option value="1">Semester 1</option>
               <option value="2">Semester 2</option>
@@ -874,7 +874,7 @@ export const ClassAttendancePanel: React.FC<ClassAttendancePanelProps> = ({
             onClick={handleDownloadCsv}
             className={`${
               onApplyAttendanceToGrades && classSessions.length > 0 ? 'col-span-1' : 'col-span-2'
-            } lg:w-auto inline-flex items-center justify-center gap-1.5 h-10 lg:h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap`}
+            } lg:w-auto inline-flex items-center justify-center gap-1.5 h-10 lg:h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap`}
           >
             <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Unduh CSV</span>
@@ -983,7 +983,7 @@ export const ClassAttendancePanel: React.FC<ClassAttendancePanelProps> = ({
                 title="Pilih tanggal untuk membuka minggu tersebut"
                 className={`${
                   !isViewingCurrentWeek ? 'col-span-1' : 'col-span-2'
-                } sm:w-[152px] xl:w-auto h-10 xl:h-9 px-3 xl:px-2.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700`}
+                } sm:w-[152px] xl:w-auto h-10 xl:h-9 px-3 xl:px-2.5 text-xs font-mono tabular-nums bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700`}
               />
             </div>
 
@@ -1000,7 +1000,7 @@ export const ClassAttendancePanel: React.FC<ClassAttendancePanelProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari nama / NIS..."
-                  className="w-full h-10 xl:h-9 pl-9 xl:pl-8 pr-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                  className="w-full h-10 xl:h-9 pl-9 xl:pl-8 pr-2.5 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                 />
               </div>
 
@@ -1524,7 +1524,7 @@ export const ClassAttendancePanel: React.FC<ClassAttendancePanelProps> = ({
                     onClick={handleResetDraft}
                     className={`${
                       activeSavedSession ? 'col-span-1' : 'col-span-2'
-                    } sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap`}
+                    } sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap`}
                   >
                     <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>Reset Draf</span>
@@ -1579,7 +1579,7 @@ export const ClassAttendancePanel: React.FC<ClassAttendancePanelProps> = ({
                     type="month"
                     value={recapMonthFilter}
                     onChange={(e) => setRecapMonthFilter(e.target.value)}
-                    className="h-8 px-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    className="h-8 px-2 text-xs font-mono bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                   />
                   {recapMonthFilter && (
                     <button

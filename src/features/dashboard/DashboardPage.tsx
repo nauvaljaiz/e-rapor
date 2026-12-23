@@ -5,6 +5,7 @@ import {
   BarChart3,
   BookOpen,
   CalendarCheck2,
+  CalendarDays,
   ClipboardList,
   Database,
   FileText,
@@ -190,11 +191,25 @@ export const DashboardPage: React.FC = () => {
         icon: BarChart3,
       },
       {
-        title: 'Katalog Mapel & Jadwal',
-        description: 'Konfigurasi mata pelajaran, TP/KKTP/SLM, KKM, dan rombel ajar.',
+        title: verifiedAdmin ? 'Katalog Mapel & Penugasan' : 'Mata Pelajaran Saya',
+        description: verifiedAdmin
+          ? 'Kelola master mata pelajaran, referensi CP, dan penugasan guru per rombel.'
+          : 'Lihat mata pelajaran yang ditugaskan serta kelola TP, KKTP, materi, dan jadwal.',
         path: '/akademik/mata-pelajaran',
         icon: BookOpen,
         badge: `${visibleSubjects.length} mapel`,
+      },
+      {
+        title: verifiedAdmin ? 'Penjadwalan Guru' : 'Jadwal Mengajar Saya',
+        description: verifiedAdmin
+          ? 'Susun matriks jadwal pelajaran sekolah, pembagian jam guru, deteksi bentrok, dan cetak jadwal.'
+          : 'Lihat jadwal mengajar mingguan per hari, cetak jadwal pribadi, dan pantau kelas binaan.',
+        path: '/akademik/jadwal',
+        icon: CalendarDays,
+        badge:
+          metrics.activeSchedules.length > 0
+            ? `${metrics.activeSchedules.length} sesi`
+            : undefined,
       },
     ];
 
@@ -255,6 +270,7 @@ export const DashboardPage: React.FC = () => {
     return items;
   }, [
     metrics.completionPct,
+    metrics.activeSchedules.length,
     visibleSubjects.length,
     userAccessProfile.canOpenClasses,
     userAccessProfile.homeroomRombels,
@@ -468,15 +484,15 @@ export const DashboardPage: React.FC = () => {
             visibleSubjects.length === 0 &&
             !userAccessProfile.isHomeroomTeacher && (
               <div className="p-3.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900">
-                Akun guru Anda belum ditugaskan pada mata pelajaran atau rombel tertentu. Anda dapat membuat mata pelajaran baru di{' '}
+                Akun guru Anda belum mendapat penugasan mata pelajaran atau rombel dari Operator/Admin Sekolah. Hubungi Operator/Admin untuk penetapan penugasan resmi, lalu pantau statusnya di{' '}
                 <button
                   type="button"
                   onClick={() => navigate('/akademik/mata-pelajaran')}
                   className="font-semibold underline underline-offset-2 cursor-pointer"
                 >
-                  Katalog Mapel & Jadwal
-                </button>{' '}
-                atau menghubungi Admin Sekolah untuk penetapan penugasan.
+                  Mata Pelajaran Saya
+                </button>
+                .
               </div>
             )}
         </AnimatedSection>

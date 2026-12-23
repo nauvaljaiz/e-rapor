@@ -189,8 +189,14 @@ export const NAVIGATION_TREE: NavModuleItem[] = [
       },
       {
         id: 'ac-subjects',
-        label: 'Katalog Mapel & Jadwal',
+        label: 'Katalog Mapel & Penugasan',
         path: '/akademik/mata-pelajaran',
+        permission: 'authenticated',
+      },
+      {
+        id: 'ac-scheduling',
+        label: 'Penjadwalan Guru',
+        path: '/akademik/jadwal',
         permission: 'authenticated',
       },
       {
@@ -254,9 +260,23 @@ export function getNavigationForUser(profile: UserAccessProfile): NavModuleItem[
   for (const item of NAVIGATION_TREE) {
     if (!canAccessRoutePermission(item.permission, profile)) continue;
     if (item.children) {
-      const visibleChildren = item.children.filter((c) =>
-        canAccessRoutePermission(c.permission, profile),
-      );
+      const visibleChildren = item.children
+        .filter((c) => canAccessRoutePermission(c.permission, profile))
+        .map((c) => {
+          if (c.id === 'ac-subjects') {
+            return {
+              ...c,
+              label: profile.isAdmin ? 'Katalog Mapel & Penugasan' : 'Mata Pelajaran Saya',
+            };
+          }
+          if (c.id === 'ac-scheduling') {
+            return {
+              ...c,
+              label: profile.isAdmin ? 'Penjadwalan Guru' : 'Jadwal Mengajar',
+            };
+          }
+          return c;
+        });
       if (visibleChildren.length === 0) continue;
       result.push({
         ...item,

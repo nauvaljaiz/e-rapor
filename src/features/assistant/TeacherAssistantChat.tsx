@@ -4,6 +4,8 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpenCheck,
+  ChevronDown,
+  ChevronUp,
   History,
   ListTodo,
   Maximize2,
@@ -150,6 +152,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
   );
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
   const [guideWarning, setGuideWarning] = useState<string | null>(null);
+  const [guideExpanded, setGuideExpanded] = useState(false);
 
   const [inputValue, setInputValue] = useState('');
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -243,10 +246,13 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
   useEffect(() => {
     if (isOpen && mainMode === 'chat' && messagesContainerRef.current) {
       const container = messagesContainerRef.current;
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: 'smooth',
+      const frame = window.requestAnimationFrame(() => {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: 'smooth',
+        });
       });
+      return () => window.cancelAnimationFrame(frame);
     }
   }, [activeConversation.messages.length, isOpen, mainMode]);
 
@@ -809,12 +815,12 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
               transition={{ duration: 0.2, ease: EASE_SMOOTH }}
               className={
                 compactMode
-                  ? 'fixed inset-2.5 sm:inset-auto sm:bottom-6 sm:right-6 z-50 sm:w-[420px] sm:max-w-[calc(100vw-2.5rem)] sm:h-[min(640px,calc(100vh-3rem))] bg-white border border-slate-200 rounded-2xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] flex flex-col overflow-hidden'
-                  : 'fixed inset-2 sm:inset-4 lg:inset-6 z-50 lg:max-w-[960px] lg:max-h-[760px] lg:m-auto bg-white border border-slate-200 rounded-2xl shadow-[0_28px_70px_-16px_rgba(15,23,42,0.26)] flex flex-col overflow-hidden'
+                  ? 'fixed inset-2.5 sm:inset-auto sm:bottom-6 sm:right-6 z-50 sm:w-[440px] sm:max-w-[calc(100vw-2.5rem)] sm:h-[min(680px,calc(100vh-3rem))] bg-white border border-slate-200/80 rounded-2xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] flex flex-col overflow-hidden'
+                  : 'fixed inset-2 sm:inset-4 lg:inset-6 z-50 lg:max-w-[960px] lg:max-h-[760px] lg:m-auto bg-white border border-slate-200/80 rounded-2xl shadow-[0_28px_70px_-16px_rgba(15,23,42,0.26)] flex flex-col overflow-hidden'
               }
             >
-              {/* Unified Top Header */}
-              <header className="px-3.5 sm:px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              {/* Unified Top Header (div to avoid duplicate top-level banner landmark) */}
+              <div className="px-3.5 sm:px-4 py-2.5 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2.5 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200/80 text-sky-900 flex items-center justify-center shrink-0">
                     <BookOpenCheck className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
@@ -833,7 +839,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -847,7 +853,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     title={`To-Do (${openTodosCount} aktif)`}
                     className={`hidden sm:inline-flex items-center justify-center gap-1.5 h-9 relative ${
                       compactMode ? 'w-9 px-0' : 'px-3'
-                    } rounded-xl border text-xs font-semibold transition-colors ${
+                    } rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                       mainMode === 'todo'
                         ? 'bg-sky-900 text-white border-sky-900'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -867,7 +873,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     onClick={() => setCompactMode((prev) => !prev)}
                     aria-label={compactMode ? 'Perluas tampilan asisten' : 'Ringkas ukuran panel'}
                     title={compactMode ? 'Perluas Tampilan' : 'Tampilan Ringkas'}
-                    className="hidden lg:inline-flex w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 items-center justify-center transition-colors"
+                    className="hidden lg:inline-flex w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 items-center justify-center transition-colors cursor-pointer"
                   >
                     {compactMode ? (
                       <Maximize2 className="w-4 h-4" aria-hidden="true" />
@@ -887,7 +893,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     }
                     data-testid="assistant-font-toggle"
                     title={largeText ? 'Ukuran huruf normal' : 'Perbesar huruf'}
-                    className={`w-9 h-9 rounded-xl border font-display text-xs font-bold inline-flex items-center justify-center transition-colors ${
+                    className={`w-10 h-10 sm:w-9 sm:h-9 rounded-xl border font-display text-xs font-bold inline-flex items-center justify-center transition-colors cursor-pointer ${
                       largeText
                         ? 'bg-sky-900 text-white border-sky-900'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -902,7 +908,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     aria-label="Mulai percakapan baru"
                     title="Percakapan baru"
                     data-testid="assistant-reset-button"
-                    className="w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 inline-flex items-center justify-center transition-colors"
+                    className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <RotateCcw className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -913,23 +919,46 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                     aria-label="Tutup asisten"
                     title="Tutup"
                     data-testid="assistant-close-button"
-                    className="w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 inline-flex items-center justify-center transition-colors"
+                    className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
-              </header>
+              </div>
 
-              {/* Mobile / Compact Pane Switcher */}
+              {/* Mobile / Compact Pane Switcher (includes To-Do so mobile users can always access saved tasks) */}
               <div
                 className={`${
                   compactMode ? 'grid' : 'grid lg:hidden'
-                } grid-cols-2 border-b border-slate-200 bg-slate-50 text-xs shrink-0`}
+                } grid-cols-3 border-b border-slate-200/80 bg-slate-50 text-xs shrink-0`}
               >
                 <button
                   type="button"
+                  onClick={() => {
+                    setMobilePane('chat');
+                    setMainMode('chat');
+                  }}
+                  className={`relative min-h-[40px] py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    mobilePane === 'chat' && mainMode === 'chat'
+                      ? 'text-sky-950 bg-white font-semibold'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <MessageCircleQuestion className="w-3.5 h-3.5 relative z-10" aria-hidden="true" />
+                  <span className="relative z-10">Asisten</span>
+                  {mobilePane === 'chat' && mainMode === 'chat' && (
+                    <motion.span
+                      layoutId="assistant-mobile-pane-indicator"
+                      transition={TAB_INDICATOR_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-sky-800"
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setMobilePane('history')}
-                  className={`relative py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`relative min-h-[40px] py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                     mobilePane === 'history'
                       ? 'text-sky-950 bg-white font-semibold'
                       : 'text-slate-600'
@@ -950,17 +979,19 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                   type="button"
                   onClick={() => {
                     setMobilePane('chat');
-                    setMainMode('chat');
+                    setMainMode('todo');
                   }}
-                  className={`relative py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                    mobilePane === 'chat'
+                  className={`relative min-h-[40px] py-2 px-2 font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    mobilePane === 'chat' && mainMode === 'todo'
                       ? 'text-sky-950 bg-white font-semibold'
                       : 'text-slate-600'
                   }`}
                 >
-                  <MessageCircleQuestion className="w-3.5 h-3.5 relative z-10" aria-hidden="true" />
-                  <span className="relative z-10">Asisten</span>
-                  {mobilePane === 'chat' && (
+                  <ListTodo className="w-3.5 h-3.5 relative z-10" aria-hidden="true" />
+                  <span className="relative z-10">
+                    To-Do{openTodosCount > 0 ? ` (${openTodosCount})` : ''}
+                  </span>
+                  {mobilePane === 'chat' && mainMode === 'todo' && (
                     <motion.span
                       layoutId="assistant-mobile-pane-indicator"
                       transition={TAB_INDICATOR_SPRING}
@@ -1109,15 +1140,58 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                         />
                       )}
 
-                      {/* Pinned Active / Paused Guide Interactive Card */}
+                      {/* Collapsible Active Guide Summary Strip (prevents clipping & preserves chat space) */}
                       {activeGuideDef &&
                         activeConversation.activeGuide &&
                         activeConversation.activeGuide.status !== 'cancelled' && (
-                          <div
-                            className={`px-3.5 sm:px-4 pt-2.5 pb-2 bg-slate-50/95 border-b border-slate-200/80 shrink-0 ${
-                              compactMode ? 'max-h-[54%] overflow-y-auto' : ''
-                            }`}
-                          >
+                          <div className="px-3.5 sm:px-4 py-2 bg-sky-50/80 border-b border-sky-200/80 shrink-0 flex items-center justify-between gap-2">
+                            <div className="min-w-0 flex items-center gap-2 text-xs">
+                              <span className="px-1.5 py-0.5 rounded bg-sky-900 text-white text-[10px] font-semibold tabular-nums shrink-0">
+                                Langkah {Math.min(activeConversation.activeGuide.currentStepIndex + 1, activeGuideDef.steps.length)}/{activeGuideDef.steps.length}
+                              </span>
+                              <span className="font-semibold text-sky-950 truncate">
+                                {activeGuideDef.title}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setGuideExpanded((prev) => {
+                                  const next = !prev;
+                                  if (next) {
+                                    window.requestAnimationFrame(() => {
+                                      messagesContainerRef.current?.scrollTo({
+                                        top: 0,
+                                        behavior: 'smooth',
+                                      });
+                                    });
+                                  }
+                                  return next;
+                                });
+                              }}
+                              aria-expanded={guideExpanded}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-semibold text-sky-900 hover:bg-sky-50 shrink-0 cursor-pointer"
+                            >
+                              <span>{guideExpanded ? 'Ringkas' : 'Detail Panduan'}</span>
+                              {guideExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                      {/* Scrollable Chat Messages & Expandable Guide Area */}
+                      <div
+                        ref={messagesContainerRef}
+                        aria-live="polite"
+                        className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-3.5 min-h-0"
+                      >
+                        {guideExpanded &&
+                          activeGuideDef &&
+                          activeConversation.activeGuide &&
+                          activeConversation.activeGuide.status !== 'cancelled' && (
                             <GuideStepPanel
                               guide={activeGuideDef}
                               session={activeConversation.activeGuide}
@@ -1137,15 +1211,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                               }
                               onNavigateTab={handleActionNavigate}
                             />
-                          </div>
-                        )}
-
-                      {/* Scrollable Chat Messages Area */}
-                      <div
-                        ref={messagesContainerRef}
-                        aria-live="polite"
-                        className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-3.5 min-h-0"
-                      >
+                          )}
 
                         {/* Message History */}
                         {activeConversation.messages.map((msg, idx) => {
@@ -1315,6 +1381,7 @@ export const TeacherAssistantChat: React.FC<TeacherAssistantChatProps> = ({
                           <textarea
                             ref={textareaRef}
                             id="assistant-chat-input"
+                            name="assistantChatInput"
                             rows={largeText ? 2 : 1}
                             value={inputValue}
                             onChange={(e) => setInputValue(e.target.value)}

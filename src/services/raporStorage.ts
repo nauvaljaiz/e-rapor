@@ -17,6 +17,7 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AdminUserRecord,
+  AssignmentLearningPlan,
   AttendanceAuditActorRole,
   AttendanceAuditLog,
   ClassAttendanceSession,
@@ -28,6 +29,7 @@ import type {
   SchoolInviteRecord,
   SchoolMemberRecord,
   SchoolProfile,
+  SchoolTimetableConfig,
   SchoolWorkspaceSummary,
   Semester,
   Student,
@@ -36,10 +38,18 @@ import type {
   SubjectAttendanceSession,
   SubjectAttendanceSessionStatus,
   SubjectGradeConfig,
+  SubjectGroup,
   SubjectInfo,
   SummativeScores,
+  TeachingAssignment,
+  TeachingAssignmentHistoryAction,
+  TeachingAssignmentHistoryEntry,
   TeachingSchedule,
 } from '../types/rapor';
+import {
+  buildTeachingAssignmentId,
+  canEditAssignmentLearningPlan,
+} from '../utils/teachingAssignments';
 import {
   buildAttendanceSessionId,
   isValidAttendanceDate,
@@ -161,6 +171,10 @@ export interface RaporWorkspaceState {
   schedules: Record<string, TeachingSchedule>;
   subjectAttendanceSessions: Record<string, SubjectAttendanceSession>;
   attendanceAuditLogs: AttendanceAuditLog[];
+  teachingAssignments: Record<string, TeachingAssignment>;
+  teachingAssignmentHistory: TeachingAssignmentHistoryEntry[];
+  learningPlans: Record<string, AssignmentLearningPlan>;
+  timetables: Record<string, SchoolTimetableConfig>;
   config: GradingConfig;
   school: SchoolProfile;
 }
@@ -266,11 +280,51 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
       ? raw.authorId.trim().slice(0, 128)
       : undefined;
 
+  const VALID_SUBJECT_GROUPS: SubjectGroup[] = [
+    'Wajib',
+    'Pilihan',
+    'Muatan Lokal',
+    'P5',
+    'Ekstrakurikuler',
+  ];
+  const group = VALID_SUBJECT_GROUPS.includes(raw.group as SubjectGroup)
+    ? (raw.group as SubjectGroup)
+    : undefined;
+  const curriculum =
+    typeof raw.curriculum === 'string' && raw.curriculum.trim()
+      ? raw.curriculum.trim().slice(0, 80)
+      : undefined;
+  const jpPerWeek =
+    typeof raw.jpPerWeek === 'number' && Number.isFinite(raw.jpPerWeek)
+      ? Math.max(1, Math.min(20, Math.round(raw.jpPerWeek)))
+      : undefined;
+  const isActive = typeof raw.isActive === 'boolean' ? raw.isActive : true;
+  const description =
+    typeof raw.description === 'string' && raw.description.trim()
+      ? raw.description.trim().slice(0, 600)
+      : undefined;
+  const officialReferenceCode =
+    typeof raw.officialReferenceCode === 'string' && raw.officialReferenceCode.trim()
+      ? raw.officialReferenceCode.trim().slice(0, 40)
+      : undefined;
+  const cpReference =
+    typeof raw.cpReference === 'string' && raw.cpReference.trim()
+      ? raw.cpReference.trim().slice(0, 1500)
+      : undefined;
+
   return {
     id: cleanId,
     code,
     name,
     shortName,
+    ...(group ? { group } : {}),
+    jenjang: 'SD',
+    ...(curriculum ? { curriculum } : {}),
+    ...(jpPerWeek !== undefined ? { jpPerWeek } : {}),
+    isActive,
+    ...(description ? { description } : {}),
+    ...(officialReferenceCode ? { officialReferenceCode } : {}),
+    ...(cpReference ? { cpReference } : {}),
     teacherName,
     ...(authorId ? { authorId } : {}),
     kkm: clampSubjectKkm(raw.kkm, 70),
@@ -296,6 +350,10 @@ export function createDefaultWorkspaceState(): RaporWorkspaceState {
     schedules: {},
     subjectAttendanceSessions: {},
     attendanceAuditLogs: [],
+    teachingAssignments: {},
+    teachingAssignmentHistory: [],
+    learningPlans: {},
+    timetables: {},
     config: { ...DEFAULT_GRADING_CONFIG },
     school: {
       ...DEFAULT_SCHOOL_PROFILE,
@@ -422,6 +480,21 @@ export function loadLocalWorkspace(): RaporWorkspaceState {
             .filter((l): l is AttendanceAuditLog => l !== null)
             .slice(0, 200)
         : [],
+      teachingAssignments:
+        parsed.teachingAssignments && typeof parsed.teachingAssignments === 'object'
+          ? (parsed.teachingAssignments as Record<string, TeachingAssignment>)
+          : {},
+      teachingAssignmentHistory: Array.isArray(parsed.teachingAssignmentHistory)
+        ? (parsed.teachingAssignmentHistory as TeachingAssignmentHistoryEntry[]).slice(0, 200)
+        : [],
+      learningPlans:
+        parsed.learningPlans && typeof parsed.learningPlans === 'object'
+          ? (parsed.learningPlans as Record<string, AssignmentLearningPlan>)
+          : {},
+      timetables:
+        parsed.timetables && typeof parsed.timetables === 'object'
+          ? (parsed.timetables as Record<string, SchoolTimetableConfig>)
+          : {},
       config: mergedConfig,
       school: parsed.school
         ? syncHomeroomTeachersAndClassProfiles({
@@ -838,6 +911,10 @@ export async function loadCloudOverrides(
   schedules: Record<string, TeachingSchedule>;
   subjectAttendanceSessions: Record<string, SubjectAttendanceSession>;
   classSettingsOverrides: Record<RombelId, Partial<ClassProfile>>;
+  teachingAssignments: Record<string, TeachingAssignment>;
+  teachingAssignmentHistory: TeachingAssignmentHistoryEntry[];
+  learningPlans: Record<string, AssignmentLearningPlan>;
+  timetables: Record<string, SchoolTimetableConfig>;
 }> {
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const subjectsPath = `schools/${schoolId}/subjects`;
@@ -848,6 +925,10 @@ export async function loadCloudOverrides(
   const schedulesPath = `schools/${schoolId}/schedules`;
   const subjectAttendancePath = `schools/${schoolId}/subjectAttendanceSessions`;
   const classSettingsPath = `schools/${schoolId}/classSettings`;
+  const assignmentsPath = `schools/${schoolId}/teachingAssignments`;
+  const assignmentHistoryPath = `schools/${schoolId}/teachingAssignmentHistory`;
+  const learningPlansPath = `schools/${schoolId}/learningPlans`;
+  const timetablesPath = `schools/${schoolId}/timetables`;
 
   const subjectRows: Array<{ sortOrder: number; subject: SubjectInfo }> = [];
   const students: Student[] = [];
@@ -857,6 +938,10 @@ export async function loadCloudOverrides(
   const schedules: Record<string, TeachingSchedule> = {};
   const subjectAttendanceSessions: Record<string, SubjectAttendanceSession> = {};
   const classSettingsOverrides: Record<RombelId, Partial<ClassProfile>> = {};
+  const teachingAssignments: Record<string, TeachingAssignment> = {};
+  const teachingAssignmentHistory: TeachingAssignmentHistoryEntry[] = [];
+  const learningPlans: Record<string, AssignmentLearningPlan> = {};
+  const timetables: Record<string, SchoolTimetableConfig> = {};
 
   try {
     const subSnap = await getDocs(query(collection(db, subjectsPath), limit(100)));
@@ -891,6 +976,24 @@ export async function loadCloudOverrides(
           code: String(d.code || docSnap.id.toUpperCase()).slice(0, 16),
           name: String(d.name || docSnap.id).slice(0, 100),
           shortName: String(d.shortName || d.name || docSnap.id).slice(0, 40),
+          ...(typeof d.group === 'string' ? { group: d.group as SubjectGroup } : {}),
+          jenjang: 'SD',
+          ...(typeof d.curriculum === 'string' && d.curriculum.trim()
+            ? { curriculum: d.curriculum.trim().slice(0, 80) }
+            : {}),
+          ...(typeof d.jpPerWeek === 'number' && Number.isFinite(d.jpPerWeek)
+            ? { jpPerWeek: Math.max(1, Math.min(20, Math.round(d.jpPerWeek))) }
+            : {}),
+          isActive: typeof d.isActive === 'boolean' ? d.isActive : true,
+          ...(typeof d.description === 'string' && d.description.trim()
+            ? { description: d.description.trim().slice(0, 600) }
+            : {}),
+          ...(typeof d.officialReferenceCode === 'string' && d.officialReferenceCode.trim()
+            ? { officialReferenceCode: d.officialReferenceCode.trim().slice(0, 40) }
+            : {}),
+          ...(typeof d.cpReference === 'string' && d.cpReference.trim()
+            ? { cpReference: d.cpReference.trim().slice(0, 1500) }
+            : {}),
             teacherName:
               typeof d.teacherName === 'string'
                 ? d.teacherName.trim().slice(0, 100)
@@ -1252,6 +1355,170 @@ export async function loadCloudOverrides(
     console.warn('Pengaturan kelas tambahan dilewati:', error);
   }
 
+  // Teaching Assignments (Admin loads all; teacher loads own only)
+  try {
+    const asgQuery = options?.isAdmin
+      ? query(collection(db, assignmentsPath), limit(500))
+      : authorUid
+        ? query(collection(db, assignmentsPath), where('teacherUid', '==', authorUid), limit(200))
+        : null;
+    if (asgQuery) {
+      const asgSnap = await getDocs(asgQuery);
+      asgSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (!d.teacherUid || !d.subjectId || !isValidRombelId(d.rombel)) return;
+        teachingAssignments[docSnap.id] = {
+          id: docSnap.id,
+          teacherUid: String(d.teacherUid),
+          teacherName: String(d.teacherName || ''),
+          subjectId: String(d.subjectId),
+          rombel: d.rombel,
+          curriculum: String(d.curriculum || 'Kurikulum Merdeka'),
+          academicYear: String(d.academicYear || '2025/2026'),
+          semester: d.semester === '2' ? '2' : '1',
+          ...(typeof d.jpPerWeek === 'number' ? { jpPerWeek: d.jpPerWeek } : {}),
+          status:
+            d.status === 'inactive' || d.status === 'ended' ? d.status : 'active',
+          startDate: String(d.startDate || ''),
+          ...(typeof d.endDate === 'string' && d.endDate ? { endDate: d.endDate } : {}),
+          assignedByUid: String(d.assignedByUid || ''),
+          assignedByName: String(d.assignedByName || ''),
+          allowCoTeaching: Boolean(d.allowCoTeaching),
+          ...(typeof d.notes === 'string' && d.notes ? { notes: d.notes } : {}),
+          createdAt: firestoreTimestampToIso(d.createdAt),
+          updatedAt: firestoreTimestampToIso(d.updatedAt),
+        };
+      });
+    }
+  } catch (error) {
+    console.warn('Penugasan mata pelajaran dilewati:', error);
+  }
+
+  // Teaching Assignment History
+  try {
+    const histQuery = options?.isAdmin
+      ? query(collection(db, assignmentHistoryPath), limit(300))
+      : authorUid
+        ? query(
+            collection(db, assignmentHistoryPath),
+            where('newTeacherUid', '==', authorUid),
+            limit(100),
+          )
+        : null;
+    if (histQuery) {
+      const histSnap = await getDocs(histQuery);
+      histSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        teachingAssignmentHistory.push({
+          id: docSnap.id,
+          assignmentId: String(d.assignmentId || ''),
+          action: (d.action as TeachingAssignmentHistoryAction) || 'updated',
+          subjectId: String(d.subjectId || ''),
+          subjectName: String(d.subjectName || d.subjectId || ''),
+          rombel: String(d.rombel || ''),
+          academicYear: String(d.academicYear || ''),
+          semester: d.semester === '2' ? '2' : '1',
+          ...(typeof d.previousTeacherUid === 'string'
+            ? { previousTeacherUid: d.previousTeacherUid }
+            : {}),
+          ...(typeof d.previousTeacherName === 'string'
+            ? { previousTeacherName: d.previousTeacherName }
+            : {}),
+          ...(typeof d.newTeacherUid === 'string' ? { newTeacherUid: d.newTeacherUid } : {}),
+          ...(typeof d.newTeacherName === 'string' ? { newTeacherName: d.newTeacherName } : {}),
+          actorUid: String(d.actorUid || ''),
+          actorName: String(d.actorName || ''),
+          summary: String(d.summary || ''),
+          createdAt: firestoreTimestampToIso(d.createdAt) || new Date().toISOString(),
+        });
+      });
+      teachingAssignmentHistory.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+  } catch (error) {
+    console.warn('Riwayat penugasan dilewati:', error);
+  }
+
+  // Assignment-Scoped Learning Plans (TP, KKTP, Materi, ATP)
+  try {
+    const lpQuery = options?.isAdmin
+      ? query(collection(db, learningPlansPath), limit(500))
+      : authorUid
+        ? query(collection(db, learningPlansPath), where('teacherUid', '==', authorUid), limit(200))
+        : null;
+    if (lpQuery) {
+      const lpSnap = await getDocs(lpQuery);
+      lpSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (!d.assignmentId || !d.subjectId || !isValidRombelId(d.rombel)) return;
+        learningPlans[docSnap.id] = {
+          id: docSnap.id,
+          assignmentId: String(d.assignmentId),
+          subjectId: String(d.subjectId),
+          rombel: d.rombel,
+          teacherUid: String(d.teacherUid || ''),
+          curriculum: String(d.curriculum || 'Kurikulum Merdeka'),
+          academicYear: String(d.academicYear || '2025/2026'),
+          semester: d.semester === '2' ? '2' : '1',
+          slmCount: clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2),
+          ...(typeof d.kkmOverride === 'number'
+            ? { kkmOverride: clampSubjectKkm(d.kkmOverride, 70) }
+            : {}),
+          learningTargets: Array.isArray(d.learningTargets) ? d.learningTargets : [],
+          learningResources: Array.isArray(d.learningResources) ? d.learningResources : [],
+          history: Array.isArray(d.history) ? d.history : [],
+          updatedAt: firestoreTimestampToIso(d.updatedAt),
+          updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+        };
+      });
+    }
+  } catch (error) {
+    console.warn('Perangkat pembelajaran (TP/KKTP) dilewati:', error);
+  }
+
+  // School Timetables (readable by all verified school members)
+  try {
+    const ttSnap = await getDocs(query(collection(db, timetablesPath), limit(20)));
+    ttSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (!d.academicYear || !Array.isArray(d.periods)) return;
+      timetables[docSnap.id] = {
+        id: docSnap.id,
+        academicYear: String(d.academicYear),
+        semester: d.semester === '2' ? '2' : '1',
+        meta:
+          d.meta && typeof d.meta === 'object'
+            ? {
+                wakaKurikulumName: String(d.meta.wakaKurikulumName || ''),
+                ...(d.meta.wakaKurikulumNip
+                  ? { wakaKurikulumNip: String(d.meta.wakaKurikulumNip) }
+                  : {}),
+                scheduleDate: String(d.meta.scheduleDate || ''),
+                ...(d.meta.district ? { district: String(d.meta.district) } : {}),
+                ...(d.meta.regency ? { regency: String(d.meta.regency) } : {}),
+              }
+            : { wakaKurikulumName: '', scheduleDate: '' },
+        activeDays: Array.isArray(d.activeDays) ? d.activeDays : [1, 2, 3, 4, 5, 6],
+        periods: d.periods,
+        curriculumTargetJp:
+          d.curriculumTargetJp && typeof d.curriculumTargetJp === 'object'
+            ? d.curriculumTargetJp
+            : {},
+        teacherLoads: Array.isArray(d.teacherLoads) ? d.teacherLoads : [],
+        cells: d.cells && typeof d.cells === 'object' ? d.cells : {},
+        ...(d.teacherCodeMap && typeof d.teacherCodeMap === 'object'
+          ? { teacherCodeMap: d.teacherCodeMap }
+          : {}),
+        ...(d.subjectCodeMap && typeof d.subjectCodeMap === 'object'
+          ? { subjectCodeMap: d.subjectCodeMap }
+          : {}),
+        updatedAt: firestoreTimestampToIso(d.updatedAt),
+        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+      };
+    });
+  } catch (error) {
+    console.warn('Matriks jadwal pelajaran dilewati:', error);
+  }
+
   return {
     subjects,
     students: sortStudentsAlphabetically(students),
@@ -1261,6 +1528,10 @@ export async function loadCloudOverrides(
     schedules,
     subjectAttendanceSessions,
     classSettingsOverrides,
+    teachingAssignments,
+    teachingAssignmentHistory,
+    learningPlans,
+    timetables,
   };
 }
 
@@ -1268,14 +1539,17 @@ export async function saveCloudSubjects(
   targetSchoolIdRaw: string,
   subjects: SubjectInfo[],
   ownedByUid?: string,
-  assignedSubjectIds?: string[],
+  _assignedSubjectIds?: string[],
 ): Promise<void> {
+  // Enforce centralized Master Subject authority: regular teachers cannot mutate master subjects.
+  if (ownedByUid) {
+    throw new Error(
+      'Akses ditolak: Master mata pelajaran hanya dapat dibuat, diubah, atau dihapus oleh Operator/Admin Sekolah. Guru mengelola TP dan KKTP melalui halaman Mata Pelajaran Saya.',
+    );
+  }
   const schoolId = sanitizeId(targetSchoolIdRaw);
   const actorUid = requireVerifiedActorUid();
   const subjectsPath = `schools/${schoolId}/subjects`;
-  const assignedSet = new Set(
-    (assignedSubjectIds || []).map((id) => sanitizeSubjectId(id)).filter((id) => id.length > 0),
-  );
 
   const existingAuthorMap = new Map<string, string>();
   try {
@@ -1293,23 +1567,6 @@ export async function saveCloudSubjects(
     const sub = subjects[idx];
     const subjectId = sanitizeSubjectId(sub.id);
     targetIds.add(subjectId);
-    const existingOwner = existingAuthorMap.get(subjectId);
-    const isAssignedToUser = assignedSet.has(subjectId);
-    if (
-      ownedByUid &&
-      existingAuthorMap.has(subjectId) &&
-      existingOwner !== ownedByUid &&
-      !isAssignedToUser
-    ) {
-      throw new Error(
-        `Konflik ID mata pelajaran: "${sub.name}" bukan milik akun Anda. Muat ulang halaman, lalu tambahkan mata pelajaran kembali.`,
-      );
-    }
-    if (ownedByUid && sub.authorId && sub.authorId !== ownedByUid && !isAssignedToUser) {
-      throw new Error(
-        `Akses ditolak: Anda tidak berhak mengubah mata pelajaran "${sub.name}" milik guru lain.`,
-      );
-    }
 
     const docPath = `${subjectsPath}/${subjectId}`;
     const ref = doc(db, 'schools', schoolId, 'subjects', subjectId);
@@ -1346,10 +1603,22 @@ export async function saveCloudSubjects(
       }
     }
 
-    const basePayload = {
+    const basePayload: Record<string, unknown> = {
       code: (sub.code.trim() || `MP${idx + 1}`).toUpperCase().slice(0, 16),
       name: (sub.name.trim() || 'Mata Pelajaran').slice(0, 100),
       shortName: (sub.shortName.trim() || sub.name.trim() || 'Mapel').slice(0, 40),
+      group: sub.group || 'Wajib',
+      jenjang: 'SD',
+      curriculum: (sub.curriculum || 'Kurikulum Merdeka').trim().slice(0, 80),
+      ...(typeof sub.jpPerWeek === 'number' && Number.isFinite(sub.jpPerWeek)
+        ? { jpPerWeek: Math.max(1, Math.min(20, Math.round(sub.jpPerWeek))) }
+        : {}),
+      isActive: sub.isActive !== false,
+      description: sub.description?.trim() ? sub.description.trim().slice(0, 600) : null,
+      officialReferenceCode: sub.officialReferenceCode?.trim()
+        ? sub.officialReferenceCode.trim().slice(0, 40)
+        : null,
+      cpReference: sub.cpReference?.trim() ? sub.cpReference.trim().slice(0, 1500) : null,
       teacherName: (sub.teacherName || '').trim().slice(0, 100),
       kkm: clampSubjectKkm(sub.kkm, 70),
       rombels: safeRombels,
@@ -1379,11 +1648,8 @@ export async function saveCloudSubjects(
     }
   }
 
-  for (const [oldId, oldOwner] of existingAuthorMap.entries()) {
+  for (const [oldId] of existingAuthorMap.entries()) {
     if (!targetIds.has(oldId)) {
-      if (ownedByUid && oldOwner !== ownedByUid) {
-        continue;
-      }
       const docPath = `${subjectsPath}/${oldId}`;
       try {
         await deleteDoc(doc(db, 'schools', schoolId, 'subjects', oldId));
@@ -1632,6 +1898,24 @@ export function subscribeCloudSubjects(
             code: String(d.code || docSnap.id.toUpperCase()).slice(0, 16),
             name: String(d.name || docSnap.id).slice(0, 100),
             shortName: String(d.shortName || d.name || docSnap.id).slice(0, 40),
+            ...(typeof d.group === 'string' ? { group: d.group as SubjectGroup } : {}),
+            jenjang: 'SD',
+            ...(typeof d.curriculum === 'string' && d.curriculum.trim()
+              ? { curriculum: d.curriculum.trim().slice(0, 80) }
+              : {}),
+            ...(typeof d.jpPerWeek === 'number' && Number.isFinite(d.jpPerWeek)
+              ? { jpPerWeek: Math.max(1, Math.min(20, Math.round(d.jpPerWeek))) }
+              : {}),
+            isActive: typeof d.isActive === 'boolean' ? d.isActive : true,
+            ...(typeof d.description === 'string' && d.description.trim()
+              ? { description: d.description.trim().slice(0, 600) }
+              : {}),
+            ...(typeof d.officialReferenceCode === 'string' && d.officialReferenceCode.trim()
+              ? { officialReferenceCode: d.officialReferenceCode.trim().slice(0, 40) }
+              : {}),
+            ...(typeof d.cpReference === 'string' && d.cpReference.trim()
+              ? { cpReference: d.cpReference.trim().slice(0, 1500) }
+              : {}),
             teacherName:
               typeof d.teacherName === 'string'
                 ? d.teacherName.trim().slice(0, 100)
@@ -3503,3 +3787,297 @@ export async function deleteCloudSubjectAttendanceSession(
   });
 }
 
+
+export async function saveCloudTeachingAssignment(
+  targetSchoolIdRaw: string,
+  assignmentInput: Omit<TeachingAssignment, 'id' | 'assignedByUid' | 'assignedByName'> & {
+    id?: string;
+    assignedByUid?: string;
+    assignedByName?: string;
+  },
+  meta: {
+    isAdmin: boolean;
+    actorName: string;
+    subjectName: string;
+    previousAssignment?: TeachingAssignment | null;
+    action?: TeachingAssignmentHistoryAction;
+  },
+): Promise<{
+  assignment: TeachingAssignment;
+  historyEntry: TeachingAssignmentHistoryEntry;
+}> {
+  if (!meta.isAdmin) {
+    throw new Error(
+      'Akses ditolak: Penugasan guru mata pelajaran hanya dapat dibuat atau diubah oleh Operator/Admin Sekolah.',
+    );
+  }
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const assignmentId =
+    assignmentInput.id && sanitizeId(assignmentInput.id)
+      ? sanitizeId(assignmentInput.id)
+      : buildTeachingAssignmentId({
+          academicYear: assignmentInput.academicYear,
+          semester: assignmentInput.semester,
+          rombel: assignmentInput.rombel,
+          subjectId: assignmentInput.subjectId,
+          teacherUid: assignmentInput.teacherUid,
+        });
+
+  const nowIso = new Date().toISOString();
+  const assignmentPath = `schools/${schoolId}/teachingAssignments/${assignmentId}`;
+  const ref = doc(db, 'schools', schoolId, 'teachingAssignments', assignmentId);
+
+  const existingSnap = await getDoc(ref).catch(() => null);
+  const isUpdate = Boolean(existingSnap?.exists());
+
+  const cleanAssignment: TeachingAssignment = {
+    id: assignmentId,
+    teacherUid: sanitizeId(assignmentInput.teacherUid),
+    teacherName: assignmentInput.teacherName.trim().slice(0, 100) || assignmentInput.teacherUid,
+    subjectId: sanitizeSubjectId(assignmentInput.subjectId),
+    rombel: assignmentInput.rombel,
+    curriculum: (assignmentInput.curriculum || 'Kurikulum Merdeka').trim().slice(0, 80),
+    academicYear: assignmentInput.academicYear.trim().slice(0, 20),
+    semester: assignmentInput.semester === '2' ? '2' : '1',
+    ...(typeof assignmentInput.jpPerWeek === 'number' && Number.isFinite(assignmentInput.jpPerWeek)
+      ? { jpPerWeek: Math.max(1, Math.min(20, Math.round(assignmentInput.jpPerWeek))) }
+      : {}),
+    status:
+      assignmentInput.status === 'inactive' || assignmentInput.status === 'ended'
+        ? assignmentInput.status
+        : 'active',
+    startDate: assignmentInput.startDate || nowIso.slice(0, 10),
+    ...(assignmentInput.endDate ? { endDate: assignmentInput.endDate } : {}),
+    assignedByUid: isUpdate
+      ? String(existingSnap?.data()?.assignedByUid || actorUid)
+      : actorUid,
+    assignedByName: isUpdate
+      ? String(existingSnap?.data()?.assignedByName || meta.actorName)
+      : meta.actorName.trim().slice(0, 100) || actorUid,
+    allowCoTeaching: Boolean(assignmentInput.allowCoTeaching),
+    ...(assignmentInput.notes?.trim()
+      ? { notes: assignmentInput.notes.trim().slice(0, 300) }
+      : {}),
+    createdAt: isUpdate
+      ? firestoreTimestampToIso(existingSnap?.data()?.createdAt) || nowIso
+      : nowIso,
+    updatedAt: nowIso,
+  };
+
+  const firestorePayload: Record<string, unknown> = {
+    teacherUid: cleanAssignment.teacherUid,
+    teacherName: cleanAssignment.teacherName,
+    subjectId: cleanAssignment.subjectId,
+    rombel: cleanAssignment.rombel,
+    curriculum: cleanAssignment.curriculum,
+    academicYear: cleanAssignment.academicYear,
+    semester: cleanAssignment.semester,
+    ...(cleanAssignment.jpPerWeek !== undefined
+      ? { jpPerWeek: cleanAssignment.jpPerWeek }
+      : { jpPerWeek: null }),
+    status: cleanAssignment.status,
+    startDate: cleanAssignment.startDate,
+    endDate: cleanAssignment.endDate || null,
+    assignedByUid: cleanAssignment.assignedByUid,
+    assignedByName: cleanAssignment.assignedByName,
+    allowCoTeaching: Boolean(cleanAssignment.allowCoTeaching),
+    notes: cleanAssignment.notes || null,
+    updatedBy: actorUid,
+    createdAt: isUpdate ? existingSnap?.data()?.createdAt || serverTimestamp() : serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, firestorePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, assignmentPath);
+  }
+
+  // Record immutable assignment history
+  const prev = meta.previousAssignment || null;
+  const resolvedAction: TeachingAssignmentHistoryAction =
+    meta.action ||
+    (!isUpdate
+      ? 'created'
+      : prev && prev.teacherUid !== cleanAssignment.teacherUid
+        ? 'reassigned'
+        : cleanAssignment.status === 'ended'
+          ? 'ended'
+          : cleanAssignment.status === 'inactive'
+            ? 'deactivated'
+            : prev?.status !== 'active' && cleanAssignment.status === 'active'
+              ? 'reactivated'
+              : 'updated');
+
+  const summary =
+    resolvedAction === 'created'
+      ? `Menugaskan ${cleanAssignment.teacherName} mengampu ${meta.subjectName} kelas ${cleanAssignment.rombel} (TA ${cleanAssignment.academicYear} Sem ${cleanAssignment.semester}).`
+      : resolvedAction === 'reassigned'
+        ? `Mengganti pengampu ${meta.subjectName} kelas ${cleanAssignment.rombel} dari ${prev?.teacherName || prev?.teacherUid || '-'} menjadi ${cleanAssignment.teacherName}.`
+        : resolvedAction === 'ended'
+          ? `Mengakhiri penugasan ${cleanAssignment.teacherName} pada ${meta.subjectName} kelas ${cleanAssignment.rombel}.`
+          : resolvedAction === 'deactivated'
+            ? `Menonaktifkan penugasan ${cleanAssignment.teacherName} pada ${meta.subjectName} kelas ${cleanAssignment.rombel}.`
+            : resolvedAction === 'reactivated'
+              ? `Mengaktifkan kembali penugasan ${cleanAssignment.teacherName} pada ${meta.subjectName} kelas ${cleanAssignment.rombel}.`
+              : `Memperbarui detail penugasan ${cleanAssignment.teacherName} pada ${meta.subjectName} kelas ${cleanAssignment.rombel}.`;
+
+  const historyId = sanitizeId(`asgh_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const historyEntry: TeachingAssignmentHistoryEntry = {
+    id: historyId,
+    assignmentId,
+    action: resolvedAction,
+    subjectId: cleanAssignment.subjectId,
+    subjectName: meta.subjectName.slice(0, 100),
+    rombel: cleanAssignment.rombel,
+    academicYear: cleanAssignment.academicYear,
+    semester: cleanAssignment.semester,
+    ...(prev?.teacherUid ? { previousTeacherUid: prev.teacherUid } : {}),
+    ...(prev?.teacherName ? { previousTeacherName: prev.teacherName } : {}),
+    newTeacherUid: cleanAssignment.teacherUid,
+    newTeacherName: cleanAssignment.teacherName,
+    actorUid,
+    actorName: meta.actorName.trim().slice(0, 100) || actorUid,
+    summary: summary.slice(0, 400),
+    createdAt: nowIso,
+  };
+
+  try {
+    await setDoc(doc(db, 'schools', schoolId, 'teachingAssignmentHistory', historyId), {
+      assignmentId: historyEntry.assignmentId,
+      action: historyEntry.action,
+      subjectId: historyEntry.subjectId,
+      subjectName: historyEntry.subjectName,
+      rombel: historyEntry.rombel,
+      academicYear: historyEntry.academicYear,
+      semester: historyEntry.semester,
+      ...(historyEntry.previousTeacherUid
+        ? { previousTeacherUid: historyEntry.previousTeacherUid }
+        : {}),
+      ...(historyEntry.previousTeacherName
+        ? { previousTeacherName: historyEntry.previousTeacherName }
+        : {}),
+      newTeacherUid: historyEntry.newTeacherUid,
+      newTeacherName: historyEntry.newTeacherName,
+      actorUid: historyEntry.actorUid,
+      actorName: historyEntry.actorName,
+      summary: historyEntry.summary,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Gagal mencatat riwayat penugasan di Firestore:', err);
+  }
+
+  return { assignment: cleanAssignment, historyEntry };
+}
+
+export async function saveCloudLearningPlan(
+  targetSchoolIdRaw: string,
+  plan: AssignmentLearningPlan,
+  assignment: TeachingAssignment,
+  meta: { isAdmin: boolean; currentUserUid: string },
+): Promise<AssignmentLearningPlan> {
+  if (!canEditAssignmentLearningPlan(assignment, meta.currentUserUid, meta.isAdmin)) {
+    throw new Error(
+      'Akses ditolak: Anda hanya dapat mengelola TP, KKTP, dan perangkat pembelajaran untuk penugasan aktif milik Anda sendiri.',
+    );
+  }
+
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const planId = sanitizeId(assignment.id);
+  const planPath = `schools/${schoolId}/learningPlans/${planId}`;
+  const ref = doc(db, 'schools', schoolId, 'learningPlans', planId);
+  const nowIso = new Date().toISOString();
+
+  const cleanPlan: AssignmentLearningPlan = {
+    ...plan,
+    id: planId,
+    assignmentId: planId,
+    subjectId: assignment.subjectId,
+    rombel: assignment.rombel,
+    teacherUid: assignment.teacherUid,
+    curriculum: assignment.curriculum,
+    academicYear: assignment.academicYear,
+    semester: assignment.semester,
+    slmCount: clampSlmCount(plan.slmCount),
+    learningTargets: plan.learningTargets.slice(0, 10),
+    learningResources: plan.learningResources.slice(0, 40),
+    history: (plan.history || []).slice(0, 50),
+    updatedAt: nowIso,
+    updatedBy: actorUid,
+  };
+
+  try {
+    await setDoc(ref, {
+      assignmentId: cleanPlan.assignmentId,
+      subjectId: cleanPlan.subjectId,
+      rombel: cleanPlan.rombel,
+      teacherUid: cleanPlan.teacherUid,
+      curriculum: cleanPlan.curriculum,
+      academicYear: cleanPlan.academicYear,
+      semester: cleanPlan.semester,
+      slmCount: cleanPlan.slmCount,
+      kkmOverride: cleanPlan.kkmOverride ?? null,
+      learningTargets: cleanPlan.learningTargets,
+      learningResources: cleanPlan.learningResources,
+      history: cleanPlan.history,
+      authorId: actorUid,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, planPath);
+  }
+
+  return cleanPlan;
+}
+
+export async function saveCloudTimetable(
+  targetSchoolIdRaw: string,
+  config: SchoolTimetableConfig,
+  meta: { isAdmin: boolean },
+): Promise<SchoolTimetableConfig> {
+  if (!meta.isAdmin) {
+    throw new Error(
+      'Akses ditolak: Hanya Operator/Admin Sekolah yang dapat menyusun atau mengubah Matriks Penjadwalan Sekolah.',
+    );
+  }
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const actorUid = await refreshVerifiedActorUid();
+  const timetableId = sanitizeId(config.id);
+  const ttPath = `schools/${schoolId}/timetables/${timetableId}`;
+  const ref = doc(db, 'schools', schoolId, 'timetables', timetableId);
+  const nowIso = new Date().toISOString();
+
+  const cleanConfig: SchoolTimetableConfig = {
+    ...config,
+    id: timetableId,
+    academicYear: (config.academicYear || '2025/2026').trim().slice(0, 20),
+    semester: config.semester === '2' ? '2' : '1',
+    updatedAt: nowIso,
+    updatedBy: actorUid,
+  };
+
+  try {
+    await setDoc(ref, {
+      academicYear: cleanConfig.academicYear,
+      semester: cleanConfig.semester,
+      meta: cleanConfig.meta,
+      activeDays: cleanConfig.activeDays,
+      periods: cleanConfig.periods,
+      curriculumTargetJp: cleanConfig.curriculumTargetJp,
+      teacherLoads: cleanConfig.teacherLoads,
+      cells: cleanConfig.cells,
+      ...(cleanConfig.teacherCodeMap ? { teacherCodeMap: cleanConfig.teacherCodeMap } : {}),
+      ...(cleanConfig.subjectCodeMap ? { subjectCodeMap: cleanConfig.subjectCodeMap } : {}),
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, ttPath);
+  }
+
+  return cleanConfig;
+}

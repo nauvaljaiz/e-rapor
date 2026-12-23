@@ -10,10 +10,12 @@ import {
   Search,
   Trash2,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
 import {
+  AccessDeniedState,
   AnimatedBanner,
   AnimatedSection,
   AnimatedTabPanel,
@@ -23,16 +25,27 @@ import {
   StatusBadge,
 } from '../../shared/components';
 import { SubjectScheduleEditorSection } from './SubjectScheduleEditorSection';
+import { TeachingAssignmentManagerPanel } from './TeachingAssignmentManagerPanel';
 import type {
   AdminUserRecord,
+  AssignmentLearningPlan,
   GradeLevel,
   RombelId,
   SchoolMemberRecord,
   Semester,
+  StudentSubjectGrade,
   SubjectGradeConfig,
+  SubjectGroup,
   SubjectInfo,
+  TeachingAssignment,
+  TeachingAssignmentHistoryEntry,
+  TeachingAssignmentStatus,
   TeachingSchedule,
 } from '../../types/rapor';
+import {
+  checkMasterSubjectDependencies,
+  findDuplicateMasterSubject,
+} from '../../utils/teachingAssignments';
 import {
   ALL_ROMBELS,
   canDeleteSubject,
@@ -75,15 +88,36 @@ interface SubjectSetupPageProps {
   currentUserUid?: string;
   teacherName?: string | null;
   schedules?: Record<string, TeachingSchedule>;
+  grades?: Record<string, StudentSubjectGrade>;
+  teachingAssignments?: Record<string, TeachingAssignment>;
+  teachingAssignmentHistory?: TeachingAssignmentHistoryEntry[];
+  learningPlans?: Record<string, AssignmentLearningPlan>;
   schoolMembers?: SchoolMemberRecord[];
   adminUsers?: AdminUserRecord[];
   defaultSemester?: Semester;
   academicYear?: string;
   onSaveSchedule?: (schedule: Omit<TeachingSchedule, 'id'> & { id?: string }) => Promise<void>;
   onDeleteSchedule?: (scheduleId: string) => Promise<void>;
+  onSaveTeachingAssignment?: (
+    assignment: Omit<TeachingAssignment, 'id' | 'assignedByUid' | 'assignedByName'> & {
+      id?: string;
+    },
+  ) => Promise<TeachingAssignment>;
+  onUpdateTeachingAssignmentStatus?: (
+    assignmentId: string,
+    nextStatus: TeachingAssignmentStatus,
+    endDate?: string,
+  ) => Promise<void>;
   onBackToGradebook: () => void;
   onSaveSubjects: (nextSubjects: SubjectInfo[]) => Promise<void> | void;
 }
+
+const SUBJECT_GROUP_OPTIONS: Array<{ value: SubjectGroup; label: string }> = [
+  { value: 'Wajib', label: 'Mata Pelajaran Wajib' },
+  { value: 'Pilihan', label: 'Mata Pelajaran Pilihan' },
+  { value: 'Muatan Lokal', label: 'Muatan Lokal' },
+  { value: 'Ekstrakurikuler', label: 'Ekstrakurikuler' },
+];
 
 const GRADE_LEVELS: GradeLevel[] = [1, 2, 3, 4, 5, 6];
 
@@ -179,15 +213,22 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   currentUserUid,
   teacherName,
   schedules = {},
+  grades = {},
+  teachingAssignments = {},
+  teachingAssignmentHistory = [],
+  learningPlans = {},
   schoolMembers = [],
   adminUsers = [],
   defaultSemester = '1',
   academicYear = '2025/2026',
   onSaveSchedule,
   onDeleteSchedule,
+  onSaveTeachingAssignment,
+  onUpdateTeachingAssignmentStatus,
   onBackToGradebook,
   onSaveSubjects,
 }) => {
+  const [activeCatalogTab, setActiveCatalogTab] = useState<'master' | 'assignments'>('master');
   const effectivePoolRombels = useMemo(
     () =>
       availableRombels && availableRombels.length > 0
@@ -504,6 +545,24 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   };
 
   const handleConfirmDeleteSubject = (id: string) => {
+    const dep = checkMasterSubjectDependencies(id, {
+      assignments: Object.values(teachingAssignments),
+      grades,
+      schedules,
+      learningPlans,
+    });
+    if (dep.hasDependencies) {
+      // Soft-deactivate instead of hard-deleting to preserve academic history
+      setDrafts((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, isActive: false } : d)),
+      );
+      setPendingDeleteId(null);
+      markModified();
+      notifySuccess(
+        'Mata pelajaran dinonaktifkan (tidak dihapus permanen) demi menjaga riwayat penugasan & nilai. Klik Simpan untuk menerapkan.',
+      );
+      return;
+    }
     const next = drafts.filter((d) => d.id !== id);
     setDrafts(next);
     setPendingDeleteId(null);
@@ -663,15 +722,11 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
-      const unauthorizedDraft = drafts.find(
-        (item) => !canManageSubject(item, false, currentMember, currentUserUid),
-      );
-      if (unauthorizedDraft) {
-        const msg = `Akses ditolak: Anda tidak berhak mengubah mata pelajaran "${unauthorizedDraft.name || unauthorizedDraft.code}" milik guru lain.`;
-        setFormError(msg);
-        notifyError(msg);
-        return;
-      }
+      const msg =
+        'Akses ditolak: Hanya Operator/Admin sekolah yang dapat membuat, mengubah, atau menghapus Master Mata Pelajaran.';
+      setFormError(msg);
+      notifyError(msg);
+      return;
     }
     for (let i = 0; i < drafts.length; i++) {
       const item = drafts[i];
@@ -685,6 +740,18 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
       }
       if (!item.code.trim()) {
         const msg = `Kode mata pelajaran "${trimmedName}" wajib diisi.`;
+        setSelectedId(item.id);
+        setFormError(msg);
+        notifyError(msg);
+        return;
+      }
+      const duplicate = findDuplicateMasterSubject(drafts, {
+        id: item.id,
+        code: item.code,
+        name: trimmedName,
+      });
+      if (duplicate) {
+        const msg = `Duplikasi Master Mapel terdeteksi: "${trimmedName}" (${item.code.toUpperCase()}) bentrok dengan "${duplicate.name}" (${duplicate.code}). Gunakan satu entri master mapel dan bedakan guru/rombel di tab Penugasan Guru.`;
         setSelectedId(item.id);
         setFormError(msg);
         notifyError(msg);
@@ -748,6 +815,18 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         shortName: cleanShort,
         teacherName: cleanTeacher,
         kkm: clampSubjectKkm(item.kkm, DEFAULT_SUBJECT_KKM),
+        group: item.group || 'Wajib',
+        jenjang: 'SD',
+        curriculum: (item.curriculum?.trim() || 'Kurikulum Merdeka').slice(0, 64),
+        ...(typeof item.jpPerWeek === 'number' && !Number.isNaN(item.jpPerWeek)
+          ? { jpPerWeek: Math.max(0, Math.min(20, Math.round(item.jpPerWeek))) }
+          : {}),
+        isActive: item.isActive !== false,
+        ...(item.description?.trim() ? { description: item.description.trim().slice(0, 500) } : {}),
+        ...(item.officialReferenceCode?.trim()
+          ? { officialReferenceCode: item.officialReferenceCode.trim().slice(0, 64) }
+          : {}),
+        ...(item.cpReference?.trim() ? { cpReference: item.cpReference.trim().slice(0, 2000) } : {}),
         ...(item.authorId || (isAdmin ? currentUserUid : undefined)
           ? { authorId: item.authorId || currentUserUid }
           : {}),
@@ -829,21 +908,51 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     return counts;
   }, [schedules, defaultSemester, academicYear, isAdmin, currentUserUid]);
 
+  const pendingDeleteDependency = useMemo(() => {
+    if (!pendingDeleteId) return null;
+    return checkMasterSubjectDependencies(pendingDeleteId, {
+      assignments: Object.values(teachingAssignments),
+      grades,
+      schedules,
+      learningPlans,
+    });
+  }, [pendingDeleteId, teachingAssignments, grades, schedules, learningPlans]);
+
+  const activeAssignmentsCount = useMemo(
+    () =>
+      Object.values(teachingAssignments).filter((a) => a.status === 'active').length,
+    [teachingAssignments],
+  );
+
+  if (!isAdmin) {
+    return (
+      <AccessDeniedState
+        pathname="/akademik/mata-pelajaran"
+        roleLabel="Guru"
+        onBackDashboard={onBackToGradebook}
+      />
+    );
+  }
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-6" data-testid="subject-setup-page">
+    <div className="space-y-6" data-testid="subject-setup-page">
       <PageHeader
-        title="Katalog Mata Pelajaran, KKM & Capaian"
-        description="Atur mata pelajaran, guru pengampu, jumlah TP/KKTP/SLM, KKM per tingkat, serta jadwal mengajar."
+        title="Katalog Master Mata Pelajaran & Penugasan Guru"
+        description="Kelola master mata pelajaran terpusat, referensi CP, dan penugasan guru per rombel serta riwayatnya."
         meta={
           <>
             {isTeacherSignedIn && teacherName && (
               <>
-                <span>Akun: {teacherName}</span>
+                <span>Operator/Admin: {teacherName}</span>
                 <span className="text-slate-300" aria-hidden="true">·</span>
               </>
             )}
             <span className="tabular-nums font-medium text-slate-700 whitespace-nowrap">
-              {drafts.length} Mata Pelajaran
+              {drafts.length} Master Mapel
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="tabular-nums font-medium text-slate-700 whitespace-nowrap">
+              {activeAssignmentsCount} Penugasan Aktif
             </span>
             <span className="text-slate-300" aria-hidden="true">·</span>
             <StatusBadge tone={isDirty ? 'amber' : 'emerald'}>
@@ -861,7 +970,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Kembali ke Input Nilai</span>
             </button>
-            {isDirty && (
+            {activeCatalogTab === 'master' && isDirty && (
               <button
                 type="button"
                 onClick={handleResetDrafts}
@@ -874,6 +983,91 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           </>
         }
       />
+
+      {onSaveTeachingAssignment && onUpdateTeachingAssignmentStatus && (
+        <div
+          role="tablist"
+          aria-label="Mode Katalog Mata Pelajaran dan Penugasan"
+          className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeCatalogTab === 'master'}
+            onClick={() => setActiveCatalogTab('master')}
+            className={`relative inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              activeCatalogTab === 'master'
+                ? 'text-white'
+                : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+            }`}
+          >
+            {activeCatalogTab === 'master' && (
+              <SlidingTabIndicator
+                layoutId="subject-catalog-main-tab"
+                className="bg-sky-800 rounded-lg shadow-xs"
+              />
+            )}
+            <BookOpen className="relative z-10 w-3.5 h-3.5" aria-hidden="true" />
+            <span className="relative z-10">Master Mata Pelajaran</span>
+            <span
+              className={`relative z-10 px-1.5 py-0.5 text-[11px] font-mono rounded-md ${
+                activeCatalogTab === 'master'
+                  ? 'bg-sky-700 text-sky-100'
+                  : 'bg-slate-200/80 text-slate-600'
+              }`}
+            >
+              {drafts.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeCatalogTab === 'assignments'}
+            onClick={() => setActiveCatalogTab('assignments')}
+            className={`relative inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              activeCatalogTab === 'assignments'
+                ? 'text-white'
+                : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+            }`}
+          >
+            {activeCatalogTab === 'assignments' && (
+              <SlidingTabIndicator
+                layoutId="subject-catalog-main-tab"
+                className="bg-sky-800 rounded-lg shadow-xs"
+              />
+            )}
+            <Users className="relative z-10 w-3.5 h-3.5" aria-hidden="true" />
+            <span className="relative z-10">Penugasan Guru &amp; Riwayat</span>
+            <span
+              className={`relative z-10 px-1.5 py-0.5 text-[11px] font-mono rounded-md ${
+                activeCatalogTab === 'assignments'
+                  ? 'bg-sky-700 text-sky-100'
+                  : 'bg-slate-200/80 text-slate-600'
+              }`}
+            >
+              {activeAssignmentsCount}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {activeCatalogTab === 'assignments' &&
+      onSaveTeachingAssignment &&
+      onUpdateTeachingAssignmentStatus ? (
+        <TeachingAssignmentManagerPanel
+          subjects={subjects}
+          availableRombels={effectivePoolRombels}
+          schoolMembers={schoolMembers}
+          adminUsers={adminUsers}
+          academicYear={academicYear}
+          defaultSemester={defaultSemester}
+          assignments={teachingAssignments}
+          history={teachingAssignmentHistory}
+          onSaveAssignment={onSaveTeachingAssignment}
+          onUpdateStatus={onUpdateTeachingAssignmentStatus}
+        />
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-6">
 
       <AnimatedBanner show={Boolean(saveSuccessNotice)} bannerKey="subject-save-success">
         <div
@@ -915,20 +1109,57 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
 
       <ConfirmModal
         isOpen={Boolean(pendingDeleteId)}
-        title="Konfirmasi Hapus Mata Pelajaran"
+        title={
+          pendingDeleteDependency?.hasDependencies
+            ? 'Mapel Memiliki Dependensi — Nonaktifkan Saja?'
+            : 'Konfirmasi Hapus Mata Pelajaran'
+        }
         description={
           pendingDeleteId ? (
-            <>
-              Yakin ingin menghapus mata pelajaran{' '}
-              <span className="font-semibold text-slate-900">
-                &quot;{drafts.find((d) => d.id === pendingDeleteId)?.name || 'ini'}&quot;
-              </span>
-              ? Perubahan akan tersinkron setelah Anda menyimpan daftar mapel.
-            </>
+            pendingDeleteDependency?.hasDependencies ? (
+              <div className="space-y-2 text-left">
+                <p>
+                  Mata pelajaran{' '}
+                  <span className="font-semibold text-slate-900">
+                    &quot;{drafts.find((d) => d.id === pendingDeleteId)?.name || 'ini'}&quot;
+                  </span>{' '}
+                  tidak dapat dihapus permanen karena masih digunakan pada:
+                </p>
+                <ul className="list-disc pl-5 text-xs text-slate-700 space-y-0.5">
+                  {pendingDeleteDependency.totalAssignmentCount > 0 && (
+                    <li>{pendingDeleteDependency.totalAssignmentCount} data penugasan guru</li>
+                  )}
+                  {pendingDeleteDependency.gradeRecordCount > 0 && (
+                    <li>{pendingDeleteDependency.gradeRecordCount} catatan nilai peserta didik</li>
+                  )}
+                  {pendingDeleteDependency.scheduleCount > 0 && (
+                    <li>{pendingDeleteDependency.scheduleCount} jadwal mengajar</li>
+                  )}
+                  {pendingDeleteDependency.learningPlanCount > 0 && (
+                    <li>{pendingDeleteDependency.learningPlanCount} perangkat pembelajaran (TP/KKTP)</li>
+                  )}
+                </ul>
+                <p className="text-xs text-slate-600">
+                  Anda dapat menonaktifkan mata pelajaran ini agar tidak muncul pada penugasan baru sambil tetap menjaga riwayat akademik historis.
+                </p>
+              </div>
+            ) : (
+              <>
+                Yakin ingin menghapus mata pelajaran{' '}
+                <span className="font-semibold text-slate-900">
+                  &quot;{drafts.find((d) => d.id === pendingDeleteId)?.name || 'ini'}&quot;
+                </span>
+                ? Perubahan akan tersinkron setelah Anda menyimpan daftar mapel.
+              </>
+            )
           ) : null
         }
-        variant="danger"
-        confirmLabel="Ya, Hapus Mapel"
+        variant={pendingDeleteDependency?.hasDependencies ? 'primary' : 'danger'}
+        confirmLabel={
+          pendingDeleteDependency?.hasDependencies
+            ? 'Ya, Nonaktifkan Mapel'
+            : 'Ya, Hapus Mapel'
+        }
         cancelLabel="Batal"
         onCancel={() => setPendingDeleteId(null)}
         onConfirm={() => {
@@ -956,7 +1187,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
               <button
                 type="button"
                 onClick={handleStartCustomList}
-                className="min-h-[38px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[38px] inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
                 Mulai dari Kosong
               </button>
@@ -1030,7 +1261,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors"
+                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-medium text-sky-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-100 transition-colors"
               >
                 Reset Pencarian
               </button>
@@ -1067,7 +1298,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                       className="flex-1 text-left min-w-0 py-0.5 space-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 rounded-md"
                     >
                       {/* Baris 1: Kode & Nama Mata Pelajaran */}
-                      <div className="flex items-baseline gap-2 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span
                           className={`font-mono text-[11px] font-bold tracking-wide shrink-0 ${
                             isSelected ? 'text-sky-800' : 'text-sky-700'
@@ -1085,6 +1316,11 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         >
                           {item.name || '(Belum dinamai)'}
                         </span>
+                        {item.isActive === false && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200 rounded shrink-0">
+                            Non-Aktif
+                          </span>
+                        )}
                       </div>
 
                       {/* Baris 2: Nama Guru (baris khusus agar tidak terpotong oleh info kelas/TP) */}
@@ -1256,7 +1492,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         }));
                       }}
                       placeholder="Contoh: Matematika, Bahasa Indonesia, Seni Rupa"
-                      className="w-full h-10 px-3.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                      className="w-full h-10 px-3.5 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </div>
                   <div className="sm:col-span-4">
@@ -1278,7 +1514,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         }))
                       }
                       placeholder="MTK"
-                      className="w-full h-10 px-3.5 text-sm font-mono uppercase text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                      className="w-full h-10 px-3.5 text-sm font-mono uppercase text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </div>
                   <div className="sm:col-span-12">
@@ -1342,7 +1578,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                           }
                         }}
                         placeholder="Nama lengkap & gelar guru mapel (contoh: Budi Santoso, S.Pd., Gr.)"
-                        className="w-full h-10 pl-10 pr-3.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                        className="w-full h-10 pl-10 pr-3.5 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                       />
                     </div>
                     {(() => {
@@ -1385,6 +1621,171 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         </p>
                       );
                     })()}
+                  </div>
+
+                  {/* Metadata Master Mata Pelajaran (Terpusat) */}
+                  <div className="sm:col-span-4">
+                    <label
+                      htmlFor="subject-group-select"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Kelompok Mata Pelajaran
+                    </label>
+                    <select
+                      id="subject-group-select"
+                      value={activeDraft.group || 'Wajib'}
+                      onChange={(e) =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          group: e.target.value as SubjectGroup,
+                        }))
+                      }
+                      className="w-full h-10 px-3 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    >
+                      {SUBJECT_GROUP_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label
+                      htmlFor="subject-curriculum-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Kurikulum
+                    </label>
+                    <input
+                      id="subject-curriculum-input"
+                      type="text"
+                      maxLength={64}
+                      value={activeDraft.curriculum || 'Kurikulum Merdeka'}
+                      onChange={(e) =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          curriculum: e.target.value,
+                        }))
+                      }
+                      placeholder="Kurikulum Merdeka"
+                      className="w-full h-10 px-3 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="subject-jp-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      JP / Minggu
+                    </label>
+                    <input
+                      id="subject-jp-input"
+                      type="number"
+                      min={0}
+                      max={20}
+                      value={activeDraft.jpPerWeek ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          jpPerWeek:
+                            raw === ''
+                              ? undefined
+                              : Math.max(0, Math.min(20, Math.round(Number(raw)))),
+                        }));
+                      }}
+                      placeholder="4"
+                      className="w-full h-10 px-3 text-sm font-mono tabular-nums text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="subject-status-select"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Status Master
+                    </label>
+                    <select
+                      id="subject-status-select"
+                      value={activeDraft.isActive === false ? 'inactive' : 'active'}
+                      onChange={(e) =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          isActive: e.target.value === 'active',
+                        }))
+                      }
+                      className="w-full h-10 px-2.5 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    >
+                      <option value="active">Aktif</option>
+                      <option value="inactive">Non-Aktif</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <label
+                      htmlFor="subject-refcode-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Kode Referensi Resmi (Opsional)
+                    </label>
+                    <input
+                      id="subject-refcode-input"
+                      type="text"
+                      maxLength={64}
+                      value={activeDraft.officialReferenceCode || ''}
+                      onChange={(e) =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          officialReferenceCode: e.target.value,
+                        }))
+                      }
+                      placeholder="Contoh: DAPODIK-MTK-SD"
+                      className="w-full h-10 px-3 text-sm font-mono text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-8">
+                    <label
+                      htmlFor="subject-desc-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Deskripsi Singkat Mata Pelajaran (Opsional)
+                    </label>
+                    <input
+                      id="subject-desc-input"
+                      type="text"
+                      maxLength={500}
+                      value={activeDraft.description || ''}
+                      onChange={(e) =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          description: e.target.value,
+                        }))
+                      }
+                      placeholder="Ringkasan ruang lingkup mata pelajaran di satuan pendidikan"
+                      className="w-full h-10 px-3 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                    />
+                  </div>
+                  <div className="sm:col-span-12">
+                    <label
+                      htmlFor="subject-cp-textarea"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Referensi Capaian Pembelajaran (CP) Resmi (Read-Only untuk Guru)
+                    </label>
+                    <textarea
+                      id="subject-cp-textarea"
+                      rows={2}
+                      maxLength={2000}
+                      value={activeDraft.cpReference || ''}
+                      onChange={(e) =>
+                        updateActiveDraft((prev) => ({
+                          ...prev,
+                          cpReference: e.target.value,
+                        }))
+                      }
+                      placeholder="Tempelkan kutipan resmi Capaian Pembelajaran (CP) dari dokumen kurikulum pemerintah sebagai rujukan guru saat menyusun TP & KKTP..."
+                      className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700 resize-y"
+                    />
                   </div>
                 </div>
               </div>
@@ -1512,7 +1913,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                           minGrade: undefined,
                         }))
                       }
-                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
                       Kosongkan
                     </button>
@@ -1806,7 +2207,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                                 ? `Mengikuti guru utama: ${activeDraft.teacherName.trim()}`
                                 : 'Isi jika guru kelas ini berbeda dari guru utama'
                             }
-                            className="w-full h-10 px-3.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
+                            className="w-full h-10 px-3.5 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                           />
                         </div>
                       </div>
@@ -1883,7 +2284,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                                           });
                                         }}
                                         placeholder={`Tujuan Pembelajaran ${tIdx + 1}`}
-                                        className="w-full h-10 sm:h-9 px-3 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-lg placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-700"
+                                        className="w-full h-10 sm:h-9 px-3 text-sm font-medium text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-700"
                                       />
                                     </div>
 
@@ -1930,7 +2331,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                                         {Array.from({ length: kktpVal }, (_, kIdx) => (
                                           <div
                                             key={kIdx}
-                                            className="flex items-stretch h-10 sm:h-9 bg-white border border-slate-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-sky-700 focus-within:border-sky-700 transition-shadow"
+                                            className="flex items-stretch h-10 sm:h-9 bg-white border border-slate-200 hover:border-slate-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-sky-700 focus-within:border-sky-700 transition-shadow"
                                           >
                                             <label
                                               htmlFor={`tp-kktp-desc-${tIdx}-${kIdx}`}
@@ -2042,7 +2443,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           <button
             type="button"
             onClick={onBackToGradebook}
-            className="order-2 sm:order-1 w-full lg:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+            className="order-2 sm:order-1 w-full lg:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
             Kembali ke Input Nilai
           </button>
@@ -2055,6 +2456,8 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           </button>
         </div>
       </AnimatedSection>
-    </form>
+        </form>
+      )}
+    </div>
   );
 };

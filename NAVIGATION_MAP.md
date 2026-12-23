@@ -11,7 +11,8 @@ Definisi navigasi dikelola terpusat di `src/app/navigation/navigationConfig.ts` 
 | **Dashboard** | `/dashboard` | ✅ | ✅ | ✅ | ✅ |
 | **Data Pokok Sekolah** (13 submenu terkelompok) | `/data-pokok/*` | ✅ | ❌ | ❌ | ❌ |
 | **Akademik → Input Nilai** | `/akademik/penilaian` | ✅ | ✅ | ✅ | ✅ |
-| **Akademik → Katalog Mapel & Jadwal** | `/akademik/mata-pelajaran` | ✅ | ✅ | ✅ | ✅ |
+| **Akademik → Katalog Mapel & Penugasan** (Admin) / **Mata Pelajaran Saya** (Guru) | `/akademik/mata-pelajaran` & `/akademik/mata-pelajaran/:assignmentId` | ✅ (Master Mapel + Penugasan Guru & Riwayat) | ✅ (Hanya mapel ditugaskan + TP/KKTP/Materi) | ✅ (Hanya mapel ditugaskan + TP/KKTP/Materi) | ✅ (Hanya mapel ditugaskan + TP/KKTP/Materi) |
+| **Akademik → Penjadwalan Guru** (Admin) / **Jadwal Mengajar** (Guru) | `/akademik/jadwal` | ✅ (Matriks Jadwal 6 Hari × 14 Jam, Pembagian Jam, Kurikulum, Cetak & Ekspor Excel) | ✅ (Jadwal Mengajar Saya + Jadwal Kelas Binaan read-only) | ✅ (Jadwal Mengajar Saya read-only & cetak) | ✅ (Jadwal Mengajar Saya read-only) |
 | **Akademik → Leger & Panel Admin Nilai** | `/akademik/rekap-admin` | ✅ | ❌ | ❌ | ❌ |
 | **Kelas & Kehadiran** | `/kelas` | ✅ (Semua kelas & 4 tab) | ✅ (Kelas binaan: Info, Absensi Kelas, Absensi Mapel, Pengaturan) | ✅ (Kelas terjadwal: Info & Absensi Mapel saja) | ❌ |
 | **Rapor** | `/rapor` | ✅ | ✅ | ✅ | ✅ |

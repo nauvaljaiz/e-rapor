@@ -1040,7 +1040,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                             type="button"
                             disabled={isSaving}
                             onClick={() => resetMemberDraft(selectedMember.uid)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                           >
                             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                             Batalkan

@@ -1148,46 +1148,41 @@ export function canEditSubjectGrade(
   if (teacherMember === undefined && currentUserUid === undefined) {
     return true;
   }
-  const targetSubject = subjects.find((s) => s.id === subjectId);
-  const isAuthor = Boolean(currentUserUid && targetSubject?.authorId === currentUserUid);
-  if (teacherMember) {
-    const allowedSubjects = teacherMember.assignedSubjectIds || [];
-    if (!allowedSubjects.includes(subjectId) && !isAuthor) {
-      return false;
-    }
-    const allowedRombels = teacherMember.assignedRombels || [];
-    if (!isAuthor && allowedRombels.length > 0 && !allowedRombels.includes(rombel)) {
-      return false;
-    }
-  } else if (!isAuthor) {
+  if (!teacherMember) {
+    return false;
+  }
+  const allowedSubjects = teacherMember.assignedSubjectIds || [];
+  if (!allowedSubjects.includes(subjectId)) {
+    return false;
+  }
+  const allowedRombels = teacherMember.assignedRombels || [];
+  if (allowedRombels.length > 0 && !allowedRombels.includes(rombel)) {
     return false;
   }
   return true;
 }
 
 export function canManageSubject(
-  subject: Pick<SubjectInfo, 'id' | 'authorId'>,
+  _subject: Pick<SubjectInfo, 'id' | 'authorId'>,
   isAdmin: boolean,
-  teacherMember?: {
+  _teacherMember?: {
     role?: 'admin' | 'teacher';
     assignedSubjectIds?: string[];
   } | null,
-  currentUserUid?: string,
+  _currentUserUid?: string,
 ): boolean {
-  if (isAdmin) return true;
-  if (!currentUserUid) return false;
-  if (subject.authorId && subject.authorId === currentUserUid) return true;
-  if (teacherMember?.assignedSubjectIds?.includes(subject.id)) return true;
-  return false;
+  // Master mata pelajaran hanya boleh dikelola oleh Operator/Admin sekolah.
+  // Guru biasa mengelola perangkat pembelajaran (TP/KKTP/Materi) pada ruang lingkup penugasan resminya.
+  return Boolean(isAdmin);
 }
 
 export function canDeleteSubject(
-  subject: Pick<SubjectInfo, 'authorId'>,
+  _subject: Pick<SubjectInfo, 'authorId'>,
   isAdmin: boolean,
-  currentUserUid?: string,
+  _currentUserUid?: string,
 ): boolean {
-  if (isAdmin) return true;
-  return Boolean(currentUserUid && subject.authorId && subject.authorId === currentUserUid);
+  // Penghapusan / penonaktifan master mata pelajaran hanya boleh dilakukan Operator/Admin sekolah.
+  return Boolean(isAdmin);
 }
 
 export function sanitizeSubjectId(raw: string): string {
@@ -1212,20 +1207,22 @@ export function filterSubjectsForTeacher(
     assignedRombels?: RombelId[];
   } | null,
   availableRombels: RombelId[] = ALL_ROMBELS,
-  currentUserUid?: string,
+  _currentUserUid?: string,
 ): SubjectInfo[] {
   if (isAdmin) {
     return subjects;
   }
   const assignedSubIds = new Set(teacherMember?.assignedSubjectIds || []);
+  if (assignedSubIds.size === 0) {
+    return [];
+  }
   const assignedRombels = teacherMember?.assignedRombels || [];
   const hasRombelRestriction = assignedRombels.length > 0;
 
   const filtered: SubjectInfo[] = [];
   for (const subject of subjects) {
-    const isAuthor = Boolean(currentUserUid && subject.authorId === currentUserUid);
-    if (!assignedSubIds.has(subject.id) && !isAuthor) continue;
-    if (isAuthor || !hasRombelRestriction) {
+    if (!assignedSubIds.has(subject.id)) continue;
+    if (!hasRombelRestriction) {
       filtered.push(subject);
       continue;
     }
@@ -1251,31 +1248,22 @@ export function filterGradesForTeacher<
     assignedSubjectIds?: string[];
     assignedRombels?: RombelId[];
   } | null,
-  subjects: SubjectInfo[] = [],
-  currentUserUid?: string,
+  _subjects: SubjectInfo[] = [],
+  _currentUserUid?: string,
 ): Record<string, T> {
   if (isAdmin) {
     return grades;
   }
   const assignedSubIds = new Set(teacherMember?.assignedSubjectIds || []);
-  const authoredSubIds = new Set<string>();
-  if (currentUserUid) {
-    for (const s of subjects) {
-      if (s.authorId === currentUserUid) {
-        authoredSubIds.add(s.id);
-      }
-    }
-  }
-  if (assignedSubIds.size === 0 && authoredSubIds.size === 0) {
+  if (assignedSubIds.size === 0) {
     return {};
   }
   const assignedRombels = teacherMember?.assignedRombels || [];
   const hasRombelRestriction = assignedRombels.length > 0;
   const out: Record<string, T> = {};
   for (const [k, g] of Object.entries(grades)) {
-    const isAuthored = authoredSubIds.has(g.subjectId);
-    if (!isAuthored && !assignedSubIds.has(g.subjectId)) continue;
-    if (!isAuthored && hasRombelRestriction && !assignedRombels.includes(g.rombel)) continue;
+    if (!assignedSubIds.has(g.subjectId)) continue;
+    if (hasRombelRestriction && !assignedRombels.includes(g.rombel)) continue;
     out[k] = g;
   }
   return out;

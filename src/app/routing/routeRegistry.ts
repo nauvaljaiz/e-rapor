@@ -22,6 +22,7 @@ export type RouteViewId =
   | 'dapodik'
   | 'gradebook'
   | 'subjects'
+  | 'scheduling'
   | 'admin_grades'
   | 'classes'
   | 'rapor'
@@ -60,6 +61,7 @@ export interface MatchedRoute {
   classSubView?: ClassesSubView;
   raporRombel?: string;
   raporStudentId?: string;
+  assignmentId?: string;
 }
 
 export const DAPODIK_SLUG_TO_ROUTE: Record<string, { routeId: DapodikRouteId; label: string; group?: string }> = {
@@ -228,8 +230,19 @@ export const CANONICAL_ROUTES: RouteDefinition[] = [
     path: '/akademik/mata-pelajaran',
     view: 'subjects',
     module: 'academics',
-    title: 'Katalog Mapel & Jadwal',
-    description: 'Atur mata pelajaran, TP/KKTP/SLM, KKM, guru pengampu, dan jadwal per rombel.',
+    title: 'Mata Pelajaran & Penugasan',
+    description: 'Kelola master mata pelajaran dan penugasan guru (Admin) atau perangkat pembelajaran TP/KKTP pada mapel yang ditugaskan (Guru).',
+    breadcrumbParent: 'Akademik',
+    permission: 'authenticated',
+    assistantTab: 'subjects',
+  },
+  {
+    id: 'academics_scheduling',
+    path: '/akademik/jadwal',
+    view: 'scheduling',
+    module: 'academics',
+    title: 'Penjadwalan Guru',
+    description: 'Susun matriks jadwal pelajaran sekolah, pembagian jam guru, deteksi bentrok, dan cetak jadwal per guru/kelas.',
     breadcrumbParent: 'Akademik',
     permission: 'authenticated',
     assistantTab: 'subjects',
@@ -312,6 +325,11 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   '/subjects': '/akademik/mata-pelajaran',
   '/mapel': '/akademik/mata-pelajaran',
   '/atur-mapel': '/akademik/mata-pelajaran',
+  '/mata-pelajaran-saya': '/akademik/mata-pelajaran',
+  '/penugasan-mapel': '/akademik/mata-pelajaran',
+  '/jadwal': '/akademik/jadwal',
+  '/jadwal-guru': '/akademik/jadwal',
+  '/penjadwalan': '/akademik/jadwal',
   '/admin': '/akademik/rekap-admin',
   '/panel-admin': '/akademik/rekap-admin',
   '/analytics': '/laporan/analisis',
@@ -376,6 +394,12 @@ export function buildRaporRoutePath(rombel?: string, studentId?: string | null):
   const cleanStudentId = studentId?.trim();
   if (!cleanStudentId) return `/rapor/${encodedRombel}`;
   return `/rapor/${encodedRombel}/${encodeURIComponent(cleanStudentId)}`;
+}
+
+export function buildAssignmentRoutePath(assignmentId?: string | null): string {
+  const clean = assignmentId?.trim();
+  if (!clean) return '/akademik/mata-pelajaran';
+  return `/akademik/mata-pelajaran/${encodeURIComponent(clean)}`;
 }
 
 export function getDapodikRoutePath(routeId: DapodikRouteId): string {
@@ -549,7 +573,34 @@ export function matchAppRoute(rawPathname: string): MatchedRoute {
     }
   }
 
-  // 7. Unknown route -> 404
+  // 7. Nested Assignment Learning Workspace: /akademik/mata-pelajaran/:assignmentId
+  if (pathname.startsWith('/akademik/mata-pelajaran/')) {
+    const segments = pathname.slice('/akademik/mata-pelajaran/'.length).split('/').filter(Boolean);
+    if (segments.length === 1) {
+      const assignmentId = decodeURIComponent(segments[0]).trim();
+      if (assignmentId) {
+        const baseRoute = ROUTE_BY_PATH.get('/akademik/mata-pelajaran')!;
+        return {
+          status: 'matched',
+          pathname,
+          route: {
+            ...baseRoute,
+            path: pathname,
+            title: 'Pengelolaan Pembelajaran',
+          },
+          params: { assignmentId },
+          breadcrumbs: [
+            { label: 'Akademik' },
+            { label: 'Mata Pelajaran Saya', path: '/akademik/mata-pelajaran' },
+            { label: 'Detail Pembelajaran', path: pathname },
+          ],
+          assignmentId,
+        };
+      }
+    }
+  }
+
+  // 8. Unknown route -> 404
   return {
     status: 'not_found',
     pathname,
