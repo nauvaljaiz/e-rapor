@@ -12,7 +12,7 @@ import {
   notifyWarning,
   removeNotification,
   subscribeNotifications,
-} from './notifications.ts';
+} from './notifications';
 
 test('classifyNoticeVariant distinguishes error, warning, info, and success notices', () => {
   assert.equal(classifyNoticeVariant('Gagal menyinkronkan ulang data dari Firestore.'), 'error');

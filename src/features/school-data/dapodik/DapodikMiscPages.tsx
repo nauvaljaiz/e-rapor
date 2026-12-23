@@ -1,0 +1,584 @@
+import React, { useRef } from 'react';
+import {
+  Building2,
+  Database,
+  Download,
+  FileText,
+  Image,
+  Lock,
+  Mail,
+  RotateCcw,
+  Scale,
+  Server,
+  Settings,
+  Shield,
+  Sparkles,
+  Upload,
+  User,
+  Users,
+} from 'lucide-react';
+import { DAPODIK_CHANGELOG } from '../../../data/dapodikNavigation';
+import type { SchoolProfile } from '../../../types/rapor';
+import type { DapodikSettings, DapodikState } from '../../../types/dapodik';
+import { downloadTextFile } from '../../../utils/dapodikEngine';
+import { downloadStudentsXlsxTemplate } from '../../../utils/xlsxImport';
+import { DapodikFormField, DAPODIK_INPUT_CLS, DAPODIK_SELECT_CLS } from '../../../shared/components/FormField';
+import {
+  DAPODIK_BTN_DANGER,
+  DAPODIK_BTN_PRIMARY,
+  DAPODIK_BTN_SECONDARY,
+  DAPODIK_BTN_SUBTLE,
+  DAPODIK_CARD_CLS,
+  DapodikPageHeader,
+  DapodikStatusBadge,
+} from '../../../shared/components/PageHeader';
+
+/* ── Pusat Unduhan ── */
+export const DapodikUnduhanPage: React.FC<{
+  state: DapodikState;
+  school: SchoolProfile;
+  onNotify: (msg: string) => void;
+}> = ({ state, school, onNotify }) => {
+  const panduanItems = [
+    {
+      title: 'Template Excel Data Siswa e-Rapor',
+      desc: 'Format impor siswa (.xlsx) siap pakai untuk menu Siswa.',
+      meta: 'XLSX · Template Resmi',
+      action: () => {
+        const f = downloadStudentsXlsxTemplate();
+        onNotify(`Berhasil mengunduh ${f}`);
+      },
+    },
+    {
+      title: 'Checklist Validasi Lokal Dapodik v2027',
+      desc: 'Daftar periksa penyelesaian data Invalid & Warning sebelum sinkronisasi.',
+      meta: 'TXT · Panduan Praktis',
+      action: () => {
+        downloadTextFile(
+          'Checklist_Validasi_Dapodik_v2027.txt',
+          [
+            `CHECKLIST VALIDASI LOKAL DAPODIK v${state.appVersion}`,
+            `Sekolah: ${school.schoolName} (NPSN: ${school.npsn || '-'})`,
+            '',
+            '1. Pastikan NPSN terdiri dari tepat 8 digit angka.',
+            '2. Lengkapi email resmi sekolah dan akses internet.',
+            '3. Pastikan NIK setiap GTK aktif & Peserta Didik aktif tepat 16 digit.',
+            '4. Lengkapi Status Hidup Ayah & Ibu pada Peserta Didik (pembaruan v2027).',
+            '5. Periksa kondisi bangunan & ruang kelas pada menu Sarpras.',
+            '6. Periksa hasil validasi internal sebelum ekspor paket kesiapan Dapodik.',
+          ].join('\r\n'),
+        );
+        onNotify('Checklist Validasi berhasil diunduh.');
+      },
+    },
+    {
+      title: 'Backup Data Dapodik (JSON)',
+      desc: 'Ekspor seluruh data Sarpras, GTK, Rombel, Jadwal, Nilai Non-Rapor, & Metadata PD.',
+      meta: 'JSON · Backup Lengkap',
+      action: () => {
+        downloadTextFile(
+          `Backup_Dapodik_${(school.npsn || 'sekolah').replace(/[^a-zA-Z0-9]/g, '')}.json`,
+          JSON.stringify(state, null, 2),
+          'application/json;charset=utf-8;',
+        );
+        onNotify('Backup JSON Dapodik berhasil diunduh.');
+      },
+    },
+  ];
+
+  const peraturanItems = [
+    {
+      title: 'Portal Regulasi & Juknis Kemendikdasmen',
+      desc: 'Akses langsung dokumen regulasi Satu Data Pendidikan Indonesia & juknis BOS.',
+      url: 'https://dapo.kemendikdasmen.go.id',
+    },
+    {
+      title: 'Panduan Manajemen Sekolah (SP Datadik)',
+      desc: 'Rujukan pengelolaan akun PTK, mutasi siswa, dan validasi rombongan belajar.',
+      url: 'https://sp.datadik.kemendikdasmen.go.id',
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <DapodikPageHeader
+        title="Pusat Unduhan"
+        description="Template, checklist validasi, backup JSON, tautan regulasi, & changelog v2027"
+        icon={Download}
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <FileText className="w-4 h-4 text-sky-700" /> Unduhan & Template
+          </h3>
+          <div className="space-y-2.5">
+            {panduanItems.map((it) => (
+              <div
+                key={it.title}
+                className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-3"
+              >
+                <div>
+                  <div className="text-xs font-bold text-slate-900">{it.title}</div>
+                  <div className="text-[11px] text-slate-500">{it.desc}</div>
+                  <div className="text-[10px] font-medium text-slate-400 mt-1">{it.meta}</div>
+                </div>
+                <button type="button" onClick={it.action} className={DAPODIK_BTN_PRIMARY}>
+                  <Download className="w-3.5 h-3.5" /> Unduh
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Scale className="w-4 h-4 text-sky-700" /> Tautan Regulasi Resmi
+            </h3>
+            <div className="space-y-2.5">
+              {peraturanItems.map((it) => (
+                <div
+                  key={it.title}
+                  className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">{it.title}</div>
+                    <div className="text-[11px] text-slate-500">{it.desc}</div>
+                  </div>
+                  <a
+                    href={it.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={DAPODIK_BTN_SUBTLE}
+                  >
+                    Buka
+                  </a>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className={`${DAPODIK_CARD_CLS} p-5 space-y-2`}>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-600" /> Ringkasan Perubahan (
+              {DAPODIK_CHANGELOG[0].version})
+            </h3>
+            <ul className="space-y-1.5 text-xs text-slate-600 list-disc pl-5">
+              {DAPODIK_CHANGELOG[0].items.slice(0, 5).map((item, idx) => (
+                <li key={idx}>
+                  <strong
+                    className={item.type === 'Pembaruan' ? 'text-sky-700' : 'text-emerald-700'}
+                  >
+                    [{item.type}]
+                  </strong>{' '}
+                  {item.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── Profil Pengguna ── */
+export const DapodikProfilPage: React.FC<{
+  state: DapodikState;
+  school: SchoolProfile;
+  userName: string;
+  userEmail: string;
+  isAdmin: boolean;
+  onSelectPreviewRole: (roleId: string) => void;
+}> = ({ state, school, userName, userEmail, isAdmin, onSelectPreviewRole }) => {
+  const activePreview =
+    state.roles.find((r) => r.id === state.activeRolePreviewId) || state.roles[0];
+
+  return (
+    <div className="space-y-4 max-w-4xl">
+      <div className={`${DAPODIK_CARD_CLS} p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
+        <div className="flex items-center gap-4">
+          <img
+            src="/images/dapodik/pengguna/nophoto.jpg"
+            alt={userName}
+            className="w-16 h-16 rounded-xl object-cover border border-slate-200"
+          />
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">{userName}</h2>
+            <div className="mt-1">
+              <DapodikStatusBadge tone="sky">
+                <span className="inline-flex items-center gap-1">
+                  <Shield className="w-3 h-3 text-sky-700" />
+                  {isAdmin ? 'Admin Sekolah / Operator' : 'Guru / PTK'}
+                </span>
+              </DapodikStatusBadge>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Users className="w-4 h-4 text-slate-500" />
+          <select
+            value={activePreview?.id || ''}
+            onChange={(e) => onSelectPreviewRole(e.target.value)}
+            className={`${DAPODIK_SELECT_CLS} w-auto`}
+            aria-label="Pilih label peran tampilan"
+          >
+            {state.roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                Label Peran: {r.peran_id_str}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <User className="w-4 h-4 text-sky-700" /> Informasi Akun
+          </h3>
+          <div className="space-y-2 text-xs">
+            <div className="flex justify-between py-2 border-b border-slate-100">
+              <span className="text-slate-500">Nama Lengkap</span>
+              <span className="font-semibold text-slate-900">{userName}</span>
+            </div>
+            <div className="flex justify-between py-2 border-b border-slate-100">
+              <span className="text-slate-500 inline-flex items-center gap-1">
+                <Mail className="w-3.5 h-3.5" /> Email
+              </span>
+              <span className="font-semibold text-slate-900">{userEmail}</span>
+            </div>
+            <div className="flex justify-between py-2">
+              <span className="text-slate-500">Peran Aktif</span>
+              <DapodikStatusBadge tone="emerald">
+                {activePreview?.peran_id_str || 'Operator Sekolah'}
+              </DapodikStatusBadge>
+            </div>
+          </div>
+        </div>
+
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3`}>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-sky-700" /> Satuan Pendidikan
+          </h3>
+          <div className="space-y-2 text-xs">
+            <div className="flex justify-between py-2 border-b border-slate-100">
+              <span className="text-slate-500">Nama Sekolah</span>
+              <span className="font-semibold text-slate-900">{school.schoolName}</span>
+            </div>
+            <div className="flex justify-between py-2 border-b border-slate-100">
+              <span className="text-slate-500">NPSN</span>
+              <span className="font-mono font-bold text-slate-900">{school.npsn || '-'}</span>
+            </div>
+            <div className="flex justify-between py-2">
+              <span className="text-slate-500">Semester Aktif</span>
+              <span className="font-semibold text-slate-900">
+                {school.academicYear} · Semester {school.semester}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── Pengaturan Dapodik ── */
+export const DapodikPengaturanPage: React.FC<{
+  state: DapodikState;
+  school: SchoolProfile;
+  onUpdateSettings: (patch: Partial<DapodikSettings>) => void;
+  onLoadSampleData: () => void;
+  onResetDapodikData: () => void;
+  onImportBackupJson: (raw: string) => void;
+  onNotify: (msg: string) => void;
+}> = ({
+  state,
+  school,
+  onUpdateSettings,
+  onLoadSampleData,
+  onResetDapodikData,
+  onImportBackupJson,
+  onNotify,
+}) => {
+  const s = state.settings;
+  const kopInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleKopFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateSettings({ customKopDataUrl: reader.result });
+        onNotify('Gambar Kop Sekolah berhasil diperbarui.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleBackupImport = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportBackupJson(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  return (
+    <div className="space-y-4">
+      <DapodikPageHeader
+        title="Pengaturan Modul Dapodik"
+        description="Kebijakan kunci fitur, backup/restore JSON, gambar kop sekolah, dan web service lokal"
+        icon={Settings}
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-4`}>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-600" /> Kebijakan & Fitur Aplikasi
+          </h3>
+
+          <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50">
+            <div>
+              <div className="text-xs font-bold text-slate-900">
+                Kunci Menu Tanah & Bangunan (v2026.d)
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Menonaktifkan tambah/ubah/hapus pada menu Tanah & Bangunan seperti aplikasi asli.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={s.lockTanahBangunan}
+              onChange={(e) => onUpdateSettings({ lockTanahBangunan: e.target.checked })}
+              className="mt-1 w-4 h-4 rounded accent-sky-800"
+            />
+          </label>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={onLoadSampleData} className={DAPODIK_BTN_SUBTLE}>
+              <Database className="w-3.5 h-3.5" /> Muat Contoh Data Dapodik
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadTextFile(
+                  `Backup_Dapodik_${(school.npsn || 'sekolah').replace(/[^a-zA-Z0-9]/g, '')}.json`,
+                  JSON.stringify(state, null, 2),
+                  'application/json;charset=utf-8;',
+                )
+              }
+              className={DAPODIK_BTN_SECONDARY}
+            >
+              <Download className="w-3.5 h-3.5" /> Ekspor Backup JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className={DAPODIK_BTN_SECONDARY}
+            >
+              <Upload className="w-3.5 h-3.5" /> Pulihkan JSON
+            </button>
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                handleBackupImport(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button type="button" onClick={onResetDapodikData} className={DAPODIK_BTN_DANGER}>
+              <RotateCcw className="w-3.5 h-3.5" /> Kosongkan Data Dapodik
+            </button>
+          </div>
+        </div>
+
+        <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3.5`}>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Server className="w-4 h-4 text-sky-700" /> Integrasi Lanjutan & Keamanan
+          </h3>
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
+            Aplikasi ini <strong>tidak pernah meminta atau menyimpan kata sandi akun operator Dapodik</strong>. Proses kirim resmi tetap dilakukan melalui aplikasi Dapodik resmi Kemendikdasmen.
+          </div>
+          <DapodikFormField label="Mode Penyimpanan">
+            <select
+              className={DAPODIK_SELECT_CLS}
+              value={s.mode}
+              onChange={(e) => onUpdateSettings({ mode: e.target.value as 'demo' | 'cloud' })}
+            >
+              <option value="cloud">Terintegrasi e-Rapor Cloud + Cache Lokal</option>
+              <option value="demo">Mode Demo Lokal (localStorage)</option>
+            </select>
+          </DapodikFormField>
+          <DapodikFormField label="URL Proxy Lokal (Opsional / Lanjutan)" hint="Biarkan kosong jika tidak menjalankan bridge lokal">
+            <input
+              className={DAPODIK_INPUT_CLS}
+              placeholder="Kosongkan secara default"
+              value={s.proxyUrl}
+              onChange={(e) => onUpdateSettings({ proxyUrl: e.target.value })}
+            />
+          </DapodikFormField>
+          <DapodikFormField label="Token Web Service Lokal (Opsional / Lanjutan)" hint="Hanya untuk pengujian mesin lokal — bukan kata sandi Dapodik">
+            <input
+              type="password"
+              className={DAPODIK_INPUT_CLS}
+              placeholder="Biarkan kosong jika tidak digunakan"
+              value={s.webServiceToken}
+              onChange={(e) => onUpdateSettings({ webServiceToken: e.target.value })}
+            />
+          </DapodikFormField>
+        </div>
+
+        <div className={`lg:col-span-2 ${DAPODIK_CARD_CLS} p-5 space-y-3`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Image className="w-4 h-4 text-sky-700" /> Gambar Kop Sekolah
+            </h3>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => kopInputRef.current?.click()}
+                className={DAPODIK_BTN_PRIMARY}
+              >
+                <Upload className="w-3.5 h-3.5" /> Unggah Kop Custom
+              </button>
+              {s.customKopDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ customKopDataUrl: undefined })}
+                  className={DAPODIK_BTN_SECONDARY}
+                >
+                  Reset ke Contoh
+                </button>
+              )}
+              <input
+                ref={kopInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  handleKopFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50 p-2">
+            <img
+              src={s.customKopDataUrl || '/images/dapodik/sample_kop_surat.jpg'}
+              alt="Kop Sekolah"
+              className="w-full h-36 object-contain bg-white rounded-lg"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── Tentang & Changelog ── */
+export const DapodikTentangPage: React.FC<{ state: DapodikState }> = ({ state }) => (
+  <div className="space-y-4">
+    <div className={`${DAPODIK_CARD_CLS} p-5 flex items-center gap-4`}>
+      <div className="bg-sky-50 border border-sky-200 p-2.5 rounded-xl shrink-0">
+        <img
+          src="/images/dapodik/logo_dapodik_kotak.png"
+          alt="Dapodik"
+          className="w-12 h-12 object-contain"
+        />
+      </div>
+      <div>
+        <h2 className="text-xl font-bold text-slate-900 leading-tight">Tentang Modul Data Pokok</h2>
+        <p className="text-xs text-slate-600 mt-1">
+          Versi {state.appVersion} · Terintegrasi di e-Rapor SD Kurikulum Merdeka
+        </p>
+        <p className="text-[11px] text-slate-500 mt-0.5">
+          Acuan: Direktorat Jenderal PAUD, Pendidikan Dasar dan Pendidikan Menengah — Kemendikdasmen
+        </p>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className={`lg:col-span-2 ${DAPODIK_CARD_CLS} p-5 space-y-4`}>
+        <h3 className="text-sm font-bold text-slate-900">Catatan Perubahan (Changelog)</h3>
+        {DAPODIK_CHANGELOG.map((rel) => (
+          <div key={rel.version} className="border border-slate-200 rounded-xl p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-slate-900">{rel.version}</h4>
+              <DapodikStatusBadge tone="neutral">{rel.date}</DapodikStatusBadge>
+            </div>
+            <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-700">
+              {rel.items.map((it, idx) => (
+                <li key={idx}>
+                  <strong
+                    className={it.type === 'Pembaruan' ? 'text-sky-700' : 'text-emerald-700'}
+                  >
+                    [{it.type}]
+                  </strong>{' '}
+                  {it.text}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
+      </div>
+
+      <div className={`${DAPODIK_CARD_CLS} p-5 space-y-3 h-fit`}>
+        <h3 className="text-sm font-bold text-slate-900">Tautan Resmi Kemendikdasmen</h3>
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5">
+          <div>
+            <a
+              className="text-sky-700 hover:underline font-medium"
+              href="https://dapo.kemendikdasmen.go.id"
+              target="_blank"
+              rel="noreferrer"
+            >
+              dapo.kemendikdasmen.go.id
+            </a>
+          </div>
+          <div>
+            <a
+              className="text-sky-700 hover:underline font-medium"
+              href="https://datadik.kemendikdasmen.go.id"
+              target="_blank"
+              rel="noreferrer"
+            >
+              datadik.kemendikdasmen.go.id
+            </a>
+          </div>
+          <div>
+            <a
+              className="text-sky-700 hover:underline font-medium"
+              href="https://sp.datadik.kemendikdasmen.go.id"
+              target="_blank"
+              rel="noreferrer"
+            >
+              sp.datadik.kemendikdasmen.go.id
+            </a>
+          </div>
+          <div>
+            <a
+              className="text-sky-700 hover:underline font-medium"
+              href="https://ptk.datadik.kemendikdasmen.go.id"
+              target="_blank"
+              rel="noreferrer"
+            >
+              ptk.datadik.kemendikdasmen.go.id
+            </a>
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Seluruh modul Dapodik telah diadaptasi ke dalam TypeScript & React e-Rapor SD dengan
+          integrasi langsung ke data siswa, rombel, nilai rapor, dan profil sekolah.
+        </p>
+      </div>
+    </div>
+  </div>
+);
