@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -50,6 +50,7 @@ interface TeachingAssignmentManagerPanelProps {
   adminUsers: AdminUserRecord[];
   academicYear: string;
   defaultSemester: Semester;
+  initialSubjectFilter?: string;
   assignments: Record<string, TeachingAssignment>;
   history: TeachingAssignmentHistoryEntry[];
   onSaveAssignment: (
@@ -82,15 +83,21 @@ export const TeachingAssignmentManagerPanel: React.FC<
   adminUsers,
   academicYear,
   defaultSemester,
+  initialSubjectFilter = 'ALL',
   assignments,
   history,
   onSaveAssignment,
   onUpdateStatus,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState<string>(initialSubjectFilter);
   const [statusFilter, setStatusFilter] = useState<'all' | TeachingAssignmentStatus>('active');
   const [semesterFilter, setSemesterFilter] = useState<'all' | Semester>(defaultSemester);
   const [subView, setSubView] = useState<'list' | 'history'>('list');
+
+  useEffect(() => {
+    setSubjectFilter(initialSubjectFilter || 'ALL');
+  }, [initialSubjectFilter]);
 
   // Form Modal State
   const [modalOpen, setModalOpen] = useState(false);
@@ -98,6 +105,8 @@ export const TeachingAssignmentManagerPanel: React.FC<
   const [teacherUid, setTeacherUid] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [rombel, setRombel] = useState<RombelId>('');
+  const [selectedRombels, setSelectedRombels] = useState<RombelId[]>([]);
+  const [replaceExistingTeacher, setReplaceExistingTeacher] = useState(true);
   const [curriculum, setCurriculum] = useState('Kurikulum Merdeka');
   const [periodYear, setPeriodYear] = useState(academicYear);
   const [semester, setSemester] = useState<Semester>(defaultSemester);
@@ -163,6 +172,7 @@ export const TeachingAssignmentManagerPanel: React.FC<
   const filteredAssignments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allAssignmentsList.filter((a) => {
+      if (subjectFilter !== 'ALL' && a.subjectId !== subjectFilter) return false;
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (semesterFilter !== 'all' && a.semester !== semesterFilter) return false;
       if (!q) return true;
@@ -177,7 +187,7 @@ export const TeachingAssignmentManagerPanel: React.FC<
         a.academicYear.toLowerCase().includes(q)
       );
     });
-  }, [allAssignmentsList, statusFilter, semesterFilter, searchQuery, subjectById]);
+  }, [allAssignmentsList, subjectFilter, statusFilter, semesterFilter, searchQuery, subjectById]);
 
   const selectableRombelsForSubject = useMemo(() => {
     const sub = subjectById.get(subjectId);
@@ -186,20 +196,43 @@ export const TeachingAssignmentManagerPanel: React.FC<
     return effective.length > 0 ? effective : availableRombels;
   }, [subjectId, subjectById, availableRombels]);
 
+  const activeTeacherByRombelForModal = useMemo(() => {
+    const map = new Map<RombelId, TeachingAssignment>();
+    if (!subjectId) return map;
+    for (const a of allAssignmentsList) {
+      if (
+        a.status === 'active' &&
+        a.subjectId === subjectId &&
+        a.semester === semester &&
+        a.academicYear.trim() === (periodYear.trim() || academicYear.trim())
+      ) {
+        map.set(a.rombel, a);
+      }
+    }
+    return map;
+  }, [allAssignmentsList, subjectId, semester, periodYear, academicYear]);
+
   const liveConflict = useMemo(() => {
-    if (!modalOpen || !teacherUid || !subjectId || !rombel) {
+    if (!modalOpen || !teacherUid || !subjectId) {
       return { blocking: false };
     }
-    return validateTeachingAssignmentConflict(allAssignmentsList, {
-      id: editingId || '',
-      teacherUid,
-      subjectId,
-      rombel,
-      academicYear: periodYear,
-      semester,
-      status: 'active',
-      allowCoTeaching,
-    });
+    const targetRombels = editingId ? (rombel ? [rombel] : []) : selectedRombels;
+    if (targetRombels.length === 0) return { blocking: false };
+    if (!editingId && replaceExistingTeacher) return { blocking: false };
+    for (const r of targetRombels) {
+      const check = validateTeachingAssignmentConflict(allAssignmentsList, {
+        id: editingId || '',
+        teacherUid,
+        subjectId,
+        rombel: r,
+        academicYear: periodYear,
+        semester,
+        status: 'active',
+        allowCoTeaching,
+      });
+      if (check.blocking) return check;
+    }
+    return { blocking: false };
   }, [
     modalOpen,
     allAssignmentsList,
@@ -207,24 +240,30 @@ export const TeachingAssignmentManagerPanel: React.FC<
     teacherUid,
     subjectId,
     rombel,
+    selectedRombels,
+    replaceExistingTeacher,
     periodYear,
     semester,
     allowCoTeaching,
   ]);
 
   const openCreateModal = () => {
-    const firstSub = activeSubjects[0];
-    const firstRombels = firstSub
-      ? getEffectiveRombelsForSubject(firstSub, availableRombels)
+    const preferredSub =
+      (subjectFilter !== 'ALL' ? activeSubjects.find((s) => s.id === subjectFilter) : null) ||
+      activeSubjects[0];
+    const firstRombels = preferredSub
+      ? getEffectiveRombelsForSubject(preferredSub, availableRombels)
       : availableRombels;
     setEditingId(null);
     setTeacherUid(teacherOptions[0]?.uid || '');
-    setSubjectId(firstSub?.id || '');
+    setSubjectId(preferredSub?.id || '');
     setRombel(firstRombels[0] || availableRombels[0] || '');
-    setCurriculum(firstSub?.curriculum || 'Kurikulum Merdeka');
+    setSelectedRombels(firstRombels[0] ? [firstRombels[0]] : []);
+    setReplaceExistingTeacher(true);
+    setCurriculum(preferredSub?.curriculum || 'Kurikulum Merdeka');
     setPeriodYear(academicYear);
     setSemester(defaultSemester);
-    setJpPerWeek(String(firstSub?.jpPerWeek || 4));
+    setJpPerWeek(String(preferredSub?.jpPerWeek || 4));
     setStartDate(new Date().toISOString().slice(0, 10));
     setEndDate('');
     setAllowCoTeaching(false);
@@ -238,6 +277,8 @@ export const TeachingAssignmentManagerPanel: React.FC<
     setTeacherUid(asg.teacherUid);
     setSubjectId(asg.subjectId);
     setRombel(asg.rombel);
+    setSelectedRombels([asg.rombel]);
+    setReplaceExistingTeacher(false);
     setCurriculum(asg.curriculum || 'Kurikulum Merdeka');
     setPeriodYear(asg.academicYear);
     setSemester(asg.semester);
@@ -261,8 +302,9 @@ export const TeachingAssignmentManagerPanel: React.FC<
       setFormError('Pilih master mata pelajaran terlebih dahulu.');
       return;
     }
-    if (!rombel) {
-      setFormError('Pilih rombongan belajar terlebih dahulu.');
+    const targetRombels = editingId ? (rombel ? [rombel] : []) : selectedRombels;
+    if (targetRombels.length === 0) {
+      setFormError('Pilih minimal 1 rombongan belajar terlebih dahulu.');
       return;
     }
     if (liveConflict.blocking) {
@@ -275,26 +317,35 @@ export const TeachingAssignmentManagerPanel: React.FC<
 
     setSaving(true);
     try {
-      await onSaveAssignment({
-        ...(editingId ? { id: editingId } : {}),
-        teacherUid,
-        teacherName: selectedTeacher?.name || teacherUid,
-        subjectId,
-        rombel,
-        curriculum: curriculum.trim() || 'Kurikulum Merdeka',
-        academicYear: periodYear.trim() || academicYear,
-        semester,
-        jpPerWeek: Number.isFinite(parsedJp) && parsedJp >= 1 ? Math.min(20, Math.round(parsedJp)) : 4,
-        status: 'active',
-        startDate: startDate || new Date().toISOString().slice(0, 10),
-        ...(endDate ? { endDate } : {}),
-        allowCoTeaching,
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
-      });
+      for (const targetRombel of targetRombels) {
+        if (!editingId && replaceExistingTeacher && !allowCoTeaching) {
+          const conflicting = activeTeacherByRombelForModal.get(targetRombel);
+          if (conflicting && conflicting.teacherUid !== teacherUid) {
+            await onUpdateStatus(conflicting.id, 'inactive');
+          }
+        }
+        await onSaveAssignment({
+          ...(editingId ? { id: editingId } : {}),
+          teacherUid,
+          teacherName: selectedTeacher?.name || teacherUid,
+          subjectId,
+          rombel: targetRombel,
+          curriculum: curriculum.trim() || 'Kurikulum Merdeka',
+          academicYear: periodYear.trim() || academicYear,
+          semester,
+          jpPerWeek:
+            Number.isFinite(parsedJp) && parsedJp >= 1 ? Math.min(20, Math.round(parsedJp)) : 4,
+          status: 'active',
+          startDate: startDate || new Date().toISOString().slice(0, 10),
+          ...(endDate ? { endDate } : {}),
+          allowCoTeaching,
+          ...(notes.trim() ? { notes: notes.trim() } : {}),
+        });
+      }
       notifySuccess(
         editingId
           ? 'Penugasan guru berhasil diperbarui dan riwayat dicatat.'
-          : 'Penugasan guru baru berhasil dibuat.',
+          : `${targetRombels.length} penugasan guru per rombel berhasil disimpan.`,
       );
       setModalOpen(false);
     } catch (err) {
@@ -391,6 +442,19 @@ export const TeachingAssignmentManagerPanel: React.FC<
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                aria-label="Filter mata pelajaran penugasan"
+                className={`${SELECT_CLS} w-auto min-w-[160px]`}
+              >
+                <option value="ALL">Semua Mata Pelajaran</option>
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} — {s.name}
+                  </option>
+                ))}
+              </select>
               <select
                 value={semesterFilter}
                 onChange={(e) => setSemesterFilter(e.target.value as 'all' | Semester)}
@@ -671,21 +735,110 @@ export const TeachingAssignmentManagerPanel: React.FC<
               </select>
             </FormField>
 
-            <FormField label="Rombongan Belajar" required>
-              <select
-                value={rombel}
-                onChange={(e) => setRombel(e.target.value as RombelId)}
-                disabled={Boolean(editingId)}
-                className={SELECT_CLS}
-                required
-              >
-                <option value="">-- Pilih Kelas --</option>
-                {selectableRombelsForSubject.map((r) => (
-                  <option key={r} value={r}>
-                    Kelas {r}
-                  </option>
-                ))}
-              </select>
+            <FormField
+              label={
+                editingId
+                  ? 'Rombongan Belajar'
+                  : `Pilih Rombongan Belajar (${selectedRombels.length} dipilih)`
+              }
+              required
+            >
+              {editingId ? (
+                <select
+                  value={rombel}
+                  onChange={(e) => setRombel(e.target.value as RombelId)}
+                  disabled
+                  className={SELECT_CLS}
+                  required
+                >
+                  <option value={rombel}>Kelas {rombel}</option>
+                </select>
+              ) : (
+                <div className="sm:col-span-2 space-y-2.5">
+                  <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 p-2.5 bg-slate-50/60 space-y-2">
+                    {[1, 2, 3, 4, 5, 6].map((grade) => {
+                      const inGrade = selectableRombelsForSubject.filter(
+                        (r) => Number(r.charAt(0)) === grade,
+                      );
+                      if (inGrade.length === 0) return null;
+                      const allChecked = inGrade.every((r) => selectedRombels.includes(r));
+                      return (
+                        <div key={grade} className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600">Tingkat {grade}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedRombels((prev) =>
+                                  allChecked
+                                    ? prev.filter((r) => !inGrade.includes(r))
+                                    : Array.from(new Set([...prev, ...inGrade])).sort(
+                                        compareRombelIds,
+                                      ),
+                                )
+                              }
+                              className="text-sky-800 hover:underline font-medium cursor-pointer"
+                            >
+                              {allChecked ? 'Batal Tingkat' : 'Pilih Semua'}
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {inGrade.map((r) => {
+                              const checked = selectedRombels.includes(r);
+                              const existingAsg = activeTeacherByRombelForModal.get(r);
+                              const occupiedOther =
+                                existingAsg && existingAsg.teacherUid !== teacherUid;
+                              return (
+                                <button
+                                  key={r}
+                                  type="button"
+                                  title={
+                                    occupiedOther
+                                      ? `Saat ini diajar oleh ${existingAsg.teacherName}`
+                                      : undefined
+                                  }
+                                  onClick={() =>
+                                    setSelectedRombels((prev) =>
+                                      checked
+                                        ? prev.filter((x) => x !== r)
+                                        : [...prev, r].sort(compareRombelIds),
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                                    checked
+                                      ? 'bg-sky-800 text-white border-sky-800'
+                                      : occupiedOther
+                                        ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span>{r}</span>
+                                  {occupiedOther && (
+                                    <span className="ml-1 opacity-75 text-[10px]">
+                                      ({existingAsg.teacherName.split(' ')[0]})
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={replaceExistingTeacher}
+                      onChange={(e) => setReplaceExistingTeacher(e.target.checked)}
+                      className="accent-sky-800"
+                    />
+                    <span>
+                      Ganti otomatis guru sebelumnya jika rombel terpilih sudah memiliki penugasan
+                    </span>
+                  </label>
+                </div>
+              )}
             </FormField>
 
             <FormField label="Kurikulum Berlaku" required>

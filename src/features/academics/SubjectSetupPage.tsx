@@ -251,6 +251,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   const [activeCatalogTab, setActiveCatalogTab] = useState<
     'master' | 'assignments' | 'grading_methods'
   >('master');
+  const [assignmentSubjectFilter, setAssignmentSubjectFilter] = useState<string>('ALL');
   const effectivePoolRombels = useMemo(
     () =>
       availableRombels && availableRombels.length > 0
@@ -947,6 +948,21 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     [teachingAssignments],
   );
 
+  const activeAssignmentsBySubjectId = useMemo(() => {
+    const map = new Map<string, TeachingAssignment[]>();
+    for (const a of Object.values(teachingAssignments)) {
+      if (a.status !== 'active') continue;
+      if (a.semester !== defaultSemester) continue;
+      const list = map.get(a.subjectId) || [];
+      list.push(a);
+      map.set(a.subjectId, list);
+    }
+    for (const list of map.values()) {
+      list.sort((x, y) => compareRombelIds(x.rombel, y.rombel));
+    }
+    return map;
+  }, [teachingAssignments, defaultSemester]);
+
   const duplicateFieldGroups = useMemo(
     () => findDuplicateSubjectFieldGroups(drafts),
     [drafts],
@@ -1167,6 +1183,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
           adminUsers={adminUsers}
           academicYear={academicYear}
           defaultSemester={defaultSemester}
+          initialSubjectFilter={assignmentSubjectFilter}
           assignments={teachingAssignments}
           history={teachingAssignmentHistory}
           onSaveAssignment={onSaveTeachingAssignment}
@@ -1407,7 +1424,17 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                 const rombelLabel = formatSubjectRombelsSummary(item, effectivePoolRombels);
                 const hasRombels = (item.rombels?.length || 0) > 0;
                 const tpSlmLabel = formatSubjectTpSlmSummary(item);
-                const teacherNames = getSubjectTeacherSearchNames(item);
+                const assignedTeacherNames = Array.from(
+                  new Set(
+                    (activeAssignmentsBySubjectId.get(item.id) || [])
+                      .map((a) => a.teacherName.trim())
+                      .filter(Boolean),
+                  ),
+                );
+                const teacherNames =
+                  assignedTeacherNames.length > 0
+                    ? assignedTeacherNames
+                    : getSubjectTeacherSearchNames(item);
                 const teacherDisplay =
                   teacherNames.length > 1
                     ? `${teacherNames[0]} (+${teacherNames.length - 1} guru)`
@@ -1737,6 +1764,58 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                         className="w-full h-10 pl-10 pr-3.5 text-sm text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                       />
                     </div>
+                    {(() => {
+                      const activeAsgsForDraft = activeAssignmentsBySubjectId.get(activeDraft.id) || [];
+                      const groupedByTeacher = new Map<string, RombelId[]>();
+                      for (const asg of activeAsgsForDraft) {
+                        const key = asg.teacherName.trim() || asg.teacherUid;
+                        const list = groupedByTeacher.get(key) || [];
+                        if (!list.includes(asg.rombel)) list.push(asg.rombel);
+                        groupedByTeacher.set(key, list);
+                      }
+                      return (
+                        <div className="mt-2.5 p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800">
+                              Guru Pengampu per Rombel &amp; Tingkat ({groupedByTeacher.size} guru · {activeAsgsForDraft.length} rombel)
+                            </span>
+                            {onSaveTeachingAssignment && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAssignmentSubjectFilter(activeDraft.id);
+                                  setActiveCatalogTab('assignments');
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-white border border-sky-200 text-sky-900 font-semibold hover:bg-sky-50 cursor-pointer"
+                              >
+                                Atur Guru per Rombel
+                              </button>
+                            )}
+                          </div>
+                          {groupedByTeacher.size === 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              Belum ada penugasan guru per rombel untuk Semester {defaultSemester}. Klik{' '}
+                              <strong>Atur Guru per Rombel</strong> untuk membagi beberapa guru pada tingkat/rombel berbeda.
+                            </p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {Array.from(groupedByTeacher.entries()).map(([tName, rombels]) => (
+                                <span
+                                  key={tName}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-800"
+                                >
+                                  <strong className="font-semibold text-slate-900">{tName}</strong>
+                                  <span className="text-slate-300">·</span>
+                                  <span className="font-mono text-sky-900">
+                                    {rombels.sort(compareRombelIds).join(', ')}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {(() => {
                       const rawName = activeDraft.teacherName || '';
                       const formattedPreview = formatTeacherNameWithTitles(rawName);

@@ -255,6 +255,57 @@ function mergeTwoSubjects(
   };
 }
 
+function normalizeTeacherNameForMatch(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(
+      /\b(s\.?\s*pd\.?\s*i?\.?|m\.?\s*pd\.?|s\.?\s*ag\.?|s\.?\s*kom\.?|s\.?\s*si\.?|s\.?\s*e\.?|s\.?\s*h\.?|gr\.?|drs\.?|dra\.?|dr\.?|prof\.?|h\.?|hj\.?|ust\.?|ustadz|ustadzah|ibu|bapak|pak|bu)\b/gi,
+      ' ',
+    )
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface DiscoveredRombelTeacher {
+  teacherUid: string;
+  teacherName: string;
+  /** Higher priority wins when multiple sources disagree on the same (subjectId, rombel). */
+  priority: number;
+  source:
+    | 'schedule'
+    | 'timetable'
+    | 'attendance'
+    | 'original_subject'
+    | 'member_explicit'
+    | 'grade_config';
+}
+
+function resolveMemberByHint(
+  members: ReadonlyArray<SchoolMemberRecord>,
+  hint: { uid?: string; name?: string },
+): SchoolMemberRecord | null {
+  if (hint.uid) {
+    const exact = members.find((m) => m.uid === hint.uid);
+    if (exact) return exact;
+  }
+  const cleanName = normalizeTeacherNameForMatch(hint.name || '');
+  if (!cleanName || cleanName.length < 2) return null;
+
+  // Exact normalized displayName match first
+  const exactName = members.find(
+    (m) => normalizeTeacherNameForMatch(m.displayName || '') === cleanName,
+  );
+  if (exactName) return exactName;
+
+  // Token-subset match when unambiguous (e.g., "Ahmad Fauzi" matches "Ust. Ahmad Fauzi, S.Pd.I.")
+  const candidates = members.filter((m) => {
+    const mNorm = normalizeTeacherNameForMatch(m.displayName || '');
+    return Boolean(mNorm && (mNorm.includes(cleanName) || cleanName.includes(mNorm)));
+  });
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
 function normalizeSchoolGradingMethod(
   cfg: SubjectGradingMethodConfig,
   academicYear: string,
@@ -786,15 +837,336 @@ export function analyzeLegacyWorkspaceMigration(params: {
   }
 
   // ------------------------------------------------------------------
-  // 7. SYNC LEGACY TEACHER MEMBERS <-> TEACHING ASSIGNMENTS
+  // 7. PER-ROMBEL MULTI-TEACHER ATTRIBUTION & ASSIGNMENT SYNC
+  //    Preserves different teachers across rombels & grades for the same master subject
+  //    (e.g., Bahasa Arab taught by different teachers per rombel/tingkat).
   // ------------------------------------------------------------------
   const nextMembers: SchoolMemberRecord[] = [];
   const membersToUpdate: SchoolMemberRecord[] = [];
   const assignmentSyncItems: AssignmentSyncPreviewItem[] = [];
   let assignmentsCreated = 0;
 
+  const teacherMembersOnly = schoolMembers.filter((m) => m.role === 'teacher');
+  const allMembersPool = schoolMembers;
+  const discoveredBySubRombel = new Map<string, DiscoveredRombelTeacher>();
+
+  const registerDiscovered = (
+    rawSubjectId: string,
+    rombel: RombelId,
+    candidate: DiscoveredRombelTeacher,
+  ) => {
+    const targetSubId = subjectIdRemap.get(rawSubjectId) || rawSubjectId;
+    if (!validSubjectIdSet.has(targetSubId) || !rombel || !candidate.teacherUid) return;
+    const key = `${targetSubId}::${rombel}`;
+    const prev = discoveredBySubRombel.get(key);
+    if (!prev || candidate.priority > prev.priority) {
+      discoveredBySubRombel.set(key, candidate);
+    }
+  };
+
+  // 7.1) Evidence from active schedules (highest specificity per rombel!)
+  for (const sch of Object.values(nextSchedules)) {
+    if (!sch.isActive) continue;
+    if (sch.semester !== selectedSemester) continue;
+    if (sch.academicYear && sch.academicYear.trim() !== academicYear.trim()) continue;
+    const matched = resolveMemberByHint(allMembersPool, {
+      uid: sch.teacherUid,
+      name: sch.teacherName,
+    });
+    const uid = matched?.uid || sch.teacherUid;
+    const name = matched?.displayName || sch.teacherName || uid;
+    if (uid) {
+      registerDiscovered(sch.subjectId, sch.rombel, {
+        teacherUid: uid,
+        teacherName: name,
+        priority: 60,
+        source: 'schedule',
+      });
+    }
+  }
+
+  // 7.2) Evidence from timetables (cells & teacherLoads)
+  for (const tt of Object.values(nextTimetables)) {
+    if (tt.semester !== selectedSemester) continue;
+    if (tt.academicYear && tt.academicYear.trim() !== academicYear.trim()) continue;
+    for (const [cellKey, cell] of Object.entries(tt.cells || {})) {
+      if (cell.kind !== 'lesson' || !cell.subjectId) continue;
+      // cellKey format: `${day}_${periodNo}_${rombel}`
+      const parts = cellKey.split('_');
+      const rombel = parts[parts.length - 1] as RombelId;
+      if (!rombel) continue;
+      const matched = resolveMemberByHint(allMembersPool, {
+        uid: cell.teacherUid,
+        name: cell.teacherName,
+      });
+      const uid = matched?.uid || cell.teacherUid || '';
+      const name = matched?.displayName || cell.teacherName || uid;
+      if (uid) {
+        registerDiscovered(cell.subjectId, rombel, {
+          teacherUid: uid,
+          teacherName: name,
+          priority: 55,
+          source: 'timetable',
+        });
+      }
+    }
+    for (const load of tt.teacherLoads || []) {
+      if (!load.subjectId) continue;
+      const matched = resolveMemberByHint(allMembersPool, {
+        uid: load.teacherUid,
+        name: load.teacherName,
+      });
+      const uid = matched?.uid || load.teacherUid;
+      const name = matched?.displayName || load.teacherName || uid;
+      if (!uid) continue;
+      for (const [rmb, hrs] of Object.entries(load.hoursByRombel || {})) {
+        if (typeof hrs === 'number' && hrs > 0) {
+          registerDiscovered(load.subjectId, rmb as RombelId, {
+            teacherUid: uid,
+            teacherName: name,
+            priority: 50,
+            source: 'timetable',
+          });
+        }
+      }
+    }
+  }
+
+  // 7.3) Evidence from subject attendance sessions
+  for (const sess of Object.values(nextSessions)) {
+    if (sess.semester !== selectedSemester) continue;
+    const matched = resolveMemberByHint(allMembersPool, {
+      uid: sess.teacherUid,
+      name: sess.teacherName,
+    });
+    const uid = matched?.uid || sess.teacherUid;
+    const name = matched?.displayName || sess.teacherName || uid;
+    if (uid) {
+      registerDiscovered(sess.subjectId, sess.rombel, {
+        teacherUid: uid,
+        teacherName: name,
+        priority: 45,
+        source: 'attendance',
+      });
+    }
+  }
+
+  // 7.4) Evidence from EACH original subject BEFORE duplicate merging (preserves per-rombel teachers of merged duplicates!)
+  for (const origSub of workspace.subjects) {
+    const targetSubId = subjectIdRemap.get(origSub.id) || origSub.id;
+    const origRombels = getEffectiveRombelsForSubject(origSub, schoolRombels);
+    const authorTeacher = origSub.authorId
+      ? teacherMembersOnly.find((m) => m.uid === origSub.authorId)
+      : null;
+
+    for (const r of origRombels) {
+      const lvl = Number(r.charAt(0)) as GradeLevel;
+      const gradeTeacherName = origSub.gradeConfigs?.[lvl]?.teacherName?.trim() || '';
+      const subTeacherName = origSub.teacherName?.trim() || '';
+      const hintName = gradeTeacherName || subTeacherName;
+
+      const matchedByName = hintName
+        ? resolveMemberByHint(allMembersPool, { name: hintName })
+        : null;
+      const resolvedMember = matchedByName || authorTeacher;
+
+      if (resolvedMember) {
+        registerDiscovered(targetSubId, r, {
+          teacherUid: resolvedMember.uid,
+          teacherName: resolvedMember.displayName || hintName || resolvedMember.uid,
+          // Higher priority if came from a distinct duplicate subject or explicit per-grade teacher
+          priority: subjectIdRemap.has(origSub.id) || gradeTeacherName ? 40 : 25,
+          source: gradeTeacherName ? 'grade_config' : 'original_subject',
+        });
+      }
+    }
+  }
+
+  // 7.5) Evidence from schoolMembers who have EXPLICIT non-empty assignedRombels
+  //      (Never let empty assignedRombels blanket-claim all rombels!)
+  for (const member of teacherMembersOnly) {
+    const explicitRombels = Array.from(new Set(member.assignedRombels || [])).sort(compareRombelIds);
+    if (explicitRombels.length === 0) continue;
+    const remappedSubIds = Array.from(
+      new Set(
+        (member.assignedSubjectIds || [])
+          .map((sid) => subjectIdRemap.get(sid) || sid)
+          .filter((sid) => validSubjectIdSet.has(sid)),
+      ),
+    );
+    for (const sid of remappedSubIds) {
+      const sub = nextSubjects.find((s) => s.id === sid);
+      if (!sub) continue;
+      const subRombels = getEffectiveRombelsForSubject(sub, schoolRombels);
+      for (const r of explicitRombels) {
+        if (subRombels.length > 0 && !subRombels.includes(r)) continue;
+        registerDiscovered(sid, r, {
+          teacherUid: member.uid,
+          teacherName: member.displayName || member.email || member.uid,
+          priority: 35,
+          source: 'member_explicit',
+        });
+      }
+    }
+  }
+
+  // 7.6) Reconcile discovered per-(subjectId, rombel) teachers into active TeachingAssignments
+  //      Also repairs broken 1-teacher-all-rombels blanket assignments when multi-teacher evidence exists!
+  const subjectByIdMap = new Map(nextSubjects.map((s) => [s.id, s]));
+  const distinctDiscoveredTeachersBySubject = new Map<string, Set<string>>();
+  for (const [pairKey, info] of discoveredBySubRombel.entries()) {
+    const [sid] = pairKey.split('::');
+    const set = distinctDiscoveredTeachersBySubject.get(sid) || new Set<string>();
+    set.add(info.teacherUid);
+    distinctDiscoveredTeachersBySubject.set(sid, set);
+  }
+
+  const createdCountByTeacher = new Map<string, number>();
+
+  for (const [pairKey, discovered] of discoveredBySubRombel.entries()) {
+    const [sid, rmb] = pairKey.split('::');
+    const rombel = rmb as RombelId;
+    const sub = subjectByIdMap.get(sid);
+    if (!sub) continue;
+
+    const currentActiveForPair = Object.values(nextAssignments).filter(
+      (a) =>
+        a.status === 'active' &&
+        a.subjectId === sid &&
+        a.rombel === rombel &&
+        a.semester === selectedSemester &&
+        a.academicYear.trim() === academicYear.trim(),
+    );
+
+    const alreadyMatched = currentActiveForPair.find(
+      (a) => a.teacherUid === discovered.teacherUid,
+    );
+    if (alreadyMatched) continue;
+
+    // If another teacher currently holds this rombel, ONLY replace when strong per-rombel evidence
+    // (schedule / timetable / attendance / multi-teacher split) contradicts a blanket assignment
+    const isMultiTeacherSubject =
+      (distinctDiscoveredTeachersBySubject.get(sid)?.size || 0) > 1;
+    const hasStrongEvidence =
+      discovered.priority >= 45 ||
+      (isMultiTeacherSubject && discovered.priority >= 35);
+
+    if (currentActiveForPair.length > 0) {
+      if (!hasStrongEvidence) continue;
+      for (const stale of currentActiveForPair) {
+        if (stale.allowCoTeaching) continue;
+        const deactivated: TeachingAssignment = {
+          ...stale,
+          status: 'inactive',
+          updatedAt: new Date().toISOString(),
+        };
+        nextAssignments[deactivated.id] = deactivated;
+        assignmentsToUpsertMap.set(deactivated.id, deactivated);
+        assignmentsRemapped++;
+      }
+    }
+
+    const deterministicId = buildTeachingAssignmentId({
+      academicYear,
+      semester: selectedSemester,
+      rombel,
+      subjectId: sid,
+      teacherUid: discovered.teacherUid,
+    });
+    const prevSame = nextAssignments[deterministicId];
+    const newAsg: TeachingAssignment = {
+      id: deterministicId,
+      ...(prevSame?.referenceCode ? { referenceCode: prevSame.referenceCode } : {}),
+      teacherUid: discovered.teacherUid,
+      teacherName: discovered.teacherName,
+      subjectId: sid,
+      rombel,
+      curriculum: prevSame?.curriculum || sub.curriculum || 'Kurikulum Merdeka',
+      academicYear,
+      semester: selectedSemester,
+      jpPerWeek: prevSame?.jpPerWeek || sub.jpPerWeek || 4,
+      status: 'active',
+      startDate: prevSame?.startDate || new Date().toISOString().slice(0, 10),
+      allowCoTeaching: prevSame?.allowCoTeaching || false,
+      notes: prevSame?.notes || 'Diselaraskan per rombel melalui migrasi data',
+      createdAt: prevSame?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      assignedByUid: actorUid,
+      assignedByName: actorName,
+    };
+    nextAssignments[newAsg.id] = newAsg;
+    assignmentsToUpsertMap.set(newAsg.id, newAsg);
+    assignmentsCreated++;
+    createdCountByTeacher.set(
+      discovered.teacherUid,
+      (createdCountByTeacher.get(discovered.teacherUid) || 0) + 1,
+    );
+  }
+
+  // 7.7) Update per-grade teacher summaries on nextSubjects so SubjectSetupPage & legacy views
+  //      accurately reflect all teachers per grade/rombel (never stuck on 1 teacher!)
+  const activeAsgsAll = Object.values(nextAssignments).filter(
+    (a) =>
+      a.status === 'active' &&
+      a.semester === selectedSemester &&
+      a.academicYear.trim() === academicYear.trim(),
+  );
+  for (let i = 0; i < nextSubjects.length; i++) {
+    const sub = nextSubjects[i];
+    const subAsgs = activeAsgsAll.filter((a) => a.subjectId === sub.id);
+    if (subAsgs.length === 0) continue;
+
+    const distinctNames = Array.from(
+      new Set(subAsgs.map((a) => a.teacherName.trim()).filter(Boolean)),
+    );
+    if (distinctNames.length === 0) continue;
+
+    let subUpdated = false;
+    const nextGradeConfigs: Partial<Record<GradeLevel, SubjectGradeConfig>> = {
+      ...(sub.gradeConfigs || {}),
+    };
+
+    for (const lvl of [1, 2, 3, 4, 5, 6] as GradeLevel[]) {
+      const gradeTeachers = Array.from(
+        new Set(
+          subAsgs
+            .filter((a) => Number(a.rombel.charAt(0)) === lvl)
+            .map((a) => a.teacherName.trim())
+            .filter(Boolean),
+        ),
+      );
+      if (gradeTeachers.length === 0) continue;
+      const desiredGradeTeacher = gradeTeachers.join(', ').slice(0, 100);
+      const existingGradeCfg = nextGradeConfigs[lvl];
+      if ((existingGradeCfg?.teacherName || '').trim() !== desiredGradeTeacher) {
+        const resolved = resolveSubjectForRombel(sub, lvl);
+        nextGradeConfigs[lvl] = {
+          tpCount: existingGradeCfg?.tpCount ?? resolved.tpCount,
+          slmCount: existingGradeCfg?.slmCount ?? resolved.slmCount,
+          tpLabels: existingGradeCfg?.tpLabels ?? [...resolved.tpLabels],
+          ...(existingGradeCfg?.tpKktpCounts || resolved.tpKktpCounts
+            ? { tpKktpCounts: existingGradeCfg?.tpKktpCounts ?? [...(resolved.tpKktpCounts || [])] }
+            : {}),
+          ...(existingGradeCfg?.tpKktpLabels || resolved.tpKktpLabels
+            ? { tpKktpLabels: existingGradeCfg?.tpKktpLabels ?? { ...(resolved.tpKktpLabels || {}) } }
+            : {}),
+          teacherName: desiredGradeTeacher,
+        };
+        subUpdated = true;
+      }
+    }
+
+    if (subUpdated) {
+      nextSubjects[i] = {
+        ...sub,
+        gradeConfigs: nextGradeConfigs,
+      };
+      subjectsChanged = true;
+    }
+  }
+
+  // 7.8) Synchronize every SchoolMemberRecord with their true reconciled active TeachingAssignments
   for (const member of schoolMembers) {
-    // 7a) Remap member's assignedSubjectIds through subjectIdRemap & drop deleted/non-existent IDs
     const remappedSubIds = Array.from(
       new Set(
         (member.assignedSubjectIds || [])
@@ -804,7 +1176,9 @@ export function analyzeLegacyWorkspaceMigration(params: {
     );
     const cleanedRombels = Array.from(new Set(member.assignedRombels || [])).sort(compareRombelIds);
 
-    let createdForTeacher = 0;
+    let createdForTeacher = createdCountByTeacher.get(member.uid) || 0;
+
+    // Fallback sync only for teachers who had explicit subjects + rombels and didn't conflict with multi-teacher attribution
     if (member.role === 'teacher' && remappedSubIds.length > 0 && cleanedRombels.length > 0) {
       const syncOps = computeTeachingAssignmentSyncOps({
         teacherUid: member.uid,
@@ -836,13 +1210,17 @@ export function analyzeLegacyWorkspaceMigration(params: {
       }
     }
 
-    // 7b) Ensure member scope stays synchronized with active assignments
+    // Authoritative scope from active assignments (when teacher has active assignments, use exact derived rombels so
+    // any repaired blanket assignment removes wrong rombels from that teacher's profile too!)
     const derived = deriveMemberScopeFromAssignments(Object.values(nextAssignments), member.uid);
-    const finalSubIds = Array.from(
-      new Set([...remappedSubIds, ...derived.assignedSubjectIds.filter((id) => validSubjectIdSet.has(id))]),
+    const hasActiveAssignments = derived.assignedSubjectIds.length > 0;
+    const finalSubIds = (
+      hasActiveAssignments
+        ? derived.assignedSubjectIds.filter((id) => validSubjectIdSet.has(id))
+        : remappedSubIds
     ).sort();
-    const finalRombels = Array.from(
-      new Set([...cleanedRombels, ...derived.assignedRombels]),
+    const finalRombels = (
+      hasActiveAssignments ? derived.assignedRombels : cleanedRombels
     ).sort(compareRombelIds);
 
     const origSubsSorted = [...(member.assignedSubjectIds || [])].sort();

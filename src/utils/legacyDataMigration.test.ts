@@ -426,3 +426,256 @@ test('analyzeLegacyWorkspaceMigration seeds default weighted_average school meth
   });
   assert.equal(second.needsMigration, false);
 });
+
+test('Multi-teacher Bahasa Arab across different rombels & grades: preserves ALL distinct teachers when merging duplicates AND repairs broken 1-teacher-all-rombels blanket assignments', () => {
+  const members: SchoolMemberRecord[] = [
+    {
+      uid: 'u_ahmad',
+      displayName: 'Ustadz Ahmad, S.Pd.I.',
+      role: 'teacher',
+      assignedSubjectIds: ['barab_1'],
+      assignedRombels: ['1A', '1B'],
+    },
+    {
+      uid: 'u_fatimah',
+      displayName: 'Ustadzah Fatimah, S.Pd.I.',
+      role: 'teacher',
+      assignedSubjectIds: ['barab_2'],
+      assignedRombels: ['3A', '3B'],
+    },
+    {
+      uid: 'u_hasan',
+      displayName: 'Ustadz Hasan, S.Ag.',
+      role: 'teacher',
+      assignedSubjectIds: ['barab_3'],
+      assignedRombels: ['5A', '5B'],
+    },
+  ];
+
+  // Case A: 3 duplicate Bahasa Arab subjects taught by 3 different teachers across different grades/rombels
+  const wsBeforeMerge: RaporWorkspaceState = {
+    students: [
+      { id: 's1', nis: '101', name: 'Siswa 1A', gender: 'L', rombel: '1A' },
+      { id: 's2', nis: '102', name: 'Siswa 1B', gender: 'P', rombel: '1B' },
+      { id: 's3', nis: '301', name: 'Siswa 3A', gender: 'L', rombel: '3A' },
+      { id: 's4', nis: '302', name: 'Siswa 3B', gender: 'P', rombel: '3B' },
+      { id: 's5', nis: '501', name: 'Siswa 5A', gender: 'L', rombel: '5A' },
+      { id: 's6', nis: '502', name: 'Siswa 5B', gender: 'P', rombel: '5B' },
+    ],
+    subjects: [
+      {
+        id: 'barab_1',
+        code: 'BARAB',
+        name: 'Bahasa Arab',
+        shortName: 'B. Arab',
+        kkm: 75,
+        rombels: ['1A', '1B'],
+        tpCount: 3,
+        slmCount: 2,
+        tpLabels: ['TP 1', 'TP 2', 'TP 3'],
+        teacherName: 'Ustadz Ahmad, S.Pd.I.',
+        authorId: 'u_ahmad',
+      },
+      {
+        id: 'barab_2',
+        code: 'BARAB3',
+        name: 'Bahasa Arab Kelas 3',
+        shortName: 'B. Arab 3',
+        kkm: 75,
+        rombels: ['3A', '3B'],
+        tpCount: 3,
+        slmCount: 2,
+        tpLabels: ['TP 1', 'TP 2', 'TP 3'],
+        teacherName: 'Ustadzah Fatimah, S.Pd.I.',
+        authorId: 'u_fatimah',
+      },
+      {
+        id: 'barab_3',
+        code: 'BARAB5',
+        name: 'Bahasa Arab Kelas 5',
+        shortName: 'B. Arab 5',
+        kkm: 75,
+        rombels: ['5A', '5B'],
+        tpCount: 3,
+        slmCount: 2,
+        tpLabels: ['TP 1', 'TP 2', 'TP 3'],
+        teacherName: 'Ustadz Hasan, S.Ag.',
+        authorId: 'u_hasan',
+      },
+    ],
+    grades: {},
+    notes: {},
+    attendanceLogs: {},
+    schedules: {},
+    subjectAttendanceSessions: {},
+    attendanceAuditLogs: [],
+    teachingAssignments: {},
+    teachingAssignmentHistory: [],
+    learningPlans: {},
+    timetables: {},
+    scheduleChangeRequests: {},
+    scheduleNotifications: [],
+    config: { ...DEFAULT_GRADING_CONFIG },
+    school: { ...DEFAULT_SCHOOL_PROFILE, academicYear: '2025/2026', semester: '1' },
+  };
+
+  const mergedPlan = analyzeLegacyWorkspaceMigration({
+    workspace: wsBeforeMerge,
+    schoolMembers: members,
+    selectedSemester: '1',
+  });
+
+  // Only 1 Master Mapel Bahasa Arab remains, covering all 6 rombels
+  assert.equal(mergedPlan.nextState.subjects.length, 1);
+  assert.deepEqual(mergedPlan.nextState.subjects[0].rombels, ['1A', '1B', '3A', '3B', '5A', '5B']);
+
+  // ALL 3 distinct teachers preserved accurately per rombel!
+  const activeAsgs = Object.values(mergedPlan.nextState.teachingAssignments).filter(
+    (a) => a.status === 'active',
+  );
+  assert.equal(activeAsgs.length, 6);
+  const teacherByRombel = new Map(activeAsgs.map((a) => [a.rombel, a.teacherUid]));
+  assert.equal(teacherByRombel.get('1A'), 'u_ahmad');
+  assert.equal(teacherByRombel.get('1B'), 'u_ahmad');
+  assert.equal(teacherByRombel.get('3A'), 'u_fatimah');
+  assert.equal(teacherByRombel.get('3B'), 'u_fatimah');
+  assert.equal(teacherByRombel.get('5A'), 'u_hasan');
+  assert.equal(teacherByRombel.get('5B'), 'u_hasan');
+
+  // Per-grade teacher summaries updated on master subject
+  assert.equal(mergedPlan.nextState.subjects[0].gradeConfigs?.[1]?.teacherName, 'Ustadz Ahmad, S.Pd.I.');
+  assert.equal(mergedPlan.nextState.subjects[0].gradeConfigs?.[3]?.teacherName, 'Ustadzah Fatimah, S.Pd.I.');
+  assert.equal(mergedPlan.nextState.subjects[0].gradeConfigs?.[5]?.teacherName, 'Ustadz Hasan, S.Ag.');
+
+  // Case B: Repair already-migrated workspace where Ustadz Ahmad wrongly held blanket assignments across ALL 6 rombels
+  // while active schedules show Ustadzah Fatimah in 3A/3B and Ustadz Hasan in 5A/5B!
+  const brokenBlanketAssignments: Record<string, TeachingAssignment> = {};
+  for (const r of ['1A', '1B', '3A', '3B', '5A', '5B'] as const) {
+    const id = `asg_2025_2026_s1_${r}_barab_1_u_ahmad`;
+    brokenBlanketAssignments[id] = {
+      id,
+      academicYear: '2025/2026',
+      semester: '1',
+      rombel: r,
+      subjectId: 'barab_1',
+      teacherUid: 'u_ahmad',
+      teacherName: 'Ustadz Ahmad, S.Pd.I.',
+      curriculum: 'Kurikulum Merdeka',
+      status: 'active',
+      startDate: '2025-07-10',
+      assignedByUid: 'admin_1',
+      assignedByName: 'Admin',
+    };
+  }
+
+  const wsAlreadyMergedBroken: RaporWorkspaceState = {
+    ...mergedPlan.nextState,
+    teachingAssignments: brokenBlanketAssignments,
+    schedules: {
+      s3a: {
+        id: 's3a',
+        rombel: '3A',
+        subjectId: 'barab_1',
+        teacherUid: 'u_fatimah',
+        teacherName: 'Ustadzah Fatimah, S.Pd.I.',
+        dayOfWeek: 2,
+        startTime: '08:00',
+        endTime: '09:10',
+        semester: '1',
+        academicYear: '2025/2026',
+        isActive: true,
+      },
+      s3b: {
+        id: 's3b',
+        rombel: '3B',
+        subjectId: 'barab_1',
+        teacherUid: 'u_fatimah',
+        teacherName: 'Ustadzah Fatimah, S.Pd.I.',
+        dayOfWeek: 2,
+        startTime: '09:30',
+        endTime: '10:40',
+        semester: '1',
+        academicYear: '2025/2026',
+        isActive: true,
+      },
+      s5a: {
+        id: 's5a',
+        rombel: '5A',
+        subjectId: 'barab_1',
+        teacherUid: 'u_hasan',
+        teacherName: 'Ustadz Hasan, S.Ag.',
+        dayOfWeek: 3,
+        startTime: '08:00',
+        endTime: '09:10',
+        semester: '1',
+        academicYear: '2025/2026',
+        isActive: true,
+      },
+      s5b: {
+        id: 's5b',
+        rombel: '5B',
+        subjectId: 'barab_1',
+        teacherUid: 'u_hasan',
+        teacherName: 'Ustadz Hasan, S.Ag.',
+        dayOfWeek: 3,
+        startTime: '09:30',
+        endTime: '10:40',
+        semester: '1',
+        academicYear: '2025/2026',
+        isActive: true,
+      },
+    },
+  };
+
+  const repairPlan = analyzeLegacyWorkspaceMigration({
+    workspace: wsAlreadyMergedBroken,
+    schoolMembers: [
+      {
+        uid: 'u_ahmad',
+        displayName: 'Ustadz Ahmad, S.Pd.I.',
+        role: 'teacher',
+        assignedSubjectIds: ['barab_1'],
+        assignedRombels: ['1A', '1B', '3A', '3B', '5A', '5B'],
+      },
+      {
+        uid: 'u_fatimah',
+        displayName: 'Ustadzah Fatimah, S.Pd.I.',
+        role: 'teacher',
+        assignedSubjectIds: ['barab_1'],
+        assignedRombels: ['3A', '3B'],
+      },
+      {
+        uid: 'u_hasan',
+        displayName: 'Ustadz Hasan, S.Ag.',
+        role: 'teacher',
+        assignedSubjectIds: ['barab_1'],
+        assignedRombels: ['5A', '5B'],
+      },
+    ],
+    selectedSemester: '1',
+  });
+
+  assert.equal(repairPlan.needsMigration, true);
+  const repairedActive = Object.values(repairPlan.nextState.teachingAssignments).filter(
+    (a) => a.status === 'active',
+  );
+  const repairedMap = new Map(repairedActive.map((a) => [a.rombel, a.teacherUid]));
+  assert.equal(repairedMap.get('1A'), 'u_ahmad');
+  assert.equal(repairedMap.get('1B'), 'u_ahmad');
+  assert.equal(repairedMap.get('3A'), 'u_fatimah');
+  assert.equal(repairedMap.get('3B'), 'u_fatimah');
+  assert.equal(repairedMap.get('5A'), 'u_hasan');
+  assert.equal(repairedMap.get('5B'), 'u_hasan');
+
+  // Ustadz Ahmad's member profile trimmed back to ONLY 1A & 1B!
+  const ahmadAfter = repairPlan.nextMembers.find((m) => m.uid === 'u_ahmad')!;
+  assert.deepEqual(ahmadAfter.assignedRombels, ['1A', '1B']);
+
+  // Second run after repair is strictly idempotent!
+  const repairSecond = analyzeLegacyWorkspaceMigration({
+    workspace: repairPlan.nextState,
+    schoolMembers: repairPlan.nextMembers,
+    selectedSemester: '1',
+  });
+  assert.equal(repairSecond.needsMigration, false);
+});
