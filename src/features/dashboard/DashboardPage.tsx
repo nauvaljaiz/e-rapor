@@ -252,11 +252,11 @@ export const DashboardPage: React.FC = () => {
           badge: `${workspace.students.length} siswa`,
         },
         {
-          title: 'Manajemen Guru & Penugasan',
-          description: 'Tetapkan pengampu mata pelajaran, rombel, dan wali kelas.',
-          path: '/pengaturan/guru',
+          title: 'Data Guru & Penugasan (GTK)',
+          description: 'Kelola profil GTK guru, pengampu mata pelajaran, rombel, dan wali kelas terpusat.',
+          path: '/data-pokok/gtk/guru',
           icon: GraduationCap,
-          badge: `${schoolMembers.length} akun`,
+          badge: `${schoolMembers.length} guru`,
         },
         {
           title: 'Pengaturan Sekolah',
@@ -451,10 +451,10 @@ export const DashboardPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => navigate('/pengaturan/guru')}
+                onClick={() => navigate('/data-pokok/gtk/guru')}
                 className="text-xs font-semibold text-sky-900 underline underline-offset-2 hover:text-sky-700 cursor-pointer"
               >
-                Atur Penugasan Guru
+                Atur di Data Pokok → GTK → Guru
               </button>
             </div>
           )}

@@ -343,6 +343,8 @@ export interface DapodikPtkAssignmentHistory {
 
 export interface DapodikPtkItem {
   id: string;
+  memberUid?: string;
+  referenceCode?: string;
   nama: string;
   nik: string;
   nuptk: string;

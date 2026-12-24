@@ -238,20 +238,6 @@ export const NAVIGATION_TREE: NavModuleItem[] = [
     path: '/pengaturan/umum',
     permission: 'admin_only',
     matchPrefixes: ['/pengaturan'],
-    children: [
-      {
-        id: 'set-general',
-        label: 'Sekolah & Penilaian',
-        path: '/pengaturan/umum',
-        permission: 'admin_only',
-      },
-      {
-        id: 'set-teachers',
-        label: 'Manajemen Guru & Penugasan',
-        path: '/pengaturan/guru',
-        permission: 'admin_only',
-      },
-    ],
   },
 ];
 

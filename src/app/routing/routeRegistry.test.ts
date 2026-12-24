@@ -42,6 +42,10 @@ test('legacy redirects resolve to valid canonical routes', () => {
   const dapodikLegacy = matchAppRoute('/dapodik/profil-sekolah');
   assert.equal(dapodikLegacy.status, 'redirect');
   assert.equal(dapodikLegacy.redirectTo, '/data-pokok/profil-sekolah');
+
+  const teachersMerged = matchAppRoute('/pengaturan/guru');
+  assert.equal(teachersMerged.status, 'redirect');
+  assert.equal(teachersMerged.redirectTo, '/data-pokok/gtk/guru');
 });
 
 test('every Dapodik navigation route maps bidirectionally to a valid /data-pokok/* URL', () => {

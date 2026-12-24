@@ -2277,6 +2277,76 @@ export async function ensureCurrentTeacherMember(
   };
 }
 
+export async function upsertSchoolMemberProfile(
+  targetSchoolIdRaw: string,
+  memberUidRaw: string,
+  profile: {
+    displayName: string;
+    email?: string;
+    role?: 'admin' | 'teacher';
+    referenceCode?: string;
+    assignedSubjectIds?: string[];
+    assignedRombels?: RombelId[];
+    homeroomRombels?: RombelId[];
+  },
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return;
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const memberId = sanitizeId(memberUidRaw.trim());
+  if (!schoolId || !memberId) return;
+
+  const cleanName = (profile.displayName || memberId).trim().slice(0, 100);
+  const cleanEmail = (profile.email || '').trim().toLowerCase().slice(0, 120);
+  const role: 'admin' | 'teacher' = profile.role === 'admin' ? 'admin' : 'teacher';
+  const cleanRefCode = profile.referenceCode
+    ? profile.referenceCode.trim().toUpperCase().slice(0, 40)
+    : undefined;
+  const cleanSubjects = Array.isArray(profile.assignedSubjectIds)
+    ? Array.from(
+        new Set(
+          profile.assignedSubjectIds
+            .map((s) => sanitizeSubjectId(s))
+            .filter((s) => s.length > 0),
+        ),
+      ).slice(0, 50)
+    : undefined;
+  const cleanRombels = Array.isArray(profile.assignedRombels)
+    ? Array.from(new Set(profile.assignedRombels.filter((r) => isValidRombelId(r)))).slice(0, 60)
+    : undefined;
+  const cleanHomeroom = Array.isArray(profile.homeroomRombels)
+    ? Array.from(new Set(profile.homeroomRombels.filter((r) => isValidRombelId(r)))).slice(0, 60)
+    : undefined;
+
+  const ref = doc(db, 'schools', schoolId, 'members', memberId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    await setDoc(ref, {
+      uid: memberId,
+      displayName: cleanName,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(cleanRefCode ? { referenceCode: cleanRefCode } : {}),
+      role,
+      assignedSubjectIds: cleanSubjects || [],
+      assignedRombels: cleanRombels || [],
+      homeroomRombels: cleanHomeroom || [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await updateDoc(ref, {
+      displayName: cleanName,
+      ...(profile.email !== undefined ? { email: cleanEmail || null } : {}),
+      ...(cleanRefCode ? { referenceCode: cleanRefCode } : {}),
+      ...(profile.role ? { role } : {}),
+      ...(cleanSubjects !== undefined ? { assignedSubjectIds: cleanSubjects } : {}),
+      ...(cleanRombels !== undefined ? { assignedRombels: cleanRombels } : {}),
+      ...(cleanHomeroom !== undefined ? { homeroomRombels: cleanHomeroom } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
 export async function updateSchoolMemberAssignment(
   targetSchoolIdRaw: string,
   memberUidRaw: string,

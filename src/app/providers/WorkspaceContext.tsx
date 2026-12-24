@@ -50,10 +50,12 @@ import {
   listCloudAdmins,
   listCloudAttendanceAuditLogs,
   listSchoolMembers,
+  loadCloudDapodikDocs,
   loadCloudOverrides,
   loadLocalWorkspace,
   markCloudScheduleNotificationRead,
   mergeClassSettingsOverrides,
+  mergeDapodikCloudDocsIntoState,
   persistMigratedReferenceCodesToCloud,
   processOfflineAttendanceQueue,
   removeCloudAdmin,
@@ -83,6 +85,7 @@ import {
   syncCloudStudentsRoster,
   updateCloudScheduleChangeRequestStatus,
   updateSchoolMemberAssignment,
+  upsertSchoolMemberProfile,
   type RaporWorkspaceState,
   type ResetSchoolDataResult,
 } from '../../core/api';
@@ -149,6 +152,13 @@ import {
   buildSubjectAttendanceSessionId,
   findScheduleTimeConflict,
 } from '../../utils/subjectAttendance';
+import {
+  computeTeachingAssignmentSyncOps,
+  propagateTeacherProfileToWorkspace,
+  reconcileGtkTeachersWithMembers,
+  type ManagedMemberMergePlan,
+} from '../../utils/teacherSync';
+import { loadDapodikState, saveDapodikState } from '../../utils/dapodikEngine';
 import { convertTimetableToTeachingSchedules } from '../../utils/timetable';
 import {
   canEditSubjectGrade,
@@ -268,7 +278,18 @@ export interface WorkspaceContextValue {
     assignedSubjectIds: string[],
     assignedRombels: RombelId[],
     homeroomRombels?: RombelId[],
+    meta?: { displayName?: string; email?: string; nip?: string },
   ) => Promise<void>;
+  handleSyncGtkTeacherToWorkspace: (params: {
+    memberUid: string;
+    displayName: string;
+    email?: string;
+    oldName?: string;
+    nip?: string;
+    jenisPtk?: string;
+    aktif?: boolean;
+  }) => Promise<SchoolMemberRecord | null>;
+  handleMergeManagedTeacherMember: (plan: ManagedMemberMergePlan) => Promise<void>;
   handleRemoveMember: (memberUid: string) => Promise<void>;
   handleAddAdminUser: (uid: string, email: string, displayName: string) => Promise<void>;
   handleRemoveAdminUser: (uid: string) => Promise<void>;
@@ -774,13 +795,55 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
 
     if (adminFlag) {
       try {
-        const [adminsList, membersList] = await Promise.all([
+        const [adminsList, membersList, cloudDapodik] = await Promise.all([
           listCloudAdmins(),
           listSchoolMembers(SINGLE_SCHOOL_ID),
+          loadCloudDapodikDocs(SINGLE_SCHOOL_ID).catch(() => ({
+            hasCloudData: false,
+            docsBySection: {},
+          })),
         ]);
         if (!cancelledCheck?.()) {
-          setAdminUsers(adminsList);
-          setSchoolMembers(membersList);
+          let hydratedMembers = membersList;
+          try {
+            const localDapodik = loadDapodikState(SINGLE_SCHOOL_ID);
+            const dapodikState = cloudDapodik.hasCloudData
+              ? mergeDapodikCloudDocsIntoState(localDapodik, cloudDapodik.docsBySection)
+              : localDapodik;
+            const reconciled = reconcileGtkTeachersWithMembers({
+              state: dapodikState,
+              schoolMembers: membersList,
+              adminUids: adminsList.map((a) => a.uid),
+              bootstrappedAdminChecker: isBootstrappedAdminEmail,
+              subjects: activeSubjects,
+              school: mergedSchool,
+              teachingAssignments: overrides.teachingAssignments || {},
+            });
+            if (reconciled.changed) {
+              saveDapodikState(reconciled.nextState, SINGLE_SCHOOL_ID);
+            }
+            if (reconciled.membersToCreateOrUpdate.length > 0) {
+              for (const item of reconciled.membersToCreateOrUpdate) {
+                try {
+                  await upsertSchoolMemberProfile(SINGLE_SCHOOL_ID, item.uid, {
+                    displayName: item.displayName,
+                    email: item.email,
+                    role: 'teacher',
+                  });
+                } catch (syncErr) {
+                  console.warn('Gagal menyinkronkan profil guru GTK ke members:', item.uid, syncErr);
+                }
+              }
+              hydratedMembers = await listSchoolMembers(SINGLE_SCHOOL_ID);
+            }
+          } catch (gtkHydrateErr) {
+            console.warn('Hydrasi awal guru GTK dilewati:', gtkHydrateErr);
+          }
+
+          if (!cancelledCheck?.()) {
+            setAdminUsers(adminsList);
+            setSchoolMembers(hydratedMembers);
+          }
         }
       } catch (adminLoadErr) {
         console.warn('Gagal memuat daftar guru/admin:', adminLoadErr);
@@ -1023,38 +1086,74 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     assignedSubjectIds: string[],
     assignedRombels: RombelId[],
     homeroomRombels?: RombelId[],
+    meta?: { displayName?: string; email?: string; nip?: string },
   ) => {
     if (!user || !user.emailVerified || !verifiedAdmin) return;
     const targetMember = schoolMembers.find((m) => m.uid === memberUid);
     const isTargetActualAdmin =
       adminUsers.some((a) => a.uid === memberUid) ||
-      isBootstrappedAdminEmail(targetMember?.email);
+      isBootstrappedAdminEmail(targetMember?.email || meta?.email);
+    const targetDisplayName = (
+      meta?.displayName?.trim() ||
+      targetMember?.displayName ||
+      meta?.email ||
+      targetMember?.email ||
+      memberUid
+    ).trim();
+    const targetNip = (meta?.nip || '').trim();
 
     const cleanHomerooms = Array.isArray(homeroomRombels)
       ? Array.from(new Set(homeroomRombels))
       : undefined;
 
-    await updateSchoolMemberAssignment(
-      SINGLE_SCHOOL_ID,
-      memberUid,
-      assignedSubjectIds,
-      assignedRombels,
-      isTargetActualAdmin ? 'admin' : 'teacher',
-      cleanHomerooms,
-    );
+    if (!targetMember) {
+      let generatedRefCode: string | undefined;
+      try {
+        generatedRefCode = await refCodeServiceRef.current.generateCode(
+          'teacher',
+          { entityId: memberUid, name: targetDisplayName },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        );
+        refCodeBundle.persistLocal();
+      } catch {
+        // optional
+      }
+      await upsertSchoolMemberProfile(SINGLE_SCHOOL_ID, memberUid, {
+        displayName: targetDisplayName,
+        email: meta?.email,
+        role: isTargetActualAdmin ? 'admin' : 'teacher',
+        referenceCode: generatedRefCode,
+        assignedSubjectIds,
+        assignedRombels,
+        homeroomRombels: cleanHomerooms || [],
+      });
+    } else {
+      await updateSchoolMemberAssignment(
+        SINGLE_SCHOOL_ID,
+        memberUid,
+        assignedSubjectIds,
+        assignedRombels,
+        isTargetActualAdmin ? 'admin' : 'teacher',
+        cleanHomerooms,
+      );
+    }
 
     if (cleanHomerooms !== undefined) {
+      const currentSchool = workspaceRef.current.school;
       const nextProfiles: Record<RombelId, ClassProfile> = {
-        ...(workspace.school.classProfiles || {}),
+        ...(currentSchool.classProfiles || {}),
       };
       const displacedUids = new Set<string>();
-      const targetDisplayName = targetMember?.displayName || targetMember?.email || '';
 
       for (const [rombel, profile] of Object.entries(nextProfiles)) {
         if (profile.homeroomTeacherUid === memberUid && !cleanHomerooms.includes(rombel)) {
+          const sameName =
+            profile.homeroomTeacher.trim().toLowerCase() === targetDisplayName.toLowerCase();
           nextProfiles[rombel] = {
             ...profile,
             homeroomTeacherUid: undefined,
+            ...(sameName ? { homeroomTeacher: '', homeroomTeacherNip: undefined } : {}),
           };
         }
       }
@@ -1062,14 +1161,23 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       for (const rombel of cleanHomerooms) {
         const existing =
           nextProfiles[rombel] ||
-          normalizeClassProfile(rombel, undefined, workspace.school.homeroomTeachers?.[rombel]);
+          normalizeClassProfile(rombel, undefined, currentSchool.homeroomTeachers?.[rombel]);
+        const isReassigned = existing.homeroomTeacherUid !== memberUid;
         if (existing.homeroomTeacherUid && existing.homeroomTeacherUid !== memberUid) {
           displacedUids.add(existing.homeroomTeacherUid);
         }
         nextProfiles[rombel] = {
           ...existing,
           homeroomTeacherUid: memberUid,
-          homeroomTeacher: existing.homeroomTeacher.trim() || targetDisplayName,
+          homeroomTeacher:
+            isReassigned || !existing.homeroomTeacher.trim()
+              ? targetDisplayName
+              : existing.homeroomTeacher,
+          ...(targetNip
+            ? { homeroomTeacherNip: targetNip }
+            : isReassigned
+              ? { homeroomTeacherNip: undefined }
+              : {}),
         };
       }
 
@@ -1093,15 +1201,268 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       }
 
       const syncedSchool = syncHomeroomTeachersAndClassProfiles({
-        ...workspace.school,
+        ...currentSchool,
         classProfiles: nextProfiles,
       });
-      await saveCloudSchoolSettings(SINGLE_SCHOOL_ID, syncedSchool, workspace.config);
+      await saveCloudSchoolSettings(SINGLE_SCHOOL_ID, syncedSchool, workspaceRef.current.config);
       setWorkspace((prev) => {
         const next = { ...prev, school: syncedSchool };
         persistLocalWorkspaceForSession(next, SINGLE_SCHOOL_ID, user.uid, verifiedAdmin);
         return next;
       });
+    }
+
+    // Sync active-period TeachingAssignments so MySubjectsPage, TeachingAssignmentManagerPanel,
+    // and SchedulingPage stay synchronized with assignments saved from GTK -> Guru.
+    try {
+      const latestWs = workspaceRef.current;
+      const effectiveRombels = getEffectiveSchoolRombels(latestWs.students, latestWs.school);
+      const syncOps = computeTeachingAssignmentSyncOps({
+        teacherUid: memberUid,
+        teacherName: targetDisplayName,
+        assignedSubjectIds,
+        assignedRombels,
+        subjects: latestWs.subjects,
+        schoolRombels: effectiveRombels,
+        existingAssignments: latestWs.teachingAssignments || {},
+        academicYear: latestWs.school.academicYear,
+        semester: selectedSemester,
+      });
+
+      if (syncOps.toUpsert.length > 0 || syncOps.toDeactivate.length > 0) {
+        const actorName = currentMember?.displayName || user.displayName || user.email || 'Admin';
+        const nextAssignmentsMap = { ...(latestWs.teachingAssignments || {}) };
+        const nextHistoryEntries = [...(latestWs.teachingAssignmentHistory || [])];
+
+        for (const toDeact of syncOps.toDeactivate) {
+          const subjectObj = latestWs.subjects.find((s) => s.id === toDeact.subjectId);
+          try {
+            const { assignment, historyEntry } = await saveCloudTeachingAssignment(
+              SINGLE_SCHOOL_ID,
+              { ...toDeact, status: 'inactive' },
+              {
+                isAdmin: true,
+                actorName,
+                subjectName: subjectObj?.name || toDeact.subjectId,
+                previousAssignment: toDeact,
+                action: 'deactivated',
+              },
+            );
+            nextAssignmentsMap[assignment.id] = assignment;
+            nextHistoryEntries.unshift(historyEntry);
+          } catch (asgErr) {
+            console.warn('Gagal menonaktifkan penugasan sinkron:', toDeact.id, asgErr);
+          }
+        }
+
+        for (const toUp of syncOps.toUpsert) {
+          const subjectObj = latestWs.subjects.find((s) => s.id === toUp.subjectId);
+          const prevAsg = nextAssignmentsMap[toUp.id] || null;
+          let refCode = prevAsg?.referenceCode || toUp.referenceCode;
+          if (!refCode || isProvisionalOfflineCode(refCode)) {
+            try {
+              refCode = await refCodeServiceRef.current.generateCode(
+                'teaching_assignment',
+                { entityId: toUp.id, academicYear: toUp.academicYear },
+                getCurrentRefActor(),
+                { origin: isOnline ? 'online' : 'offline' },
+              );
+            } catch {
+              refCode = refCodeServiceRef.current.generateOfflineSafeCode('teaching_assignment');
+            }
+          }
+          try {
+            const { assignment, historyEntry } = await saveCloudTeachingAssignment(
+              SINGLE_SCHOOL_ID,
+              { ...toUp, referenceCode: refCode },
+              {
+                isAdmin: true,
+                actorName,
+                subjectName: subjectObj?.name || toUp.subjectId,
+                previousAssignment: prevAsg,
+                action: prevAsg ? (prevAsg.status !== 'active' ? 'reactivated' : 'updated') : 'created',
+              },
+            );
+            nextAssignmentsMap[assignment.id] = assignment;
+            nextHistoryEntries.unshift(historyEntry);
+          } catch (asgErr) {
+            console.warn('Gagal menyinkronkan penugasan guru ke Akademik:', toUp.id, asgErr);
+          }
+        }
+
+        refCodeBundle.persistLocal();
+        setWorkspace((prev) => {
+          const next: RaporWorkspaceState = {
+            ...prev,
+            teachingAssignments: nextAssignmentsMap,
+            teachingAssignmentHistory: nextHistoryEntries.slice(0, 300),
+          };
+          persistLocalWorkspaceForSession(next, SINGLE_SCHOOL_ID, user.uid, verifiedAdmin);
+          return next;
+        });
+      }
+    } catch (syncAsgErr) {
+      console.warn('Sinkronisasi penugasan akademik dilewati:', syncAsgErr);
+    }
+
+    const membersList = await listSchoolMembers(SINGLE_SCHOOL_ID);
+    setSchoolMembers(membersList);
+  };
+
+  const handleSyncGtkTeacherToWorkspace = async (params: {
+    memberUid: string;
+    displayName: string;
+    email?: string;
+    oldName?: string;
+    nip?: string;
+    jenisPtk?: string;
+    aktif?: boolean;
+  }): Promise<SchoolMemberRecord | null> => {
+    if (!user || !user.emailVerified || !verifiedAdmin) return null;
+    const cleanUid = params.memberUid.trim();
+    const cleanName = params.displayName.trim();
+    if (!cleanUid || !cleanName) return null;
+
+    const existingMember = schoolMembers.find((m) => m.uid === cleanUid);
+    const isTargetAdmin =
+      adminUsers.some((a) => a.uid === cleanUid) ||
+      isBootstrappedAdminEmail(existingMember?.email || params.email);
+
+    let refCode = existingMember?.referenceCode;
+    if (!refCode || isProvisionalOfflineCode(refCode)) {
+      try {
+        refCode = await refCodeServiceRef.current.generateCode(
+          'teacher',
+          { entityId: cleanUid, name: cleanName },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        );
+        refCodeBundle.persistLocal();
+      } catch {
+        refCode = refCodeServiceRef.current.generateOfflineSafeCode('teacher');
+      }
+    }
+
+    await upsertSchoolMemberProfile(SINGLE_SCHOOL_ID, cleanUid, {
+      displayName: cleanName,
+      email: params.email,
+      role: isTargetAdmin ? 'admin' : 'teacher',
+      referenceCode: refCode,
+    });
+
+    // Propagate teacher name / NIP / Kepala Sekolah across all app modules
+    const latestWs = workspaceRef.current;
+    const prop = propagateTeacherProfileToWorkspace({
+      memberUid: cleanUid,
+      oldName: params.oldName || existingMember?.displayName,
+      newName: cleanName,
+      nip: params.nip,
+      jenisPtk: params.jenisPtk,
+      school: latestWs.school,
+      subjects: latestWs.subjects,
+      teachingAssignments: latestWs.teachingAssignments || {},
+      schedules: latestWs.schedules || {},
+      timetables: latestWs.timetables || {},
+    });
+
+    const actorName = currentMember?.displayName || user.displayName || user.email || 'Admin';
+    const nextAssignmentsMap = { ...(latestWs.teachingAssignments || {}) };
+    for (const asg of prop.updatedAssignments) {
+      try {
+        const sub = latestWs.subjects.find((s) => s.id === asg.subjectId);
+        const saved = await saveCloudTeachingAssignment(SINGLE_SCHOOL_ID, asg, {
+          isAdmin: true,
+          actorName,
+          subjectName: sub?.name || asg.subjectId,
+          previousAssignment: latestWs.teachingAssignments?.[asg.id] || null,
+          action: 'updated',
+        });
+        nextAssignmentsMap[saved.assignment.id] = saved.assignment;
+      } catch (err) {
+        console.warn('Gagal menyinkronkan nama guru pada penugasan:', asg.id, err);
+      }
+    }
+
+    const nextSchedulesMap = { ...(latestWs.schedules || {}) };
+    for (const sch of prop.updatedSchedules) {
+      try {
+        const savedSch = await saveCloudSchedule(SINGLE_SCHOOL_ID, sch);
+        nextSchedulesMap[savedSch.id] = savedSch;
+      } catch (err) {
+        console.warn('Gagal menyinkronkan nama guru pada jadwal:', sch.id, err);
+      }
+    }
+
+    const nextTimetablesMap = { ...(latestWs.timetables || {}) };
+    for (const tt of prop.updatedTimetables) {
+      try {
+        const savedTt = await saveCloudTimetable(SINGLE_SCHOOL_ID, tt, { isAdmin: true });
+        nextTimetablesMap[savedTt.id] = savedTt;
+      } catch (err) {
+        console.warn('Gagal menyinkronkan nama guru pada matriks jadwal:', tt.id, err);
+      }
+    }
+
+    if (prop.schoolChanged) {
+      try {
+        await saveCloudSchoolSettings(SINGLE_SCHOOL_ID, prop.school, latestWs.config);
+      } catch (err) {
+        console.warn('Gagal menyinkronkan profil wali kelas/kepsek ke cloud:', err);
+      }
+    }
+
+    if (prop.subjectsChanged) {
+      try {
+        await saveCloudSubjects(SINGLE_SCHOOL_ID, prop.subjects);
+      } catch (err) {
+        console.warn('Gagal menyinkronkan nama guru pada master mapel ke cloud:', err);
+      }
+    }
+
+    if (
+      prop.schoolChanged ||
+      prop.subjectsChanged ||
+      prop.updatedAssignments.length > 0 ||
+      prop.updatedSchedules.length > 0 ||
+      prop.updatedTimetables.length > 0
+    ) {
+      setWorkspace((prev) => {
+        const next: RaporWorkspaceState = {
+          ...prev,
+          school: prop.schoolChanged ? prop.school : prev.school,
+          subjects: prop.subjectsChanged ? prop.subjects : prev.subjects,
+          teachingAssignments:
+            prop.updatedAssignments.length > 0 ? nextAssignmentsMap : prev.teachingAssignments,
+          schedules: prop.updatedSchedules.length > 0 ? nextSchedulesMap : prev.schedules,
+          timetables: prop.updatedTimetables.length > 0 ? nextTimetablesMap : prev.timetables,
+        };
+        persistLocalWorkspaceForSession(next, SINGLE_SCHOOL_ID, user.uid, verifiedAdmin);
+        return next;
+      });
+    }
+
+    const membersList = await listSchoolMembers(SINGLE_SCHOOL_ID);
+    setSchoolMembers(membersList);
+    return membersList.find((m) => m.uid === cleanUid) || null;
+  };
+
+  const handleMergeManagedTeacherMember = async (plan: ManagedMemberMergePlan) => {
+    if (!user || !user.emailVerified || !verifiedAdmin) return;
+    const targetAuth = schoolMembers.find((m) => m.uid === plan.toAuthUid);
+    if (!targetAuth) return;
+
+    await handleUpdateTeacherAssignment(
+      plan.toAuthUid,
+      plan.mergedSubjectIds,
+      plan.mergedRombels,
+      plan.mergedHomeroomRombels,
+      { displayName: targetAuth.displayName, email: targetAuth.email },
+    );
+
+    try {
+      await removeSchoolMemberAndLink(SINGLE_SCHOOL_ID, plan.fromManagedUid);
+    } catch (err) {
+      console.warn('Gagal menghapus placeholder guru GTK setelah migrasi:', plan.fromManagedUid, err);
     }
 
     const membersList = await listSchoolMembers(SINGLE_SCHOOL_ID);
@@ -1110,7 +1471,47 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
 
   const handleRemoveMember = async (memberUid: string) => {
     if (!user || !user.emailVerified || !isAdmin) return;
+    const targetMember = schoolMembers.find((m) => m.uid === memberUid);
+
     await removeSchoolMemberAndLink(SINGLE_SCHOOL_ID, memberUid);
+
+    // Clean stale homeroomTeacherUid references on school.classProfiles
+    const currentSchool = workspaceRef.current.school;
+    const nextProfiles: Record<RombelId, ClassProfile> = {
+      ...(currentSchool.classProfiles || {}),
+    };
+    let schoolMutated = false;
+    for (const [rombel, prof] of Object.entries(nextProfiles)) {
+      if (prof.homeroomTeacherUid === memberUid) {
+        const sameName =
+          targetMember?.displayName &&
+          prof.homeroomTeacher.trim().toLowerCase() ===
+            targetMember.displayName.trim().toLowerCase();
+        nextProfiles[rombel] = {
+          ...prof,
+          homeroomTeacherUid: undefined,
+          ...(sameName ? { homeroomTeacher: '', homeroomTeacherNip: undefined } : {}),
+        };
+        schoolMutated = true;
+      }
+    }
+    if (schoolMutated) {
+      const syncedSchool = syncHomeroomTeachersAndClassProfiles({
+        ...currentSchool,
+        classProfiles: nextProfiles,
+      });
+      try {
+        await saveCloudSchoolSettings(SINGLE_SCHOOL_ID, syncedSchool, workspaceRef.current.config);
+      } catch (err) {
+        console.warn('Gagal membersihkan wali kelas setelah hapus guru:', err);
+      }
+      setWorkspace((prev) => {
+        const next = { ...prev, school: syncedSchool };
+        persistLocalWorkspaceForSession(next, SINGLE_SCHOOL_ID, user.uid, verifiedAdmin);
+        return next;
+      });
+    }
+
     const membersList = await listSchoolMembers(SINGLE_SCHOOL_ID);
     setSchoolMembers(membersList);
   };
@@ -3307,6 +3708,8 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     handleRefreshMembers,
     handleManualCloudSync,
     handleUpdateTeacherAssignment,
+    handleSyncGtkTeacherToWorkspace,
+    handleMergeManagedTeacherMember,
     handleRemoveMember,
     handleAddAdminUser,
     handleRemoveAdminUser,

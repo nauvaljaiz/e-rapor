@@ -28,7 +28,6 @@ export type RouteViewId =
   | 'rapor'
   | 'analytics'
   | 'settings_general'
-  | 'settings_teachers'
   | 'not_found';
 
 export interface RouteDefinition {
@@ -302,17 +301,6 @@ export const CANONICAL_ROUTES: RouteDefinition[] = [
     permission: 'admin_only',
     assistantTab: 'settings',
   },
-  {
-    id: 'settings_teachers',
-    path: '/pengaturan/guru',
-    view: 'settings_teachers',
-    module: 'settings',
-    title: 'Manajemen Guru & Penugasan',
-    description: 'Kelola akun guru, penetapan mata pelajaran, rombel, dan wali kelas.',
-    breadcrumbParent: 'Pengaturan',
-    permission: 'admin_only',
-    assistantTab: 'teachers',
-  },
 ];
 
 export const LEGACY_REDIRECTS: Record<string, string> = {
@@ -343,9 +331,10 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   '/dapodik': '/data-pokok',
   '/settings': '/pengaturan/umum',
   '/pengaturan': '/pengaturan/umum',
-  '/teachers': '/pengaturan/guru',
-  '/kelola-guru': '/pengaturan/guru',
-  '/guru': '/pengaturan/guru',
+  '/pengaturan/guru': '/data-pokok/gtk/guru',
+  '/teachers': '/data-pokok/gtk/guru',
+  '/kelola-guru': '/data-pokok/gtk/guru',
+  '/guru': '/data-pokok/gtk/guru',
 };
 
 export const ASSISTANT_TAB_TO_PATH: Record<AssistantTabId, string> = {
@@ -357,7 +346,7 @@ export const ASSISTANT_TAB_TO_PATH: Record<AssistantTabId, string> = {
   classes: '/kelas',
   dapodik: '/data-pokok',
   settings: '/pengaturan/umum',
-  teachers: '/pengaturan/guru',
+  teachers: '/data-pokok/gtk/guru',
   admin: '/akademik/rekap-admin',
 };
 

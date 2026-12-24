@@ -250,8 +250,8 @@ export const FAQ_CATALOG: FaqEntry[] = [
     ],
     keywords: ['kelola guru', 'tugaskan guru', 'muat ulang guru', 'simpan tanggung jawab', 'batasi kelas'],
     shortAnswer:
-      'Di menu **Kelola Guru** (khusus Admin), klik **Muat Ulang Guru** bila ada guru baru mendaftar, pilih nama guru di panel kiri, centang **Mapel** dan **Batasi Kelas** di panel kanan, lalu tekan **Simpan Tanggung Jawab** -> **Ya, Simpan Tanggung Jawab**.',
-    suggestedActions: [{ label: 'Buka Kelola Guru', targetTab: 'teachers' }],
+      'Di menu **Data Pokok Sekolah → GTK → Guru** (khusus Admin), klik **Muat Ulang Akun** bila ada guru baru mendaftar atau klik **Tambah Guru**, pilih nama guru di panel kiri, centang **Mapel**, **Batasi Kelas**, dan **Wali Kelas** di panel kanan, lalu tekan **Simpan Tanggung Jawab** -> **Ya, Simpan & Sinkronkan**.',
+    suggestedActions: [{ label: 'Buka Data Guru (GTK)', targetTab: 'teachers' }],
     relatedGuideId: 'guide-admin-kelola-guru',
     relatedTroubleshootingId: 'ts-guru-belum-muncul',
   },

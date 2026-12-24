@@ -633,39 +633,39 @@ export const GUIDES_CATALOG: GuideDefinition[] = [
     title: 'Menugaskan Mata Pelajaran & Kelas ke Akun Guru',
     category: 'akun_pengaturan',
     summary:
-      'Panduan khusus Admin menugaskan mata pelajaran dan batasan rombel kepada akun guru yang telah mendaftar di menu Kelola Guru.',
+      'Panduan khusus Admin menugaskan mata pelajaran, batasan rombel, dan wali kelas kepada guru melalui Data Pokok Sekolah → GTK → Guru.',
     allowedRoles: ['admin', 'guest'],
     roleFocusHints: ['admin'],
     targetTab: 'teachers',
     estimatedMinutes: 4,
     prerequisites: [
       'Wajib login sebagai Admin Sekolah.',
-      'Guru bersangkutan sudah login dan memverifikasi email agar akunnya terdaftar di sekolah.',
+      'Guru sudah terdaftar di Data Pokok GTK atau sudah login dengan email terverifikasi.',
     ],
     steps: [
       {
         id: 'kg-1-muat-pilih',
-        title: 'Muat Ulang Daftar & Pilih Akun Guru',
+        title: 'Muat Ulang Daftar & Pilih Guru',
         instruction:
-          'Buka menu **Kelola Guru**. Jika guru baru saja mendaftar, klik tombol **Muat Ulang Guru** di pojok kanan atas kartu. Gunakan filter **Belum Ditugaskan** atau kotak pencarian, lalu klik kartu nama guru di panel kiri.',
-        uiLocation: 'Menu Kelola Guru -> Kolom Kiri (Daftar Akun Guru)',
+          'Buka menu **Data Pokok Sekolah → GTK → Guru**. Jika guru baru saja mendaftar, klik tombol **Muat Ulang Akun** (atau **Tambah Guru** untuk menambah profil GTK baru). Gunakan filter **Belum Ditugaskan** atau kotak pencarian, lalu klik kartu nama guru di panel kiri.',
+        uiLocation: 'Data Pokok Sekolah → GTK → Guru -> Kolom Kiri (Daftar Guru)',
         targetTab: 'teachers',
-        actionLabel: 'Buka Kelola Guru',
+        actionLabel: 'Buka Data Guru (GTK)',
         required: true,
         checklist: [
           {
             id: 'kg-chk-pilih',
-            label: 'Nama akun guru sudah ditemukan dan dipilih di panel kiri',
+            label: 'Nama guru sudah ditemukan dan dipilih di panel kiri',
             required: true,
           },
         ],
       },
       {
         id: 'kg-2-mapel-rombel',
-        title: 'Centang Mapel & Atur Batasan Kelas',
+        title: 'Centang Mapel, Batasi Kelas & Wali Kelas',
         instruction:
-          'Pada panel kanan tab **Mapel**, klik mata pelajaran yang menjadi tanggung jawab guru tersebut (atau pakai **Pilih Semua** / **Kosongkan**). Jika guru hanya mengajar kelas tertentu (bukan semua kelas pada mapel itu), buka tab **Batasi Kelas** dan klik rombelnya.',
-        uiLocation: 'Menu Kelola Guru -> Kolom Kanan -> Tab Mapel & Tab Batasi Kelas',
+          'Pada panel kanan tab **Mapel**, klik mata pelajaran yang menjadi tanggung jawab guru tersebut (atau pakai **Pilih Semua** / **Kosongkan**). Atur batasan rombel pada tab **Batasi Kelas** dan penetapan wali kelas pada tab **Wali Kelas**.',
+        uiLocation: 'Data Pokok Sekolah → GTK → Guru -> Kolom Kanan -> Tab Mapel, Batasi Kelas & Wali Kelas',
         targetTab: 'teachers',
         required: true,
         checklist: [
@@ -685,8 +685,8 @@ export const GUIDES_CATALOG: GuideDefinition[] = [
         id: 'kg-3-simpan',
         title: 'Simpan Tanggung Jawab Guru',
         instruction:
-          'Klik tombol **Simpan Tanggung Jawab** di bagian bawah panel kanan, lalu tekan **Ya, Simpan Tanggung Jawab** pada dialog konfirmasi.',
-        uiLocation: 'Menu Kelola Guru -> Bagian Bawah Panel Kanan -> Simpan Tanggung Jawab',
+          'Klik tombol **Simpan Tanggung Jawab** di bagian bawah panel kanan, lalu tekan **Ya, Simpan & Sinkronkan** pada dialog konfirmasi.',
+        uiLocation: 'Data Pokok Sekolah → GTK → Guru -> Bagian Bawah Panel Kanan -> Simpan Tanggung Jawab',
         targetTab: 'teachers',
         required: true,
         checklist: [

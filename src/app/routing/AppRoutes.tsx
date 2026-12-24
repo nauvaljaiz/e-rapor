@@ -66,11 +66,6 @@ const DapodikHub = lazy(() =>
 const SettingsView = lazy(() =>
   import('../../features/settings/SettingsPage').then((m) => ({ default: m.SettingsView })),
 );
-const TeacherManagementView = lazy(() =>
-  import('../../features/settings/TeacherManagementPage').then((m) => ({
-    default: m.TeacherManagementView,
-  })),
-);
 
 export const AppRoutes: React.FC = () => {
   const { pathname, matched, navigate, goBack } = useAppRouter();
@@ -104,6 +99,8 @@ export const AppRoutes: React.FC = () => {
     handleRefreshMembers,
     handleManualCloudSync,
     handleUpdateTeacherAssignment,
+    handleSyncGtkTeacherToWorkspace,
+    handleMergeManagedTeacherMember,
     handleRemoveMember,
     handleAddAdminUser,
     handleRemoveAdminUser,
@@ -496,26 +493,6 @@ export const AppRoutes: React.FC = () => {
           />
         );
 
-      case 'settings_teachers':
-        return user ? (
-          <TeacherManagementView
-            currentUserEmail={user.email || ''}
-            schoolName={workspace.school.schoolName}
-            school={workspace.school}
-            schoolRombels={schoolRombels}
-            isRefreshingMembers={isRefreshingMembers}
-            schoolMembers={schoolMembers}
-            adminUids={adminUsers.map((a) => a.uid)}
-            students={workspace.students}
-            subjects={workspace.subjects}
-            onRefreshMembers={() => void handleRefreshMembers()}
-            onOpenSubjectModal={() => navigate('/akademik/mata-pelajaran')}
-            onOpenAdminPanel={() => navigate('/akademik/rekap-admin')}
-            onUpdateTeacherAssignment={handleUpdateTeacherAssignment}
-            onRemoveSchoolMember={handleRemoveMember}
-          />
-        ) : null;
-
       case 'admin_grades':
         return user ? (
           <AdminGradesPanel
@@ -538,7 +515,7 @@ export const AppRoutes: React.FC = () => {
             }}
             onOpenSubjectModal={() => navigate('/akademik/mata-pelajaran')}
             onOpenSettings={() => navigate('/data-pokok/siswa')}
-            onOpenTeacherManagement={() => navigate('/pengaturan/guru')}
+            onOpenTeacherManagement={() => navigate('/data-pokok/gtk/guru')}
             adminUsers={adminUsers}
             onAddAdminUser={handleAddAdminUser}
             onRemoveAdminUser={handleRemoveAdminUser}
@@ -556,6 +533,17 @@ export const AppRoutes: React.FC = () => {
             grades={workspace.grades}
             schedules={Object.values(workspace.schedules || {})}
             schoolMembers={schoolMembers}
+            schoolRombels={schoolRombels}
+            adminUids={adminUsers.map((a) => a.uid)}
+            teachingAssignments={workspace.teachingAssignments}
+            isRefreshingMembers={isRefreshingMembers}
+            onRefreshMembers={() => void handleRefreshMembers()}
+            onOpenSubjectModal={() => navigate('/akademik/mata-pelajaran')}
+            onOpenAdminPanel={() => navigate('/akademik/rekap-admin')}
+            onUpdateTeacherAssignment={handleUpdateTeacherAssignment}
+            onSyncGtkTeacher={handleSyncGtkTeacherToWorkspace}
+            onMergeManagedTeacher={handleMergeManagedTeacherMember}
+            onRemoveSchoolMember={handleRemoveMember}
             selectedSemester={selectedSemester}
             userName={currentMember?.displayName || user.displayName || user.email || 'Admin'}
             userEmail={user.email || ''}

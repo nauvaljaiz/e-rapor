@@ -15,12 +15,14 @@ import {
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
 import type {
   GradingConfig,
+  RombelId,
   SchoolMemberRecord,
   SchoolProfile,
   Semester,
   Student,
   StudentSubjectGrade,
   SubjectInfo,
+  TeachingAssignment,
   TeachingSchedule,
 } from '../../types/rapor';
 import type {
@@ -95,7 +97,17 @@ import {
   resetCloudDapodikData,
   saveCloudDapodikSections,
 } from '../../services/dapodikStorage';
-import { formatCloudErrorMessage } from '../../services/raporStorage';
+import {
+  formatCloudErrorMessage,
+  isBootstrappedAdminEmail,
+} from '../../services/raporStorage';
+import {
+  buildManagedPtkMemberUid,
+  findMatchingMemberForPtk,
+  isManagedPtkMemberUid,
+  reconcileGtkTeachersWithMembers,
+  type ManagedMemberMergePlan,
+} from '../../utils/teacherSync';
 import { notifyError, notifyInfo, notifySuccess, notifyWarning } from '../../utils/notifications';
 import { DapodikIcon } from './dapodik/DapodikIcon';
 import { DapodikDashboardPage } from './dapodik/DapodikDashboardPage';
@@ -138,6 +150,31 @@ interface DapodikHubProps {
   grades: Record<string, StudentSubjectGrade>;
   schedules?: TeachingSchedule[];
   schoolMembers?: SchoolMemberRecord[];
+  schoolRombels?: RombelId[];
+  adminUids?: string[];
+  teachingAssignments?: Record<string, TeachingAssignment>;
+  isRefreshingMembers?: boolean;
+  onRefreshMembers?: () => void;
+  onOpenSubjectModal?: () => void;
+  onOpenAdminPanel?: () => void;
+  onUpdateTeacherAssignment?: (
+    memberUid: string,
+    assignedSubjectIds: string[],
+    assignedRombels: RombelId[],
+    homeroomRombels?: RombelId[],
+    meta?: { displayName?: string; email?: string; nip?: string },
+  ) => Promise<void>;
+  onSyncGtkTeacher?: (params: {
+    memberUid: string;
+    displayName: string;
+    email?: string;
+    oldName?: string;
+    nip?: string;
+    jenisPtk?: string;
+    aktif?: boolean;
+  }) => Promise<SchoolMemberRecord | null>;
+  onMergeManagedTeacher?: (plan: ManagedMemberMergePlan) => Promise<void>;
+  onRemoveSchoolMember?: (uid: string) => Promise<void>;
   selectedSemester: Semester;
   userName: string;
   userEmail: string;
@@ -181,6 +218,17 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   grades,
   schedules = [],
   schoolMembers = [],
+  schoolRombels = [],
+  adminUids,
+  teachingAssignments = {},
+  isRefreshingMembers = false,
+  onRefreshMembers,
+  onOpenSubjectModal,
+  onOpenAdminPanel,
+  onUpdateTeacherAssignment,
+  onSyncGtkTeacher,
+  onMergeManagedTeacher,
+  onRemoveSchoolMember,
   selectedSemester,
   userName,
   userEmail,
@@ -210,6 +258,8 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
   const lastSyncedStateRef = useRef<DapodikState | null>(null);
   const skipNextCloudSaveRef = useRef(true);
   const hasCompletedInitialPullRef = useRef(false);
+  const syncedManagedUidsRef = useRef<Set<string>>(new Set());
+  const mergedManagedPairsRef = useRef<Set<string>>(new Set());
   const saveTimerRef = useRef<number | null>(null);
   const pendingCloudSaveRef = useRef<{
     snapshot: DapodikState;
@@ -344,11 +394,62 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
 
   useEffect(() => {
     if (!hasCompletedInitialPullRef.current) return;
-    const result = reconcileDapodikWithCore({ state, school, students, subjects });
-    if (result.changed) {
-      setState(result.nextState);
+    const coreRes = reconcileDapodikWithCore({ state, school, students, subjects });
+    const workingState = coreRes.changed ? coreRes.nextState : state;
+    const gtkRes = reconcileGtkTeachersWithMembers({
+      state: workingState,
+      schoolMembers,
+      adminUids,
+      bootstrappedAdminChecker: isBootstrappedAdminEmail,
+      subjects,
+      school,
+      teachingAssignments,
+    });
+    if (gtkRes.changed) {
+      setState(gtkRes.nextState);
+    } else if (coreRes.changed) {
+      setState(coreRes.nextState);
     }
-  }, [state, school, students, subjects]);
+
+    if (onSyncGtkTeacher && gtkRes.membersToCreateOrUpdate.length > 0) {
+      for (const item of gtkRes.membersToCreateOrUpdate) {
+        if (syncedManagedUidsRef.current.has(item.uid)) continue;
+        syncedManagedUidsRef.current.add(item.uid);
+        const ptkItem = gtkRes.nextState.ptk.find((p) => p.id === item.ptkId);
+        void onSyncGtkTeacher({
+          memberUid: item.uid,
+          displayName: item.displayName,
+          email: item.email,
+          nip: ptkItem?.nip,
+          jenisPtk: ptkItem?.jenis_ptk,
+          aktif: ptkItem?.aktif,
+        }).catch(() => {
+          syncedManagedUidsRef.current.delete(item.uid);
+        });
+      }
+    }
+
+    if (onMergeManagedTeacher && gtkRes.managedMerges.length > 0) {
+      for (const plan of gtkRes.managedMerges) {
+        const pairKey = `${plan.fromManagedUid}->${plan.toAuthUid}`;
+        if (mergedManagedPairsRef.current.has(pairKey)) continue;
+        mergedManagedPairsRef.current.add(pairKey);
+        void onMergeManagedTeacher(plan).catch(() => {
+          mergedManagedPairsRef.current.delete(pairKey);
+        });
+      }
+    }
+  }, [
+    state,
+    school,
+    students,
+    subjects,
+    schoolMembers,
+    adminUids,
+    teachingAssignments,
+    onSyncGtkTeacher,
+    onMergeManagedTeacher,
+  ]);
 
   useEffect(() => {
     saveDapodikState(state, schoolId);
@@ -545,10 +646,49 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     msg = 'Data berhasil ditambahkan.',
   ) => {
     const newId = `${key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const newItem = {
+    let ptkSyncPayload: {
+      memberUid: string;
+      displayName: string;
+      email?: string;
+      nip?: string;
+      jenisPtk?: string;
+      aktif?: boolean;
+    } | null = null;
+
+    let preparedItem = {
       ...(item as Record<string, unknown>),
       id: newId,
-    } as DapodikState[K][number];
+    } as Record<string, unknown>;
+
+    if (key === 'ptk') {
+      const ptkItem = preparedItem as unknown as DapodikPtkItem;
+      if (ptkItem.kategori === 'Guru' && ptkItem.aktif) {
+        const adminSet = new Set(adminUids || []);
+        const matched = findMatchingMemberForPtk(
+          ptkItem,
+          schoolMembers,
+          adminSet,
+          isBootstrappedAdminEmail,
+        );
+        const resolvedUid =
+          matched?.uid || ptkItem.memberUid || buildManagedPtkMemberUid(newId);
+        preparedItem = {
+          ...preparedItem,
+          memberUid: resolvedUid,
+          ...(matched?.referenceCode ? { referenceCode: matched.referenceCode } : {}),
+        };
+        ptkSyncPayload = {
+          memberUid: resolvedUid,
+          displayName: ptkItem.nama,
+          email: ptkItem.email || undefined,
+          nip: ptkItem.nip || undefined,
+          jenisPtk: ptkItem.jenis_ptk || undefined,
+          aktif: ptkItem.aktif,
+        };
+      }
+    }
+
+    const newItem = preparedItem as unknown as DapodikState[K][number];
     const label = String(
       (item as Record<string, unknown>).nama ||
         (item as Record<string, unknown>).judul ||
@@ -632,6 +772,13 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
       }
     }
 
+    if (ptkSyncPayload && onSyncGtkTeacher) {
+      syncedManagedUidsRef.current.add(ptkSyncPayload.memberUid);
+      void onSyncGtkTeacher(ptkSyncPayload).catch(() => {
+        notifyWarning('Data GTK tersimpan, namun sinkron guru ke seluruh modul tertunda.');
+      });
+    }
+
     notifySuccess(msg);
   };
 
@@ -642,6 +789,15 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     msg = 'Perubahan data berhasil disimpan.',
   ) => {
     let rombelSchoolPatch: Partial<SchoolProfile> | null = null;
+    let ptkUpdateSyncPayload: {
+      memberUid: string;
+      displayName: string;
+      email?: string;
+      oldName?: string;
+      nip?: string;
+      jenisPtk?: string;
+      aktif?: boolean;
+    } | null = null;
     setState((prev) => {
       const list = prev[key] as unknown as Array<Record<string, unknown>>;
       const existing = list.find((it) => it.id === id);
@@ -665,6 +821,29 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
         else if (key === 'ruang') next = cascadeRenameRuang(next, id, oldName, newName);
         else if (key === 'kurikulum') next = cascadeRenameKurikulum(next, oldName, newName);
         else if (key === 'rombel') next = cascadeRenameRombel(next, oldName, newName);
+      }
+
+      if (key === 'ptk' && existing) {
+        const mergedPtk = {
+          ...existing,
+          ...(patch as Record<string, unknown>),
+        } as unknown as DapodikPtkItem;
+        if (mergedPtk.kategori === 'Guru' || existing.kategori === 'Guru') {
+          const resolvedUid =
+            mergedPtk.memberUid ||
+            (mergedPtk.aktif ? buildManagedPtkMemberUid(id) : '');
+          if (resolvedUid) {
+            ptkUpdateSyncPayload = {
+              memberUid: resolvedUid,
+              displayName: mergedPtk.nama,
+              email: mergedPtk.email || undefined,
+              oldName: oldName || undefined,
+              nip: mergedPtk.nip || undefined,
+              jenisPtk: mergedPtk.jenis_ptk || undefined,
+              aktif: mergedPtk.aktif,
+            };
+          }
+        }
       }
 
       if (key === 'rombel' && existing) {
@@ -727,6 +906,12 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
       });
     }
 
+    if (ptkUpdateSyncPayload && onSyncGtkTeacher) {
+      void onSyncGtkTeacher(ptkUpdateSyncPayload).catch(() => {
+        notifyWarning('Profil GTK tersimpan, namun sinkron ke seluruh modul aplikasi tertunda.');
+      });
+    }
+
     notifySuccess(msg);
   };
 
@@ -750,9 +935,21 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
     setPendingDelete({ key, id, label, msg, warning });
   };
 
-  const confirmDeleteCollectionItem = () => {
-    if (!pendingDelete) return;
-    const { key, id, label, msg } = pendingDelete;
+  const deleteCollectionItemDirect = <K extends DapodikCollectionKey>(
+    key: K,
+    id: string,
+  ) => {
+    const existing = (state[key] as unknown as Array<Record<string, unknown>>).find(
+      (it) => it.id === id,
+    );
+    const label = String(
+      existing?.nama ||
+        existing?.judul ||
+        existing?.nama_mapel ||
+        existing?.ptk_nama ||
+        existing?.kode ||
+        'data terpilih',
+    );
     setState((prev) => {
       const filtered: DapodikState = {
         ...prev,
@@ -763,6 +960,28 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
       };
       return cascadeClearDeletedLinks(filtered, key, id);
     });
+  };
+
+  const confirmDeleteCollectionItem = () => {
+    if (!pendingDelete) return;
+    const { key, id, label, msg } = pendingDelete;
+    const deletedPtk =
+      key === 'ptk' ? state.ptk.find((p) => p.id === id) || null : null;
+    setState((prev) => {
+      const filtered: DapodikState = {
+        ...prev,
+        [key]: (prev[key] as Array<{ id: string }>).filter(
+          (it) => it.id !== id,
+        ) as unknown as DapodikState[typeof key],
+        auditLogs: appendAudit(prev, key, 'Hapus', key, `Menghapus "${label}"`, id),
+      };
+      return cascadeClearDeletedLinks(filtered, key, id);
+    });
+    if (deletedPtk?.memberUid && isManagedPtkMemberUid(deletedPtk.memberUid) && onRemoveSchoolMember) {
+      void onRemoveSchoolMember(deletedPtk.memberUid).catch(() => {
+        // ignore if already removed
+      });
+    }
     setPendingDelete(null);
     notifyInfo(msg);
   };
@@ -1041,22 +1260,27 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
           next.pdExtended = nextExt;
         }
       } else if (entity === 'GTK') {
-        const added: DapodikPtkItem[] = validRows.map((r, i) => ({
-          id: `ptk-imp-${Date.now()}-${i}`,
-          nama: r.nama || 'Tanpa Nama',
-          nik: r.nik || '',
-          nuptk: r.nuptk || '',
-          nip: r.nip || '',
-          jk: r.jk === 'P' ? 'P' : 'L',
-          kategori: r.kategori === 'Tendik' ? 'Tendik' : 'Guru',
-          status_kepegawaian: r.status_kepegawaian || 'Guru Honor Sekolah',
-          jenis_ptk: r.jenis_ptk || 'Guru Kelas',
-          mapel: '-',
-          tmt_pns: '',
-          sertifikasi: 'Belum',
-          email: r.email || '',
-          aktif: true,
-        }));
+        const added: DapodikPtkItem[] = validRows.map((r, i) => {
+          const ptkId = `ptk-imp-${Date.now()}-${i}`;
+          const kategori: 'Guru' | 'Tendik' = r.kategori === 'Tendik' ? 'Tendik' : 'Guru';
+          return {
+            id: ptkId,
+            ...(kategori === 'Guru' ? { memberUid: buildManagedPtkMemberUid(ptkId) } : {}),
+            nama: r.nama || 'Tanpa Nama',
+            nik: r.nik || '',
+            nuptk: r.nuptk || '',
+            nip: r.nip || '',
+            jk: r.jk === 'P' ? 'P' : 'L',
+            kategori,
+            status_kepegawaian: r.status_kepegawaian || 'Guru Honor Sekolah',
+            jenis_ptk: r.jenis_ptk || 'Guru Kelas',
+            mapel: '-',
+            tmt_pns: '',
+            sertifikasi: 'Belum',
+            email: r.email || '',
+            aktif: true,
+          };
+        });
         next.ptk = [...added, ...prev.ptk];
       } else if (entity === 'Sarpras') {
         const added: DapodikRuangItem[] = validRows.map((r, i) => ({
@@ -1587,6 +1811,19 @@ export const DapodikHub: React.FC<DapodikHubProps> = ({
             onAdd={(item: Omit<DapodikPtkItem, 'id'>) => addCollectionItem('ptk', item)}
             onUpdate={(id, patch) => updateCollectionItem('ptk', id, patch)}
             onDelete={(id) => deleteCollectionItem('ptk', id)}
+            onDeleteDirect={(id) => deleteCollectionItemDirect('ptk', id)}
+            school={school}
+            schoolRombels={schoolRombels}
+            schoolMembers={schoolMembers}
+            adminUids={adminUids}
+            students={students}
+            subjects={subjects}
+            isRefreshingMembers={isRefreshingMembers}
+            onRefreshMembers={onRefreshMembers}
+            onOpenSubjectModal={onOpenSubjectModal}
+            onOpenAdminPanel={onOpenAdminPanel}
+            onUpdateTeacherAssignment={onUpdateTeacherAssignment}
+            onRemoveSchoolMember={onRemoveSchoolMember}
           />
         );
       case 'PesertaDidik':
