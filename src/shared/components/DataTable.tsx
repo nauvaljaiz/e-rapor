@@ -223,7 +223,7 @@ export function DapodikDataTable<T extends { id: string }>({
                 Kolom
               </button>
               {colMenuOpen && (
-                <div className="absolute left-0 mt-1.5 z-30 w-52 bg-white border border-slate-200 rounded-xl shadow-lg p-2 space-y-1">
+                <div className="absolute left-0 mt-1.5 z-[45] w-52 bg-white border border-slate-200 rounded-xl shadow-lg p-2 space-y-1">
                   <div className="px-2 py-1 text-[11px] font-semibold text-slate-500">
                     Tampilkan Kolom
                   </div>

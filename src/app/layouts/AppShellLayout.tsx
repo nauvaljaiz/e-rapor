@@ -99,7 +99,7 @@ export const AppShellLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Persistent Collapsible Desktop Sidebar (lg+) */}
       <aside
-        className={`no-print hidden lg:flex flex-col shrink-0 border-r border-slate-200/80 bg-white sticky top-0 h-screen transition-[width] duration-200 ease-out ${
+        className={`no-print hidden lg:flex flex-col shrink-0 border-r border-slate-200/80 bg-white sticky top-0 z-40 h-screen transition-[width] duration-200 ease-out ${
           sidebarCollapsed ? 'w-[68px]' : 'w-[252px]'
         }`}
       >
@@ -163,7 +163,7 @@ export const AppShellLayout: React.FC<{ children: React.ReactNode }> = ({ childr
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col min-h-screen">
         {/* Clean Contextual Top Bar */}
-        <header className="no-print sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="no-print sticky top-0 z-40 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -16,6 +20,7 @@ import {
   AnimatedSection,
   BTN_PRIMARY,
   BTN_SECONDARY,
+  ConfirmModal,
   FormField,
   INPUT_CLS,
   SELECT_CLS,
@@ -59,6 +64,12 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
   const [newSubjectId, setNewSubjectId] = useState<string>(
     subjects.find((s) => s.isActive !== false)?.id || '',
   );
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [pendingDeleteRow, setPendingDeleteRow] = useState<{
+    rowId: string;
+    label: string;
+    totalJp: number;
+  } | null>(null);
 
   const activeSubjects = useMemo(
     () => subjects.filter((s) => s.isActive !== false),
@@ -83,6 +94,83 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
     return totals;
   }, [config.teacherLoads, rombels]);
 
+  const teacherRowCountsByUid = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of config.teacherLoads) {
+      counts.set(row.teacherUid, (counts.get(row.teacherUid) || 0) + 1);
+    }
+    return counts;
+  }, [config.teacherLoads]);
+
+  // Overall symmetrical KPI summary
+  const summaryStats = useMemo(() => {
+    const totalDistributed = rombelChecks.reduce((acc, c) => acc + c.distributedTotal, 0);
+    const totalTarget = rombelChecks.reduce((acc, c) => acc + c.curriculumTargetTotal, 0);
+    const okRombels = rombelChecks.filter((c) => c.status === 'ok').length;
+    const mismatchRombels = rombelChecks.filter(
+      (c) => c.status === 'over' || c.status === 'under',
+    ).length;
+    const overRombels = rombelChecks.filter((c) => c.status === 'over').length;
+    const underRombels = rombelChecks.filter((c) => c.status === 'under').length;
+    const uniqueTeachers = new Set(config.teacherLoads.map((r) => r.teacherUid)).size;
+    return {
+      totalDistributed,
+      totalTarget,
+      okRombels,
+      mismatchRombels,
+      overRombels,
+      underRombels,
+      uniqueTeachers,
+    };
+  }, [rombelChecks, config.teacherLoads]);
+
+  // Filtered & visually grouped teacher loads (same teacher rows grouped cleanly)
+  const displayedLoads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = config.teacherLoads.filter((row) => {
+      if (!q) return true;
+      const sub = subjectMap.get(row.subjectId);
+      const subLetter = subjectCodeMap[row.subjectId] || '';
+      const tCode = teacherCodeMap[row.teacherUid] || '';
+      const compact = `${subLetter}${tCode}`.toLowerCase();
+      return (
+        row.teacherName.toLowerCase().includes(q) ||
+        (sub?.name || '').toLowerCase().includes(q) ||
+        (sub?.code || '').toLowerCase().includes(q) ||
+        compact.includes(q)
+      );
+    });
+    return [...filtered].sort(
+      (a, b) =>
+        a.teacherName.localeCompare(b.teacherName, 'id', { sensitivity: 'base' }) ||
+        (subjectMap.get(a.subjectId)?.name || '').localeCompare(
+          subjectMap.get(b.subjectId)?.name || '',
+          'id',
+          { sensitivity: 'base' },
+        ),
+    );
+  }, [config.teacherLoads, searchQuery, subjectMap, subjectCodeMap, teacherCodeMap]);
+
+  const displayedSubjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return activeSubjects;
+    return activeSubjects.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.code.toLowerCase().includes(q) ||
+        (subjectCodeMap[s.id] || '').toLowerCase().includes(q),
+    );
+  }, [activeSubjects, searchQuery, subjectCodeMap]);
+
+  const isDuplicateSelection = useMemo(
+    () =>
+      Boolean(newTeacherUid && newSubjectId) &&
+      config.teacherLoads.some(
+        (r) => r.teacherUid === newTeacherUid && r.subjectId === newSubjectId,
+      ),
+    [config.teacherLoads, newTeacherUid, newSubjectId],
+  );
+
   const handleImportFromAssignments = () => {
     onChangeConfig((prev) => ({
       ...prev,
@@ -97,13 +185,9 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
   };
 
   const handleAddLoadRow = () => {
-    if (!newTeacherUid || !newSubjectId) return;
+    if (!newTeacherUid || !newSubjectId || isDuplicateSelection) return;
     const teacher = teachers.find((t) => t.uid === newTeacherUid);
     if (!teacher) return;
-    const alreadyExists = config.teacherLoads.some(
-      (r) => r.teacherUid === newTeacherUid && r.subjectId === newSubjectId,
-    );
-    if (alreadyExists) return;
     const nextRow: TimetableTeacherLoadRow = {
       id: `load_${newTeacherUid}_${newSubjectId}_${Date.now().toString(36)}`,
       teacherUid: newTeacherUid,
@@ -135,10 +219,19 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
     }));
   };
 
-  const handleDeleteLoadRow = (rowId: string) => {
+  const handleRequestDeleteRow = (row: TimetableTeacherLoadRow, rowSum: number) => {
+    if (rowSum > 0) {
+      const subName = subjectMap.get(row.subjectId)?.name || row.subjectId;
+      setPendingDeleteRow({
+        rowId: row.id,
+        label: `${row.teacherName} — ${subName}`,
+        totalJp: rowSum,
+      });
+      return;
+    }
     onChangeConfig((prev) => ({
       ...prev,
-      teacherLoads: prev.teacherLoads.filter((r) => r.id !== rowId),
+      teacherLoads: prev.teacherLoads.filter((r) => r.id !== row.id),
     }));
   };
 
@@ -157,64 +250,173 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
   };
 
   return (
-    <AnimatedSection className="space-y-5">
-      {/* Sub-mode switcher: Pembagian Jam vs Struktur Kurikulum */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg self-start">
-          <button
-            type="button"
-            onClick={() => setSubMode('pembagian')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-              subMode === 'pembagian'
-                ? 'bg-sky-800 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white'
+    <AnimatedSection className="space-y-4">
+      {/* ============================================================ */}
+      {/* 1. BALANCED 4-CARD SYMMETRICAL SUMMARY STRIP                 */}
+      {/* ============================================================ */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-slate-200/80 rounded-xl px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-slate-500">Total JP Terbagi</div>
+          <div className="font-mono text-xl font-semibold text-slate-900 tabular-nums leading-none">
+            {summaryStats.totalDistributed}
+            <span className="text-xs font-medium text-slate-400 ml-1">JP</span>
+          </div>
+          <div className="text-[11px] text-slate-500 tabular-nums">
+            Target kurikulum: {summaryStats.totalTarget} JP/pekan
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-xl px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-slate-500">Guru &amp; Penugasan</div>
+          <div className="font-mono text-xl font-semibold text-sky-900 tabular-nums leading-none">
+            {summaryStats.uniqueTeachers}
+            <span className="text-xs font-medium text-slate-400 ml-1">Guru</span>
+          </div>
+          <div className="text-[11px] text-slate-500 tabular-nums">
+            {config.teacherLoads.length} baris Guru × Mapel
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-xl px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-slate-500">Rombel Seimbang (OK)</div>
+          <div className="font-mono text-xl font-semibold text-emerald-700 tabular-nums leading-none flex items-baseline gap-1">
+            <span>{summaryStats.okRombels}</span>
+            <span className="text-xs font-medium text-slate-400">/ {rombels.length}</span>
+          </div>
+          <div className="text-[11px] text-slate-500">
+            Pas sesuai target kurikulum
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-xl px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-slate-500">Perlu Penyesuaian</div>
+          <div
+            className={`font-mono text-xl font-semibold tabular-nums leading-none flex items-center gap-1.5 ${
+              summaryStats.overRombels > 0
+                ? 'text-rose-700'
+                : summaryStats.underRombels > 0
+                  ? 'text-amber-700'
+                  : 'text-emerald-700'
             }`}
           >
-            Pembagian Jam Guru ({config.teacherLoads.length})
+            {summaryStats.mismatchRombels === 0 ? (
+              <>
+                <CheckCircle2 className="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
+                <span className="font-sans text-base">Lengkap</span>
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{summaryStats.mismatchRombels}</span>
+                <span className="text-xs font-medium text-slate-400">Rombel</span>
+              </>
+            )}
+          </div>
+          <div className="text-[11px] text-slate-500 tabular-nums">
+            {summaryStats.mismatchRombels === 0
+              ? 'Semua kelas sesuai target'
+              : `${summaryStats.underRombels} kurang · ${summaryStats.overRombels} melebihi`}
+          </div>
+        </div>
+      </div>
+
+      {/* ============================================================ */}
+      {/* 2. MINIMALIST UNIFIED MODE & SEARCH BAR                      */}
+      {/* ============================================================ */}
+      <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Mode Pembagian Jam"
+          className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subMode === 'pembagian'}
+            onClick={() => setSubMode('pembagian')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              subMode === 'pembagian'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Pembagian Jam Guru{' '}
+            <span className="ml-1 font-mono text-[11px] text-slate-400">
+              ({config.teacherLoads.length})
+            </span>
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subMode === 'kurikulum'}
             onClick={() => setSubMode('kurikulum')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               subMode === 'kurikulum'
-                ? 'bg-sky-800 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Struktur Kurikulum (Target JP/Pekan)
+            Target Kurikulum{' '}
+            <span className="ml-1 font-mono text-[11px] text-slate-400">
+              ({activeSubjects.length})
+            </span>
           </button>
         </div>
 
-        {subMode === 'pembagian' && (
-          <button
-            type="button"
-            onClick={handleImportFromAssignments}
-            className={BTN_SECONDARY}
-          >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Tarik dari Penugasan Guru</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 sm:flex-none sm:w-56">
+            <Search
+              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                subMode === 'pembagian' ? 'Cari guru / mapel / kode...' : 'Cari mata pelajaran...'
+              }
+              aria-label="Cari baris pembagian jam"
+              className="w-full h-9 pl-8.5 pr-3 text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/15"
+            />
+          </div>
+
+          {subMode === 'pembagian' && (
+            <button
+              type="button"
+              onClick={handleImportFromAssignments}
+              title="Sinkronkan baris otomatis dari data Penugasan Guru aktif"
+              className={`${BTN_SECONDARY} !h-9 !text-xs`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tarik dari Penugasan</span>
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* ============================================================ */}
+      {/* 3A. PEMBAGIAN JAM MENGAJAR MATRIX (SYMMETRICAL & MINIMAL)    */}
+      {/* ============================================================ */}
       {subMode === 'pembagian' ? (
         <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-3 bg-slate-50/60">
-            <div>
+          {/* Symmetrical Add Row Bar */}
+          <div className="px-4 py-3.5 border-b border-slate-100 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="min-w-0">
               <h3 className="text-sm font-semibold text-slate-900">
                 Pembagian Jam Mengajar Guru × Mapel × Kelas
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Baris atas otomatis memeriksa total JP terbagi terhadap Struktur Kurikulum: <strong>OK</strong> jika pas, <strong>!!!</strong> jika melebihi target.
+                Isi jumlah JP/pekan di setiap kelas. Baris status di atas membandingkan otomatis dengan Target Kurikulum.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <select
                 aria-label="Pilih guru untuk ditambah ke pembagian jam"
                 value={newTeacherUid}
                 onChange={(e) => setNewTeacherUid(e.target.value)}
-                className={`${SELECT_CLS} h-9 text-xs min-w-[180px]`}
+                className={`${SELECT_CLS} !h-9 !text-xs !w-auto min-w-[190px]`}
               >
                 {teachers.map((t) => (
                   <option key={t.uid} value={t.uid}>
@@ -226,7 +428,7 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
                 aria-label="Pilih mata pelajaran untuk ditambah ke pembagian jam"
                 value={newSubjectId}
                 onChange={(e) => setNewSubjectId(e.target.value)}
-                className={`${SELECT_CLS} h-9 text-xs min-w-[180px]`}
+                className={`${SELECT_CLS} !h-9 !text-xs !w-auto min-w-[190px]`}
               >
                 {activeSubjects.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -237,125 +439,201 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
               <button
                 type="button"
                 onClick={handleAddLoadRow}
-                disabled={!newTeacherUid || !newSubjectId}
-                className={BTN_PRIMARY}
+                disabled={!newTeacherUid || !newSubjectId || isDuplicateSelection}
+                title={
+                  isDuplicateSelection
+                    ? 'Kombinasi guru dan mata pelajaran ini sudah ada di tabel'
+                    : 'Tambahkan baris Guru × Mapel baru'
+                }
+                className={`${BTN_PRIMARY} !h-9 !text-xs`}
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Tambah Baris</span>
+                <span>{isDuplicateSelection ? 'Sudah Ada' : 'Tambah Baris'}</span>
               </button>
             </div>
           </div>
 
+          {/* Symmetrical Scrollable Matrix Table */}
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
-                {/* Reconciliation Row (mirroring PEMBAGIAN JAM Row 3) */}
-                <tr className="bg-slate-50 border-b border-slate-200">
-                  <th colSpan={3} className="py-2 px-3 text-right text-[11px] font-semibold text-slate-600">
-                    Cek vs Kurikulum:
+                {/* Column Headers */}
+                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-slate-600 text-[11px] font-semibold">
+                  <th className="sticky left-0 z-10 bg-slate-50 py-2.5 px-4 text-left min-w-[260px] border-r border-slate-200/80">
+                    Guru &amp; Mata Pelajaran
                   </th>
-                  {rombelChecks.map((chk) => (
-                    <th key={chk.rombel} className="py-2 px-1.5 text-center font-mono">
-                      {chk.status === 'ok' ? (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                          OK
-                        </span>
-                      ) : chk.status === 'over' ? (
-                        <span
-                          title={`Melebihi target kurikulum (${chk.distributedTotal}/${chk.curriculumTargetTotal} JP)`}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[11px] font-bold"
-                        >
-                          !!! ({chk.distributedTotal})
-                        </span>
-                      ) : chk.status === 'under' ? (
-                        <span
-                          title={`Terbagi ${chk.distributedTotal} dari target ${chk.curriculumTargetTotal} JP`}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[11px] font-semibold"
-                        >
-                          {chk.distributedTotal}/{chk.curriculumTargetTotal}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 text-[11px]">0</span>
-                      )}
-                    </th>
-                  ))}
-                  <th colSpan={3} className="py-2 px-2 text-left text-[11px] text-slate-500">
-                    Total JP/pekan
-                  </th>
-                </tr>
-
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px] font-semibold">
-                  <th className="py-2.5 px-2.5 text-center w-12">Kode</th>
-                  <th className="py-2.5 px-3 text-left min-w-[170px]">Nama Guru</th>
-                  <th className="py-2.5 px-3 text-left min-w-[160px]">Mata Pelajaran</th>
                   {rombels.map((r) => (
-                    <th key={r} className="py-2.5 px-1.5 text-center font-mono min-w-[54px]">
+                    <th
+                      key={r}
+                      className="py-2.5 px-1.5 text-center font-mono w-[68px] min-w-[68px]"
+                    >
                       {r}
                     </th>
                   ))}
-                  <th className="py-2.5 px-2.5 text-center w-16">Jumlah</th>
-                  <th className="py-2.5 px-2.5 text-center w-16">Total</th>
-                  <th className="py-2.5 px-2 text-center w-10">Aksi</th>
+                  <th className="py-2.5 px-2.5 text-center w-[72px] min-w-[72px] border-l border-slate-200/80">
+                    JP Baris
+                  </th>
+                  <th className="py-2.5 px-2.5 text-center w-[76px] min-w-[76px]">
+                    Total Guru
+                  </th>
+                  <th className="py-2.5 px-2 text-center w-[52px] min-w-[52px]">
+                    Aksi
+                  </th>
+                </tr>
+
+                {/* Calm Inline Reconciliation Sub-Header */}
+                <tr className="bg-white border-b border-slate-200/80 text-[10.5px]">
+                  <th className="sticky left-0 z-10 bg-white py-1.5 px-4 text-left font-medium text-slate-400 border-r border-slate-200/80">
+                    Selisih vs Target Kurikulum
+                  </th>
+                  {rombelChecks.map((chk) => {
+                    const diff = chk.distributedTotal - chk.curriculumTargetTotal;
+                    return (
+                      <th key={chk.rombel} className="py-1.5 px-1 text-center font-mono font-semibold">
+                        {chk.status === 'ok' ? (
+                          <span
+                            title={`Pas: ${chk.distributedTotal}/${chk.curriculumTargetTotal} JP`}
+                            className="inline-flex items-center justify-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700"
+                          >
+                            <Check className="w-3 h-3" aria-hidden="true" />
+                            <span>OK</span>
+                          </span>
+                        ) : chk.status === 'over' ? (
+                          <span
+                            title={`Melebihi target: ${chk.distributedTotal}/${chk.curriculumTargetTotal} JP`}
+                            className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 tabular-nums"
+                          >
+                            +{diff}
+                          </span>
+                        ) : chk.status === 'under' ? (
+                          <span
+                            title={`Kurang: terbagi ${chk.distributedTotal} dari target ${chk.curriculumTargetTotal} JP`}
+                            className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 tabular-nums"
+                          >
+                            {diff}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300 font-normal">·</span>
+                        )}
+                      </th>
+                    );
+                  })}
+                  <th
+                    colSpan={3}
+                    className="py-1.5 px-2.5 text-center font-normal text-slate-400 border-l border-slate-200/80"
+                  >
+                    JP / pekan
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200/80">
-                {config.teacherLoads.length === 0 ? (
+
+              <tbody>
+                {displayedLoads.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={rombels.length + 6}
-                      className="py-10 px-4 text-center text-slate-500"
+                      colSpan={rombels.length + 4}
+                      className="py-12 px-4 text-center text-xs text-slate-500"
                     >
-                      Belum ada baris pembagian jam mengajar. Klik{' '}
-                      <strong className="text-slate-800">Tarik dari Penugasan Guru</strong> atau tambahkan baris manual di atas.
+                      {searchQuery.trim() ? (
+                        <span>
+                          Tidak ditemukan baris yang cocok dengan{' '}
+                          <strong className="text-slate-800">&ldquo;{searchQuery}&rdquo;</strong>.
+                        </span>
+                      ) : (
+                        <span>
+                          Belum ada pembagian jam mengajar. Klik{' '}
+                          <strong className="text-slate-800">Tarik dari Penugasan</strong> atau tambahkan baris baru di atas.
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ) : (
-                  config.teacherLoads.map((row) => {
+                  displayedLoads.map((row, idx) => {
+                    const prevRow = idx > 0 ? displayedLoads[idx - 1] : null;
+                    const isNewTeacherGroup = !prevRow || prevRow.teacherUid !== row.teacherUid;
                     const sub = subjectMap.get(row.subjectId);
                     const subLetter = subjectCodeMap[row.subjectId] || '?';
                     const tCode = teacherCodeMap[row.teacherUid];
+                    const compactCode = tCode ? `${subLetter}${tCode}` : subLetter;
                     const rowSum = rombels.reduce(
                       (acc, r) => acc + (row.hoursByRombel?.[r] || 0),
                       0,
                     );
                     const teacherTotal = teacherTotalsByUid.get(row.teacherUid) || 0;
+                    const teacherRowCount = teacherRowCountsByUid.get(row.teacherUid) || 1;
+
                     return (
-                      <tr key={row.id} className="hover:bg-slate-50/70">
-                        <td className="py-2 px-2.5 text-center font-mono font-bold text-sky-800">
-                          {tCode ? `${subLetter}${tCode}` : subLetter}
+                      <tr
+                        key={row.id}
+                        className={`group/row hover:bg-slate-50/70 transition-colors ${
+                          isNewTeacherGroup && idx > 0
+                            ? 'border-t border-slate-200'
+                            : 'border-t border-slate-100'
+                        }`}
+                      >
+                        {/* Sticky Merged Identity Cell */}
+                        <td className="sticky left-0 z-10 bg-white group-hover/row:bg-slate-50/90 py-2.5 px-4 border-r border-slate-200/80 transition-colors">
+                          <div className="font-semibold text-slate-900 truncate max-w-[240px]">
+                            {isNewTeacherGroup ? row.teacherName : (
+                              <span className="text-slate-400 font-normal">{row.teacherName}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                            <span className="px-1.5 py-px rounded bg-sky-50 border border-sky-200/80 font-mono text-[10px] font-semibold text-sky-900 shrink-0">
+                              {compactCode}
+                            </span>
+                            <span className="text-[11px] text-slate-500 truncate">
+                              {sub?.name || row.subjectId}
+                            </span>
+                          </div>
                         </td>
-                        <td className="py-2 px-3 font-medium text-slate-900">
-                          {row.teacherName}
+
+                        {/* Symmetrical Rombel Inputs */}
+                        {rombels.map((r) => {
+                          const val = row.hoursByRombel?.[r] || 0;
+                          return (
+                            <td key={r} className="py-2 px-1.5 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={40}
+                                aria-label={`JP ${row.teacherName} ${sub?.name || row.subjectId} kelas ${r}`}
+                                value={val > 0 ? val : ''}
+                                onChange={(e) => handleUpdateLoadHours(row.id, r, e.target.value)}
+                                placeholder="·"
+                                className={`w-12 h-8 text-center font-mono tabular-nums text-xs rounded-lg border transition-colors focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/15 ${
+                                  val > 0
+                                    ? 'bg-sky-50/40 border-sky-200/90 text-slate-900 font-semibold'
+                                    : 'bg-white border-slate-200/80 text-slate-400 placeholder:text-slate-300 hover:border-slate-300'
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+
+                        {/* Row JP Sum */}
+                        <td className="py-2 px-2.5 text-center font-mono tabular-nums font-semibold text-slate-800 border-l border-slate-200/80">
+                          {rowSum > 0 ? rowSum : <span className="text-slate-300 font-normal">0</span>}
                         </td>
-                        <td className="py-2 px-3 text-slate-700">
-                          {sub?.name || row.subjectId}
+
+                        {/* Teacher Total Workload */}
+                        <td
+                          title={`${row.teacherName} mengampu ${teacherRowCount} mata pelajaran (${teacherTotal} JP/pekan)`}
+                          className="py-2 px-2.5 text-center font-mono tabular-nums font-semibold text-sky-900 bg-sky-50/30"
+                        >
+                          {isNewTeacherGroup ? teacherTotal : (
+                            <span className="text-slate-300 font-normal">″</span>
+                          )}
                         </td>
-                        {rombels.map((r) => (
-                          <td key={r} className="py-1.5 px-1 text-center">
-                            <input
-                              type="number"
-                              min={0}
-                              max={40}
-                              aria-label={`JP ${row.teacherName} ${sub?.name || row.subjectId} kelas ${r}`}
-                              value={row.hoursByRombel?.[r] || ''}
-                              onChange={(e) => handleUpdateLoadHours(row.id, r, e.target.value)}
-                              placeholder="0"
-                              className="w-12 h-8 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
-                            />
-                          </td>
-                        ))}
-                        <td className="py-2 px-2.5 text-center font-mono font-semibold text-slate-900">
-                          {rowSum}
-                        </td>
-                        <td className="py-2 px-2.5 text-center font-mono font-bold text-sky-900 bg-sky-50/40">
-                          {teacherTotal}
-                        </td>
+
+                        {/* Delete Action */}
                         <td className="py-2 px-2 text-center">
                           <button
                             type="button"
-                            onClick={() => handleDeleteLoadRow(row.id)}
+                            onClick={() => handleRequestDeleteRow(row, rowSum)}
+                            title={rowSum > 0 ? `Hapus baris (${rowSum} JP)` : 'Hapus baris kosong'}
                             aria-label={`Hapus baris ${row.teacherName} ${sub?.name || ''}`}
-                            className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                            className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-slate-300 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
@@ -365,77 +643,148 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
                   })
                 )}
               </tbody>
+
+              {/* Symmetrical Grand Total Footer */}
+              <tfoot>
+                <tr className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-800">
+                  <td className="sticky left-0 z-10 bg-slate-50 py-2.5 px-4 text-left text-[11px] uppercase tracking-wide text-slate-500 border-r border-slate-200/80">
+                    Total JP Terbagi
+                  </td>
+                  {rombelChecks.map((chk) => (
+                    <td
+                      key={chk.rombel}
+                      title={`Terbagi ${chk.distributedTotal} / Target ${chk.curriculumTargetTotal} JP`}
+                      className={`py-2.5 px-1.5 text-center font-mono tabular-nums ${
+                        chk.status === 'over'
+                          ? 'text-rose-700'
+                          : chk.status === 'ok'
+                            ? 'text-emerald-700'
+                            : 'text-slate-800'
+                      }`}
+                    >
+                      {chk.distributedTotal}
+                    </td>
+                  ))}
+                  <td className="py-2.5 px-2.5 text-center font-mono tabular-nums text-sky-900 border-l border-slate-200/80">
+                    {summaryStats.totalDistributed}
+                  </td>
+                  <td colSpan={2} className="py-2.5 px-2 text-center text-[11px] font-normal text-slate-500">
+                    dari {summaryStats.totalTarget} JP
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
       ) : (
-        /* STRUKTUR KURIKULUM (Target JP per Pekan per Mapel × Kelas) */
+        /* ============================================================ */
+        /* 3B. STRUKTUR KURIKULUM (SYMMETRICAL TARGET JP TABLE)         */
+        /* ============================================================ */
         <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 bg-slate-50/60">
+          <div className="px-4 py-3.5 border-b border-slate-100">
             <h3 className="text-sm font-semibold text-slate-900">
-              Struktur Kurikulum — Alokasi Waktu per Pekan (JP)
+              Struktur Kurikulum — Target JP per Pekan
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tentukan target JP per pekan untuk setiap mata pelajaran dan rombel. Total per kolom digunakan otomatis untuk memverifikasi Pembagian Jam Guru.
+              Tetapkan target JP/pekan untuk setiap mata pelajaran dan rombel sebagai acuan otomatis rekonsiliasi Pembagian Jam Guru.
             </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px] font-semibold">
-                  <th className="py-2.5 px-2.5 text-center w-12">Kode</th>
-                  <th className="py-2.5 px-3 text-left min-w-[200px]">Mata Pelajaran</th>
+                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-slate-600 text-[11px] font-semibold">
+                  <th className="sticky left-0 z-10 bg-slate-50 py-2.5 px-4 text-left min-w-[260px] border-r border-slate-200/80">
+                    Mata Pelajaran
+                  </th>
                   {rombels.map((r) => (
-                    <th key={r} className="py-2.5 px-1.5 text-center font-mono min-w-[54px]">
+                    <th
+                      key={r}
+                      className="py-2.5 px-1.5 text-center font-mono w-[68px] min-w-[68px]"
+                    >
                       {r}
                     </th>
                   ))}
-                  <th className="py-2.5 px-3 text-center w-20">Total</th>
+                  <th className="py-2.5 px-3 text-center w-[84px] min-w-[84px] border-l border-slate-200/80">
+                    Total JP
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200/80">
-                {activeSubjects.map((sub) => {
-                  const perRombel = config.curriculumTargetJp[sub.id] || {};
-                  const rowSum = rombels.reduce((acc, r) => acc + (perRombel[r] || 0), 0);
-                  return (
-                    <tr key={sub.id} className="hover:bg-slate-50/70">
-                      <td className="py-2 px-2.5 text-center font-mono font-bold text-sky-800">
-                        {subjectCodeMap[sub.id] || '-'}
-                      </td>
-                      <td className="py-2 px-3 font-medium text-slate-900">{sub.name}</td>
-                      {rombels.map((r) => (
-                        <td key={r} className="py-1.5 px-1 text-center">
-                          <input
-                            type="number"
-                            min={0}
-                            max={40}
-                            aria-label={`Target JP ${sub.name} kelas ${r}`}
-                            value={perRombel[r] || ''}
-                            onChange={(e) => handleUpdateCurriculumJp(sub.id, r, e.target.value)}
-                            placeholder="0"
-                            className="w-12 h-8 text-center font-mono tabular-nums text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
-                          />
+              <tbody className="divide-y divide-slate-100">
+                {displayedSubjects.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={rombels.length + 2}
+                      className="py-12 px-4 text-center text-xs text-slate-500"
+                    >
+                      Tidak ditemukan mata pelajaran yang cocok dengan{' '}
+                      <strong className="text-slate-800">&ldquo;{searchQuery}&rdquo;</strong>.
+                    </td>
+                  </tr>
+                ) : (
+                  displayedSubjects.map((sub) => {
+                    const perRombel = config.curriculumTargetJp[sub.id] || {};
+                    const rowSum = rombels.reduce((acc, r) => acc + (perRombel[r] || 0), 0);
+                    return (
+                      <tr key={sub.id} className="group/row hover:bg-slate-50/70 transition-colors">
+                        <td className="sticky left-0 z-10 bg-white group-hover/row:bg-slate-50/90 py-2.5 px-4 border-r border-slate-200/80 transition-colors">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="inline-flex items-center justify-center min-w-[28px] px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200/80 font-mono text-[10px] font-semibold text-slate-700 shrink-0">
+                              {subjectCodeMap[sub.id] || '-'}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-900 truncate max-w-[220px]">
+                                {sub.name}
+                              </div>
+                              <div className="font-mono text-[10px] text-slate-400">
+                                {sub.code}
+                              </div>
+                            </div>
+                          </div>
                         </td>
-                      ))}
-                      <td className="py-2 px-3 text-center font-mono font-semibold text-slate-900">
-                        {rowSum}
-                      </td>
-                    </tr>
-                  );
-                })}
+                        {rombels.map((r) => {
+                          const val = perRombel[r] || 0;
+                          return (
+                            <td key={r} className="py-2 px-1.5 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={40}
+                                aria-label={`Target JP ${sub.name} kelas ${r}`}
+                                value={val > 0 ? val : ''}
+                                onChange={(e) => handleUpdateCurriculumJp(sub.id, r, e.target.value)}
+                                placeholder="·"
+                                className={`w-12 h-8 text-center font-mono tabular-nums text-xs rounded-lg border transition-colors focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/15 ${
+                                  val > 0
+                                    ? 'bg-sky-50/40 border-sky-200/90 text-slate-900 font-semibold'
+                                    : 'bg-white border-slate-200/80 text-slate-400 placeholder:text-slate-300 hover:border-slate-300'
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+                        <td className="py-2 px-3 text-center font-mono tabular-nums font-semibold text-slate-900 border-l border-slate-200/80">
+                          {rowSum > 0 ? rowSum : <span className="text-slate-300 font-normal">0</span>}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
               <tfoot>
-                <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
-                  <td colSpan={2} className="py-2.5 px-3 text-right">
-                    Jumlah JP Kurikulum / Pekan
+                <tr className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900">
+                  <td className="sticky left-0 z-10 bg-slate-50 py-2.5 px-4 text-left text-[11px] uppercase tracking-wide text-slate-500 border-r border-slate-200/80">
+                    Jumlah Target JP / Pekan
                   </td>
                   {rombelChecks.map((chk) => (
-                    <td key={chk.rombel} className="py-2.5 px-1.5 text-center font-mono text-sky-900">
+                    <td
+                      key={chk.rombel}
+                      className="py-2.5 px-1.5 text-center font-mono tabular-nums text-sky-900"
+                    >
                       {chk.curriculumTargetTotal}
                     </td>
                   ))}
-                  <td className="py-2.5 px-3 text-center font-mono text-sky-900">
-                    {rombelChecks.reduce((acc, c) => acc + c.curriculumTargetTotal, 0)}
+                  <td className="py-2.5 px-3 text-center font-mono tabular-nums text-sky-900 border-l border-slate-200/80">
+                    {summaryStats.totalTarget}
                   </td>
                 </tr>
               </tfoot>
@@ -443,6 +792,29 @@ export const TimetableCurriculumLoadPanel: React.FC<TimetableCurriculumLoadPanel
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={pendingDeleteRow !== null}
+        title="Hapus Baris Pembagian Jam?"
+        description={
+          pendingDeleteRow
+            ? `Baris "${pendingDeleteRow.label}" memiliki alokasi ${pendingDeleteRow.totalJp} JP/pekan. Menghapusnya akan menghilangkan target kuota pada matriks jadwal.`
+            : ''
+        }
+        variant="danger"
+        confirmLabel="Ya, Hapus Baris"
+        onCancel={() => setPendingDeleteRow(null)}
+        onConfirm={() => {
+          if (pendingDeleteRow) {
+            const targetId = pendingDeleteRow.rowId;
+            onChangeConfig((prev) => ({
+              ...prev,
+              teacherLoads: prev.teacherLoads.filter((r) => r.id !== targetId),
+            }));
+          }
+          setPendingDeleteRow(null);
+        }}
+      />
     </AnimatedSection>
   );
 };

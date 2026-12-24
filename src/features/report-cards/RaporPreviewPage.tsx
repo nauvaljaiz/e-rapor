@@ -919,8 +919,8 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] border-collapse border border-slate-300 text-xs">
+            <div className="overflow-x-auto" data-table-unbounded="true">
+              <table data-no-sticky-head="true" className="w-full min-w-[620px] border-collapse border border-slate-300 text-xs">
                 <thead>
                   <tr className="bg-sky-900 text-white">
                     <th className="border border-slate-300 px-2 py-2 text-center w-9">No</th>

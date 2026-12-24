@@ -5,6 +5,7 @@ import {
   Grid3X3,
   Layers,
   LayoutDashboard,
+  Plus,
   Printer,
   RefreshCw,
   Save,
@@ -61,6 +62,7 @@ import {
   TimetableSettingsPanel,
 } from './TimetableCurriculumLoadPanel';
 import { TimetablePeriodEditor } from './TimetablePeriodEditor';
+import { ManualSchedulePage } from './ManualSchedulePage';
 import {
   ClassSchedulePanel,
   MasterPrintSchedulePanel,
@@ -68,7 +70,6 @@ import {
 } from './TimetablePrintViews';
 import {
   CopyScheduleModal,
-  ManualScheduleModal,
   TimetableDashboardPanel,
   TimetableOperationsSuite,
   TimetableValidationAssistantPanel,
@@ -112,7 +113,7 @@ interface SchedulingPageProps {
 }
 
 type AdminPrimaryTab = 'overview' | 'schedule' | 'validation' | 'operations' | 'print_settings';
-type ScheduleSubTab = 'matrix' | 'pembagian' | 'jam_waktu';
+type ScheduleSubTab = 'matrix' | 'tambah_jadwal' | 'pembagian' | 'jam_waktu';
 type PrintSettingsSubTab = 'per_guru' | 'per_kelas' | 'cetak_induk' | 'alokasi_waktu';
 type TeacherSchedulingTab = 'my_schedule' | 'homeroom_class';
 
@@ -171,7 +172,6 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
   const [printSubTab, setPrintSubTab] = useState<PrintSettingsSubTab>('per_guru');
   const [teacherTab, setTeacherTab] = useState<TeacherSchedulingTab>('my_schedule');
 
-  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
 
   useEffect(() => {
@@ -506,6 +506,9 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
     if (target === 'matrix') {
       setPrimaryTab('schedule');
       setScheduleSubTab('matrix');
+    } else if (target === 'tambah_jadwal') {
+      setPrimaryTab('schedule');
+      setScheduleSubTab('tambah_jadwal');
     } else if (target === 'pembagian') {
       setPrimaryTab('schedule');
       setScheduleSubTab('pembagian');
@@ -833,7 +836,10 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
             onChangeConfig={handleChangeConfig}
             onPublishSchedule={handlePublishSchedule}
             onChangePublicationStatus={handleChangePublicationStatus}
-            onOpenManualModal={() => setIsManualModalOpen(true)}
+            onOpenManualModal={() => {
+              setPrimaryTab('schedule');
+              setScheduleSubTab('tambah_jadwal');
+            }}
             onOpenCopyModal={() => setIsCopyModalOpen(true)}
             onJumpToTab={handleJumpToSection}
           />
@@ -854,6 +860,18 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
                 >
                   <Grid3X3 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Matriks Interaktif</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleSubTab('tambah_jadwal')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                    scheduleSubTab === 'tambah_jadwal'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tambah Jadwal</span>
                 </button>
                 <button
                   type="button"
@@ -903,8 +921,29 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
                 onChangeConfig={handleChangeConfig}
                 onGoToPembagian={() => setScheduleSubTab('pembagian')}
                 onGoToPeriods={() => setScheduleSubTab('jam_waktu')}
-                onOpenManualModal={() => setIsManualModalOpen(true)}
+                onOpenManualModal={() => setScheduleSubTab('tambah_jadwal')}
                 onOpenCopyModal={() => setIsCopyModalOpen(true)}
+              />
+            ) : scheduleSubTab === 'tambah_jadwal' ? (
+              <ManualSchedulePage
+                config={activeConfig}
+                rombels={rombels}
+                subjects={subjects}
+                teachers={teachers}
+                assignments={assignmentsList}
+                onBack={() => setScheduleSubTab('matrix')}
+                onApplyPlacement={({ day, periodNos, rombel, entry }) => {
+                  handleChangeConfig((prev) => {
+                    const nextCells = { ...prev.cells };
+                    for (const pNo of periodNos) {
+                      nextCells[buildTimetableCellKey(day, pNo, rombel)] = entry;
+                    }
+                    return { ...prev, cells: nextCells };
+                  });
+                  notifySuccess(
+                    `${periodNos.length} jam pelajaran (${getTimetableDayLabel(day)}, Kelas ${rombel}) ditambahkan ke draf.`,
+                  );
+                }}
               />
             ) : scheduleSubTab === 'jam_waktu' ? (
               <TimetablePeriodEditor
@@ -1064,29 +1103,6 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
           </div>
         )}
       </AnimatedTabPanel>
-
-      {/* Manual / Block Scheduling Modal */}
-      <ManualScheduleModal
-        isOpen={isManualModalOpen}
-        onClose={() => setIsManualModalOpen(false)}
-        config={activeConfig}
-        rombels={rombels}
-        subjects={subjects}
-        teachers={teachers}
-        assignments={assignmentsList}
-        onApplyPlacement={({ day, periodNos, rombel, entry }) => {
-          handleChangeConfig((prev) => {
-            const nextCells = { ...prev.cells };
-            for (const pNo of periodNos) {
-              nextCells[buildTimetableCellKey(day, pNo, rombel)] = entry;
-            }
-            return { ...prev, cells: nextCells };
-          });
-          notifySuccess(
-            `${periodNos.length} jam pelajaran (${getTimetableDayLabel(day)}, Kelas ${rombel}) ditambahkan ke draf.`,
-          );
-        }}
-      />
 
       {/* Copy Schedule with Conflict Preview Modal */}
       <CopyScheduleModal

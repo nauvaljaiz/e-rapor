@@ -123,6 +123,52 @@
     background-color: #f8fafc !important;
     box-shadow: 0 0 0 2px rgb(3 105 161 / 0.16);
   }
+
+  /* Default viewport-bounded vertical scroll so sticky <thead> freezes on every tall table;
+     kept inside @layer base so tables with explicit utility max-h-[...] still win naturally. */
+  .overflow-x-auto:has(> table):not([data-table-unbounded="true"]) {
+    overflow-y: auto;
+    max-height: min(72vh, 720px);
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* ============================================================
+   GLOBAL TABLE STACKING ISOLATION & FROZEN HEADER ROWS
+   Unlayered so strict layer hierarchy overrides stray z-10/z-30
+   utilities inside any of the 61 tables across the app:
+   - Table container: isolated z-0 (NEVER overlaps navbar z-40,
+     sidebar z-40, popovers z-45, modals z-50, toasts z-75,
+     dropdowns z-90, or tooltips z-95)
+   - Inside table: sticky body/foot cols (10) < sticky thead (20)
+     < sticky header × sticky column corner cells (30).
+   ============================================================ */
+div:has(> table) {
+  position: relative;
+  isolation: isolate;
+  z-index: 0;
+}
+
+table:not([data-no-sticky-head="true"]) > thead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: #f8fafc;
+  box-shadow: 0 1px 0 0 #e2e8f0;
+}
+
+table > tbody td[data-sticky-column],
+table > tbody td[class*="sticky"],
+table > tfoot td[data-sticky-column],
+table > tfoot td[class*="sticky"] {
+  z-index: 10;
+}
+
+table > thead th[data-sticky-column],
+table > thead th[class*="sticky"],
+table > thead td[data-sticky-column],
+table > thead td[class*="sticky"] {
+  z-index: 30;
 }
 
 .tabular-nums {
@@ -240,5 +286,19 @@
     width: 100% !important;
     max-width: none !important;
     opacity: 1 !important;
+  }
+
+  /* Disable table scroll bounds & sticky headers when printing */
+  div:has(> table) {
+    max-height: none !important;
+    overflow: visible !important;
+    isolation: auto !important;
+  }
+
+  table > thead,
+  table th,
+  table td {
+    position: static !important;
+    box-shadow: none !important;
   }
 }

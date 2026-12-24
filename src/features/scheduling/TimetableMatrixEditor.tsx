@@ -468,7 +468,7 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -3, scale: 0.98 }}
                     transition={{ duration: 0.14, ease: EASE_SMOOTH }}
-                    className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30"
+                    className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-[45]"
                   >
                     <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Kuas Kegiatan Sekolah
