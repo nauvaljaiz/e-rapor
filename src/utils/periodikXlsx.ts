@@ -41,12 +41,19 @@ export interface ParsedPeriodikImportRow {
   errors: string[];
 }
 
+export interface PeriodikScopeFilter {
+  mode: 'all' | 'tingkat' | 'kelas';
+  grade?: number;
+  rombel?: string;
+}
+
 export interface ParsedPeriodikImportResult {
   rows: ParsedPeriodikImportRow[];
   validRows: ParsedPeriodikImportRow[];
   matchedCount: number;
   unmatchedCount: number;
   invalidCount: number;
+  skippedOutOfScopeCount: number;
   sheetNames: string[];
 }
 
@@ -478,8 +485,9 @@ export function parsePeriodikWorkbookBuffer(params: {
   students: ReadonlyArray<Student>;
   defaultAcademicYear: string;
   defaultSemester: Semester;
+  scopeFilter?: PeriodikScopeFilter;
 }): ParsedPeriodikImportResult {
-  const { buffer, students, defaultAcademicYear, defaultSemester } = params;
+  const { buffer, students, defaultAcademicYear, defaultSemester, scopeFilter } = params;
   const workbook = XLSX.read(buffer, { type: 'array' });
 
   // Build fast student lookup maps
@@ -546,8 +554,13 @@ export function parsePeriodikWorkbookBuffer(params: {
 
   const parsedMap = new Map<string, ParsedPeriodikImportRow>();
   const unmatchedOrInvalid: ParsedPeriodikImportRow[] = [];
+  let skippedOutOfScopeCount = 0;
 
   for (const sheetName of orderedSheetNames) {
+    const lowSheet = sheetName.trim().toLowerCase();
+    if (lowSheet.includes('panduan') || lowSheet.includes('petunjuk') || lowSheet.includes('guide')) {
+      continue;
+    }
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
     const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
@@ -566,8 +579,14 @@ export function parsePeriodikWorkbookBuffer(params: {
 
       const rawNis = cols.nisIdx >= 0 ? normalizeText(row[cols.nisIdx]) : '';
       const rawName = cols.nameIdx >= 0 ? normalizeText(row[cols.nameIdx]) : '';
+      const scopeFallbackRombel =
+        scopeFilter?.mode === 'kelas' && scopeFilter.rombel
+          ? scopeFilter.rombel.trim().toUpperCase()
+          : '';
       const rawRombel =
-        (cols.rombelIdx >= 0 ? normalizeText(row[cols.rombelIdx]) : '') || sheetFallbackRombel;
+        (cols.rombelIdx >= 0 ? normalizeText(row[cols.rombelIdx]) : '') ||
+        sheetFallbackRombel ||
+        scopeFallbackRombel;
 
       if (!rawNis && !rawName) continue;
       const lowerName = rawName.toLowerCase();
@@ -606,6 +625,23 @@ export function parsePeriodikWorkbookBuffer(params: {
 
       const errors: string[] = [];
       const student = resolveStudent(rawNis, rawName, rawRombel);
+      const effectiveRombel = (student?.rombel || normalizeRombelLabel(rawRombel) || rawRombel)
+        .trim()
+        .toUpperCase();
+
+      if (scopeFilter?.mode === 'kelas' && scopeFilter.rombel) {
+        if (effectiveRombel && effectiveRombel !== scopeFilter.rombel.trim().toUpperCase()) {
+          skippedOutOfScopeCount++;
+          continue;
+        }
+      } else if (scopeFilter?.mode === 'tingkat' && scopeFilter.grade) {
+        const gradeMatch = effectiveRombel.match(/^([1-6])/);
+        if (gradeMatch && Number(gradeMatch[1]) !== scopeFilter.grade) {
+          skippedOutOfScopeCount++;
+          continue;
+        }
+      }
+
       if (!student) {
         errors.push('Siswa tidak ditemukan di daftar siswa aktif (cek NIS / Nama / Rombel)');
       }
@@ -660,6 +696,7 @@ export function parsePeriodikWorkbookBuffer(params: {
     matchedCount: validRows.length,
     unmatchedCount,
     invalidCount,
+    skippedOutOfScopeCount,
     sheetNames: workbook.SheetNames,
   };
 }
