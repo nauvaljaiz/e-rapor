@@ -403,6 +403,9 @@ export function resolveSubjectWithAssignmentContext(params: {
     return {
       ...baseResolved,
       teacherName,
+      ...(learningPlan?.gradingMethodConfig
+        ? { gradingMethodConfig: learningPlan.gradingMethodConfig }
+        : {}),
     };
   }
 
@@ -437,7 +440,56 @@ export function resolveSubjectWithAssignmentContext(params: {
     tpLabels,
     tpKktpCounts,
     tpKktpLabels,
+    ...(learningPlan.gradingMethodConfig
+      ? { gradingMethodConfig: learningPlan.gradingMethodConfig }
+      : {}),
   };
+}
+
+/**
+ * Resolves a subject list for a specific `(rombel, academicYear, semester)` with any
+ * active AssignmentLearningPlan (including per-subject/per-class `gradingMethodConfig`).
+ */
+export function resolveSubjectsForRombelWithPlans(params: {
+  subjects: ReadonlyArray<SubjectInfo>;
+  rombel: RombelId;
+  academicYear: string;
+  semester: Semester;
+  assignments?: Record<string, TeachingAssignment>;
+  learningPlans?: Record<string, AssignmentLearningPlan>;
+  preferredTeacherUid?: string | null;
+}): SubjectInfo[] {
+  const {
+    subjects,
+    rombel,
+    academicYear,
+    semester,
+    assignments,
+    learningPlans,
+    preferredTeacherUid,
+  } = params;
+  const allAssignments = Object.values(assignments || {});
+  if (allAssignments.length === 0 && Object.keys(learningPlans || {}).length === 0) {
+    return [...subjects];
+  }
+  return subjects.map((sub) => {
+    const matchedAsg = findAssignmentForSubjectRombel({
+      assignments: allAssignments,
+      subjectId: sub.id,
+      rombel,
+      academicYear,
+      semester,
+      preferredTeacherUid,
+    });
+    if (!matchedAsg) return sub;
+    const plan = learningPlans?.[matchedAsg.id] || null;
+    return resolveSubjectWithAssignmentContext({
+      subject: sub,
+      rombel,
+      assignment: matchedAsg,
+      learningPlan: plan,
+    });
+  });
 }
 
 /**

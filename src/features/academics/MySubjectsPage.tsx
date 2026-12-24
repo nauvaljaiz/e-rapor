@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpen,
+  Calculator,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   AssignmentLearningPlan,
+  GradingConfig,
   LearningResourceItem,
   LearningResourceKind,
   LearningTargetCriterion,
@@ -26,6 +28,7 @@ import type {
   Semester,
   Student,
   StudentSubjectGrade,
+  SubjectGradingMethodConfig,
   SubjectInfo,
   TeachingAssignment,
   TeachingSchedule,
@@ -59,6 +62,9 @@ import {
 } from '../../utils/teachingAssignments';
 import { formatCloudErrorMessage } from '../../core/errors';
 import { notifyError, notifySuccess } from '../../utils/notifications';
+import { GRADING_METHOD_LABELS } from '../../utils/gradingMethods';
+import { DEFAULT_GRADING_CONFIG } from '../../utils/grading';
+import { GradingMethodSettingsPanel } from './GradingMethodSettingsPanel';
 
 interface MySubjectsPageProps {
   currentUserUid: string;
@@ -69,6 +75,7 @@ interface MySubjectsPageProps {
   subjects: SubjectInfo[];
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
+  schoolConfig?: GradingConfig;
   schedules: Record<string, TeachingSchedule>;
   assignments: Record<string, TeachingAssignment>;
   learningPlans: Record<string, AssignmentLearningPlan>;
@@ -83,7 +90,7 @@ interface MySubjectsPageProps {
   onOpenClassSchedule: (rombel: RombelId) => void;
 }
 
-type LearningTab = 'tp' | 'kktp' | 'materi' | 'jadwal_riwayat';
+type LearningTab = 'tp' | 'kktp' | 'materi' | 'metode_nilai' | 'jadwal_riwayat';
 
 export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
   currentUserUid,
@@ -94,6 +101,7 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
   subjects,
   students,
   grades,
+  schoolConfig = DEFAULT_GRADING_CONFIG,
   schedules,
   assignments,
   learningPlans,
@@ -153,6 +161,7 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
         savedPlan={learningPlans[targetAssignment!.id] || null}
         students={students.filter((s) => s.rombel === targetAssignment!.rombel)}
         grades={grades}
+        schoolConfig={schoolConfig}
         schedules={Object.values(schedules).filter(
           (sch) =>
             sch.isActive &&
@@ -282,6 +291,14 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
+                      <span>Metode Pengolahan Nilai</span>
+                      <span className="font-medium text-sky-900 truncate max-w-[180px]">
+                        {plan?.gradingMethodConfig
+                          ? `${GRADING_METHOD_LABELS[plan.gradingMethodConfig.method]} (v${plan.gradingMethodConfig.version})`
+                          : 'Standar Sekolah'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600">
                       <span>Kelengkapan Perangkat</span>
                       <StatusBadge
                         tone={
@@ -346,6 +363,7 @@ interface AssignmentLearningWorkspaceProps {
   savedPlan: AssignmentLearningPlan | null;
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
+  schoolConfig: GradingConfig;
   schedules: TeachingSchedule[];
   actorUid: string;
   actorName: string;
@@ -361,6 +379,7 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
   savedPlan,
   students,
   grades,
+  schoolConfig,
   schedules,
   actorUid,
   actorName,
@@ -613,6 +632,23 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
     }
   };
 
+  const handleSaveGradingMethod = async (nextConfig: SubjectGradingMethodConfig) => {
+    const summaryNote = `Memperbarui metode pengolahan nilai ke ${GRADING_METHOD_LABELS[nextConfig.method]} (v${nextConfig.version}).`;
+    const nextPlan: AssignmentLearningPlan = {
+      ...planDraft,
+      gradingMethodConfig: nextConfig,
+      history: appendLearningPlanHistory(planDraft.history, {
+        actorUid,
+        actorName,
+        section: 'Pengaturan',
+        summary: summaryNote,
+      }),
+    };
+    const saved = await onSavePlan(nextPlan);
+    setPlanDraft(structuredClone(saved));
+    setDirtySection(null);
+  };
+
   // Student achievement summary for selected TP
   const selectedTpIndex = selectedTp
     ? planDraft.learningTargets.findIndex((t) => t.id === selectedTp.id)
@@ -699,6 +735,7 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
           { id: 'tp' as const, label: `Tujuan Pembelajaran (${planDraft.learningTargets.length})`, icon: Layers },
           { id: 'kktp' as const, label: 'Kriteria Ketercapaian (KKTP)', icon: CheckCircle2 },
           { id: 'materi' as const, label: `Materi & Perangkat (${planDraft.learningResources.length})`, icon: FileText },
+          { id: 'metode_nilai' as const, label: 'Metode Pengolahan Nilai', icon: Calculator },
           { id: 'jadwal_riwayat' as const, label: 'Jadwal & Riwayat', icon: History },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -1138,7 +1175,22 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
         </div>
       )}
 
-      {/* TAB 4: JADWAL & RIWAYAT */}
+      {/* TAB 4: METODE PENGOLAHAN NILAI */}
+      {activeTab === 'metode_nilai' && (
+        <GradingMethodSettingsPanel
+          assignment={assignment}
+          masterSubject={masterSubject}
+          learningPlan={planDraft}
+          students={students}
+          grades={grades}
+          schoolConfig={schoolConfig}
+          actorUid={actorUid}
+          actorName={actorName}
+          onSaveConfig={handleSaveGradingMethod}
+        />
+      )}
+
+      {/* TAB 5: JADWAL & RIWAYAT */}
       {activeTab === 'jadwal_riwayat' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3">

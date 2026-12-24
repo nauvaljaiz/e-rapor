@@ -37,12 +37,14 @@ import {
   resolveSubjectForRombel,
   resolveSubjectKkm,
 } from './grading';
+import { resolveSubjectsForRombelWithPlans } from './teachingAssignments';
 
 export interface AnalyticsScopeParams {
   students: Student[];
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
   config?: GradingConfig;
+  academicYear?: string;
   semester: Semester;
   isAdmin: boolean;
   isSignedIn: boolean;
@@ -810,8 +812,27 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
     entriesByRombel.set(r, []);
   }
 
+  const hasPlans =
+    Boolean(params.teachingAssignments && Object.keys(params.teachingAssignments).length > 0) &&
+    Boolean(params.learningPlans && Object.keys(params.learningPlans).length > 0);
+  const resolvedSubjectsByRombel = new Map<RombelId, Map<string, SubjectInfo>>();
+  if (hasPlans) {
+    for (const r of activeRombels) {
+      const list = resolveSubjectsForRombelWithPlans({
+        subjects: activeSubjects,
+        rombel: r,
+        academicYear: params.academicYear || '',
+        semester: params.semester,
+        assignments: params.teachingAssignments,
+        learningPlans: params.learningPlans,
+      });
+      resolvedSubjectsByRombel.set(r, new Map(list.map((s) => [s.id, s])));
+    }
+  }
+
   for (const student of studentsInScope) {
     const stuEntries: EvaluatedEntry[] = [];
+    const rombelResolvedMap = resolvedSubjectsByRombel.get(student.rombel);
     for (const subject of activeSubjects) {
       // Only include pairs where this subject is taught in this student's rombel
       const assignedToRombel = isSubjectAssignedToRombel(
@@ -821,7 +842,14 @@ export function buildAnalyticsReport(params: AnalyticsScopeParams): AnalyticsRep
       );
       if (!assignedToRombel) continue;
 
-      const resolvedSubject = resolveSubjectForRombel(subject, student.rombel);
+      const baseResolvedSubject = resolveSubjectForRombel(subject, student.rombel);
+      const planResolvedSubject = rombelResolvedMap?.get(subject.id);
+      const resolvedSubject = planResolvedSubject?.gradingMethodConfig
+        ? {
+            ...baseResolvedSubject,
+            gradingMethodConfig: planResolvedSubject.gradingMethodConfig,
+          }
+        : baseResolvedSubject;
       const gradeKey = `${params.semester}_${student.rombel}_${subject.id}_${student.id}`;
       const record =
         params.grades[gradeKey] ||

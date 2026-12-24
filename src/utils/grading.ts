@@ -16,6 +16,7 @@ import type {
   SubjectInfo,
   SummativeScores,
 } from '../types/rapor';
+import { computeSubjectGradeWithMethod } from './gradingMethods';
 
 export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   schoolName: 'Sekolah Dasar',
@@ -671,13 +672,25 @@ export function generateCapaianKompetensi(
 export function computeGradeSummary(
   studentName: string,
   subject: SubjectInfo,
-  grade: Pick<StudentSubjectGrade, 'attendance' | 'formative' | 'kktpScores' | 'summative' | 'customDescription'> & {
+  grade: Pick<
+    StudentSubjectGrade,
+    'attendance' | 'formative' | 'kktpScores' | 'summative' | 'customDescription' | 'assessmentRecords'
+  > & {
     participation?: ParticipationAttitudeScores;
   },
   config: GradingConfig = DEFAULT_GRADING_CONFIG,
   rombelOrGrade?: RombelId | GradeLevel,
 ): ComputedGradeSummary {
   const effectiveSubject = rombelOrGrade ? resolveSubjectForRombel(subject, rombelOrGrade) : subject;
+  if (effectiveSubject.gradingMethodConfig) {
+    return computeSubjectGradeWithMethod({
+      studentName,
+      subject: effectiveSubject,
+      grade,
+      methodConfig: effectiveSubject.gradingMethodConfig,
+      schoolConfig: config,
+    });
+  }
   const { hadir, nilaiKehadiran } = calculateAttendance(grade.attendance, config);
 
   const keaktifan = clampScore(grade.participation?.keaktifan ?? null);
@@ -1303,6 +1316,7 @@ export function buildAdminLedgerRows(
   rombelFilter: RombelId | 'ALL',
   semester: '1' | '2',
   searchQuery = '',
+  resolveSubjectOverride?: (subject: SubjectInfo, rombel: RombelId) => SubjectInfo,
 ): AdminLedgerRow[] {
   const q = searchQuery.trim().toLowerCase();
   const filteredStudents = students
@@ -1326,7 +1340,9 @@ export function buildAdminLedgerRows(
 
   return filteredStudents.map((student) => {
     const cells: AdminLedgerCell[] = subjects.map((subject) => {
-      const resolvedSubject = resolveSubjectForRombel(subject, student.rombel);
+      const resolvedSubject = resolveSubjectOverride
+        ? resolveSubjectOverride(subject, student.rombel)
+        : resolveSubjectForRombel(subject, student.rombel);
       const gradeKey = `${semester}_${student.rombel}_${resolvedSubject.id}_${student.id}`;
       const record =
         grades[gradeKey] ||

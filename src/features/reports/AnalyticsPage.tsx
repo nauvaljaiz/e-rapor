@@ -161,6 +161,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         learningPlans,
         schedules,
         config,
+        academicYear: school.academicYear,
         semester: selectedSemester,
         isAdmin,
         isSignedIn,

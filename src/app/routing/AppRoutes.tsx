@@ -280,6 +280,7 @@ export const AppRoutes: React.FC = () => {
               subjects={workspace.subjects}
               students={workspace.students}
               grades={visibleGrades}
+              schoolConfig={workspace.config}
               schedules={workspace.schedules}
               assignments={workspace.teachingAssignments}
               learningPlans={workspace.learningPlans}
@@ -312,7 +313,9 @@ export const AppRoutes: React.FC = () => {
             currentUserUid={user?.uid}
             teacherName={currentMember?.displayName || user?.displayName || user?.email}
             schedules={workspace.schedules}
+            students={workspace.students}
             grades={workspace.grades}
+            schoolConfig={workspace.config}
             teachingAssignments={workspace.teachingAssignments}
             teachingAssignmentHistory={workspace.teachingAssignmentHistory}
             learningPlans={workspace.learningPlans}
@@ -324,6 +327,7 @@ export const AppRoutes: React.FC = () => {
             onDeleteSchedule={handleDeleteSchedule}
             onSaveTeachingAssignment={handleSaveTeachingAssignment}
             onUpdateTeachingAssignmentStatus={handleUpdateTeachingAssignmentStatus}
+            onSaveLearningPlan={handleSaveLearningPlan}
             onBackToGradebook={() => navigate('/akademik/penilaian')}
             onSaveSubjects={handleSaveSubjects}
           />
@@ -371,16 +375,33 @@ export const AppRoutes: React.FC = () => {
           />
         );
 
-      case 'rapor':
+      case 'rapor': {
+        const homeroomSet = new Set(userAccessProfile.homeroomRombels);
+        const raporRombelTarget = matched.raporRombel || selectedRombel;
+        const isHomeroomForSelected =
+          !verifiedAdmin && homeroomSet.size > 0 && homeroomSet.has(raporRombelTarget);
+        const raporSubjects = isHomeroomForSelected
+          ? workspace.subjects.filter((s) => s.isActive !== false)
+          : visibleSubjects;
+        const raporGrades =
+          !verifiedAdmin && homeroomSet.size > 0
+            ? Object.fromEntries(
+                Object.entries(workspace.grades).filter(
+                  ([key, g]) => key in visibleGrades || homeroomSet.has(g.rombel),
+                ),
+              )
+            : visibleGrades;
         return (
           <RaporPreviewView
             students={workspace.students}
-            subjects={visibleSubjects}
-            grades={visibleGrades}
+            subjects={raporSubjects}
+            grades={raporGrades}
             notes={workspace.notes}
             config={workspace.config}
             school={workspace.school}
-            selectedRombel={matched.raporRombel || selectedRombel}
+            teachingAssignments={workspace.teachingAssignments}
+            learningPlans={workspace.learningPlans}
+            selectedRombel={raporRombelTarget}
             selectedStudentId={matched.raporStudentId || selectedStudentId}
             selectedSemester={selectedSemester}
             onChangeRombel={(rombel) => {
@@ -401,6 +422,7 @@ export const AppRoutes: React.FC = () => {
             onOpenClasses={() => navigate('/kelas')}
           />
         );
+      }
 
       case 'students_roster':
         return (
@@ -504,6 +526,8 @@ export const AppRoutes: React.FC = () => {
             subjects={workspace.subjects}
             grades={workspace.grades}
             config={workspace.config}
+            teachingAssignments={workspace.teachingAssignments}
+            learningPlans={workspace.learningPlans}
             selectedSemester={selectedSemester}
             onChangeSemester={setSelectedSemester}
             onUpdateGrade={handleUpdateGrade}

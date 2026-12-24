@@ -51,6 +51,7 @@ export interface SubjectInfo {
   tpKktpCounts?: number[];
   tpKktpLabels?: Partial<Record<`tp${number}`, string[]>>;
   gradeConfigs?: Partial<Record<GradeLevel, SubjectGradeConfig>>;
+  gradingMethodConfig?: SubjectGradingMethodConfig;
 }
 
 export type TeachingAssignmentStatus = 'active' | 'inactive' | 'ended';
@@ -161,6 +162,7 @@ export interface AssignmentLearningPlan {
   kkmOverride?: number;
   learningTargets: LearningTargetItem[];
   learningResources: LearningResourceItem[];
+  gradingMethodConfig?: SubjectGradingMethodConfig;
   history: LearningPlanHistoryEntry[];
   updatedAt?: string;
   updatedBy?: string;
@@ -333,7 +335,11 @@ export interface StudentSubjectGrade {
   formative: FormativeScores;
   kktpScores?: Partial<Record<`tp${number}`, Array<number | null>>>;
   summative: SummativeScores;
+  assessmentRecords?: StudentAssessmentRecord[];
   customDescription?: string;
+  appliedGradingMethod?: GradingCalculationMethod;
+  appliedGradingConfigVersion?: number;
+  appliedGradingConfigId?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -347,6 +353,17 @@ export interface StudentRaporNote {
   catatanWali: string;
   ekstrakurikuler: string;
   predikatEkskul: string;
+  publishedMethodSnapshots?: Record<
+    string,
+    {
+      configId: string;
+      method: GradingCalculationMethod;
+      version: number;
+      nilaiRapor: number | null;
+      predikat: string;
+      publishedAt: string;
+    }
+  >;
   updatedAt?: string;
 }
 
@@ -451,6 +468,248 @@ export interface ComputedGradeSummary {
   nilaiRapor: number | null;
   predikat: PredikatInfo;
   deskripsi: string;
+  gradingMethodMeta?: ComputedGradingMethodMeta;
+}
+
+// ============================================================
+// Pemilihan Metode Pengolahan Nilai Rapor SD (Per Mapel/Kelas/Periode)
+// ============================================================
+
+export type GradingCalculationMethod =
+  | 'average'
+  | 'weighted_average'
+  | 'highest_score'
+  | 'latest_score'
+  | 'tp_mastery';
+
+export type TpAggregationMethod =
+  | 'average'
+  | 'weighted_average'
+  | 'highest_score'
+  | 'latest_score';
+
+export type AssessmentItemStatus = 'final' | 'draft' | 'cancelled';
+
+export type AssessmentCategory =
+  | 'kehadiran'
+  | 'keaktifan'
+  | 'sikap'
+  | 'formatif'
+  | 'sumatif'
+  | 'sas';
+
+export type RemedialPolicy = 'highest' | 'latest' | 'average' | 'cap_kktp';
+
+export type KktpMode = 'numeric' | 'descriptive' | 'hybrid';
+
+export type ScoreConversionScaleType = 'scale_100' | 'scale_4' | 'category' | 'custom';
+
+export interface AssessmentMetaConfig {
+  sourceKey: string; // e.g., 'tp1', 'slm1', 'sas', 'keaktifan', 'sikap', 'kehadiran'
+  label?: string;
+  category: AssessmentCategory;
+  tpKey?: string; // linked TP key e.g. 'tp1' (for TP Mastery method)
+  assessmentDate?: string; // YYYY-MM-DD execution date (used by Latest Score)
+  status: AssessmentItemStatus;
+  weight?: number;
+  isRemedial?: boolean;
+  remedialTargetKey?: string;
+}
+
+export interface StudentAssessmentRecord {
+  id: string;
+  sourceKey: string; // e.g. 'tp1', 'slm1', 'sas', or custom 'asm_1'
+  label: string;
+  category: AssessmentCategory;
+  tpKey?: string;
+  score: number | null;
+  assessmentDate?: string; // YYYY-MM-DD execution date
+  status: AssessmentItemStatus;
+  weight?: number;
+  isRemedial?: boolean;
+  remedialTargetKey?: string;
+  notes?: string;
+}
+
+export interface KktpTpSetting {
+  tpKey: string;
+  tpLabel?: string;
+  threshold: number; // 0-100
+  descriptiveCriteria?: string;
+}
+
+export interface KktpConfig {
+  enabled: boolean;
+  mode: KktpMode;
+  defaultThreshold: number;
+  perTp: Record<string, KktpTpSetting>;
+}
+
+export interface ScoreConversionRange {
+  min: number;
+  max: number;
+  outputValue: string;
+  label: string;
+}
+
+export interface ScoreConversionConfig {
+  enabled: boolean;
+  scaleType: ScoreConversionScaleType;
+  minScore: number;
+  maxScore: number;
+  decimalPrecision: 0 | 1 | 2;
+  ranges: ScoreConversionRange[];
+}
+
+export interface PredicateBand {
+  code: 'A' | 'B' | 'C' | 'D';
+  label: string;
+  min: number;
+  max: number;
+}
+
+export interface PredicateConfig {
+  enabled: boolean;
+  bands: PredicateBand[];
+}
+
+export interface DescriptionConfig {
+  enabled: boolean;
+  includeAchievedTps: boolean;
+  includeImprovementTps: boolean;
+  highlightTopCompetency: boolean;
+  requireAssessmentEvidence: boolean;
+  allowManualEdit: boolean;
+}
+
+export interface ProgressAnalysisConfig {
+  enabled: boolean;
+  trackByPeriod: boolean;
+  trackByTp: boolean;
+  trackByCompetency: boolean;
+  comparePreviousPeriod: boolean;
+}
+
+export interface GradingConfigHistoryEntry {
+  version: number;
+  timestamp: string;
+  actorUid: string;
+  actorName: string;
+  previousMethod?: GradingCalculationMethod;
+  nextMethod: GradingCalculationMethod;
+  summary: string;
+}
+
+export interface SubjectGradingComponentFlags {
+  kehadiran: boolean;
+  keaktifan: boolean;
+  sikap: boolean;
+  formatif: boolean;
+  sumatif: boolean;
+  sas: boolean;
+}
+
+export interface SubjectGradingComponentWeights {
+  kehadiran: number;
+  keaktifan: number;
+  sikap: number;
+  formatif: number;
+  sumatif: number;
+  sas: number;
+}
+
+export interface SubjectGradingMethodConfig {
+  id: string;
+  academicYear: string;
+  semester: Semester;
+  rombel: RombelId;
+  subjectId: string;
+  teacherUid: string;
+  method: GradingCalculationMethod;
+  includeComponents: SubjectGradingComponentFlags;
+  weights: SubjectGradingComponentWeights;
+  normalizeWeights: boolean;
+  itemWeights?: Record<string, number>;
+  assessmentMeta: Record<string, AssessmentMetaConfig>;
+  tpAggregationMethod: TpAggregationMethod;
+  tpWeights: Record<string, number>;
+  remedialPolicy: RemedialPolicy;
+  kktp: KktpConfig;
+  conversion: ScoreConversionConfig;
+  predicates: PredicateConfig;
+  description: DescriptionConfig;
+  progressAnalysis: ProgressAnalysisConfig;
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+  updatedByName?: string;
+  changeHistory: GradingConfigHistoryEntry[];
+}
+
+export interface EvaluatedAssessmentItem {
+  id: string;
+  sourceKey: string;
+  label: string;
+  category: AssessmentCategory;
+  tpKey?: string;
+  score: number | null;
+  effectiveScore: number | null;
+  weight: number;
+  assessmentDate?: string;
+  status: AssessmentItemStatus;
+  included: boolean;
+  excludedReason?: string;
+  remedialApplied?: {
+    originalScore: number;
+    remedialScore: number;
+    policy: RemedialPolicy;
+    resolvedScore: number;
+  };
+}
+
+export interface TpAchievementBreakdown {
+  tpKey: string;
+  tpLabel: string;
+  score: number | null;
+  kktpThreshold: number;
+  descriptiveCriteria?: string;
+  status: 'achieved' | 'needs_improvement' | 'not_assessed';
+  assessmentCount: number;
+  weight: number;
+  latestDate?: string;
+}
+
+export interface StudentProgressAnalysisResult {
+  enabled: boolean;
+  trendDirection: 'improving' | 'declining' | 'stable' | 'insufficient_data';
+  trendDelta: number | null;
+  timelinePoints: Array<{
+    label: string;
+    date?: string;
+    score: number;
+    category: AssessmentCategory;
+  }>;
+  achievedTpCount: number;
+  needsImprovementTpCount: number;
+  unassessedTpCount: number;
+  previousPeriodScore?: number | null;
+  previousPeriodDelta?: number | null;
+  summaryText: string;
+}
+
+export interface ComputedGradingMethodMeta {
+  configId: string;
+  method: GradingCalculationMethod;
+  methodLabel: string;
+  version: number;
+  rawScore: number | null;
+  convertedValue: string | null;
+  convertedLabel: string | null;
+  includedItems: EvaluatedAssessmentItem[];
+  excludedItems: EvaluatedAssessmentItem[];
+  tpBreakdowns: TpAchievementBreakdown[];
+  uncomputableReason?: string;
+  progressAnalysis?: StudentProgressAnalysisResult;
 }
 
 // ============================================================

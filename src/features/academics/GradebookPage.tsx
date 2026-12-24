@@ -74,6 +74,7 @@ import { formatCloudErrorMessage } from '../../services/raporStorage';
 import { notifyError, notifyInfo, notifySuccess, notifyWarning } from '../../utils/notifications';
 import { downloadRekapMapelPdf } from '../../utils/pdfGenerator';
 import { downloadGradebookXlsx } from '../../utils/gradebookXlsx';
+import { GRADING_METHOD_LABELS } from '../../utils/gradingMethods';
 
 interface GradebookSheetProps {
   students: Student[];
@@ -1253,7 +1254,7 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
               {resolvedActiveSubject && (
                 <div className={`col-span-1 min-w-0 ${selectedRombel ? 'sm:pl-4' : 'sm:px-4'}`}>
                   <div className="text-xs text-slate-500 truncate">
-                    Guru Mata Pelajaran
+                    Guru &amp; Metode Pengolahan Nilai
                   </div>
                   <div
                     data-testid="subject-teacher-badge"
@@ -1264,6 +1265,22 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     }`}
                   >
                     {resolvedActiveSubject.teacherName?.trim() || 'Belum diisi'}
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                    <StatusBadge tone={resolvedActiveSubject.gradingMethodConfig ? 'sky' : 'neutral'}>
+                      {resolvedActiveSubject.gradingMethodConfig
+                        ? `${GRADING_METHOD_LABELS[resolvedActiveSubject.gradingMethodConfig.method]} · v${resolvedActiveSubject.gradingMethodConfig.version}`
+                        : 'Standar Sekolah'}
+                    </StatusBadge>
+                    {(isAdmin || canGradeCurrentSelection) && (
+                      <button
+                        type="button"
+                        onClick={onOpenSubjectModal}
+                        className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
+                      >
+                        Atur Metode
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

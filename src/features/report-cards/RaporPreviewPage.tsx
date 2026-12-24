@@ -15,6 +15,7 @@ import {
 } from '../../shared/components';
 import { formatCloudErrorMessage } from '../../services/raporStorage';
 import type {
+  AssignmentLearningPlan,
   GradingConfig,
   RombelId,
   SchoolProfile,
@@ -23,6 +24,7 @@ import type {
   StudentRaporNote,
   StudentSubjectGrade,
   SubjectInfo,
+  TeachingAssignment,
 } from '../../types/rapor';
 import {
   calculateAttendance,
@@ -39,6 +41,7 @@ import {
 import { notifyError, notifySuccess } from '../../utils/notifications';
 import { downloadClassRaporPdf, downloadStudentRaporPdf } from '../../utils/pdfGenerator';
 import { downloadAllStudentsRecapXlsx } from '../../utils/xlsxExport';
+import { resolveSubjectsForRombelWithPlans } from '../../utils/teachingAssignments';
 
 interface RaporPreviewViewProps {
   students: Student[];
@@ -47,6 +50,8 @@ interface RaporPreviewViewProps {
   notes: Record<string, StudentRaporNote>;
   config: GradingConfig;
   school: SchoolProfile;
+  teachingAssignments?: Record<string, TeachingAssignment>;
+  learningPlans?: Record<string, AssignmentLearningPlan>;
   selectedRombel: RombelId;
   selectedStudentId: string | null;
   selectedSemester: Semester;
@@ -66,6 +71,8 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
   notes,
   config,
   school,
+  teachingAssignments,
+  learningPlans,
   selectedRombel,
   selectedStudentId,
   selectedSemester,
@@ -135,10 +142,27 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
     return list.length > 0 ? list : schoolRombels;
   }, [allSubjects, schoolRombels]);
 
-  const subjects = useMemo(
-    () => getSubjectsForRombel(selectedRombel, allSubjects),
-    [selectedRombel, allSubjects],
-  );
+  const subjects = useMemo(() => {
+    const base = getSubjectsForRombel(selectedRombel, allSubjects);
+    if (teachingAssignments && learningPlans && selectedRombel) {
+      return resolveSubjectsForRombelWithPlans({
+        subjects: base,
+        rombel: selectedRombel,
+        semester: selectedSemester,
+        assignments: teachingAssignments,
+        learningPlans,
+        academicYear: school.academicYear,
+      });
+    }
+    return base;
+  }, [
+    selectedRombel,
+    allSubjects,
+    teachingAssignments,
+    learningPlans,
+    selectedSemester,
+    school.academicYear,
+  ]);
 
   const studentSubjectRows = useMemo(() => {
     if (!activeStudent) return [];
@@ -231,11 +255,28 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
 
   const handleConfirmSaveNote = () => {
     if (!activeNote) return;
+    const publishedAt = new Date().toISOString();
+    const publishedMethodSnapshots: NonNullable<StudentRaporNote['publishedMethodSnapshots']> = {};
+    for (const row of studentSubjectRows) {
+      if (row.summary.gradingMethodMeta) {
+        publishedMethodSnapshots[row.subject.id] = {
+          configId: row.summary.gradingMethodMeta.configId,
+          method: row.summary.gradingMethodMeta.method,
+          version: row.summary.gradingMethodMeta.version,
+          nilaiRapor: row.summary.nilaiRapor,
+          predikat: row.summary.predikat.label,
+          publishedAt,
+        };
+      }
+    }
     onUpdateNote({
       ...activeNote,
       ekstrakurikuler: activeNote.ekstrakurikuler.trim(),
       predikatEkskul: activeNote.predikatEkskul.trim(),
       catatanWali: activeNote.catatanWali.trim(),
+      ...(Object.keys(publishedMethodSnapshots).length > 0
+        ? { publishedMethodSnapshots }
+        : {}),
     });
     setConfirmSaveNoteOpen(false);
     const msg = `Catatan rapor ${activeStudent?.name || ''} berhasil divalidasi & disimpan.`;
@@ -291,7 +332,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       config,
       grades,
       activeNote || undefined,
-      allSubjects,
+      subjects.length > 0 ? subjects : allSubjects,
     );
     const msg = `Berhasil mengunduh ${filename}`;
     setPdfFeedback(msg);
@@ -308,7 +349,7 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       config,
       grades,
       notes,
-      allSubjects,
+      subjects.length > 0 ? subjects : allSubjects,
     );
     const msg = `Berhasil mengunduh PDF gabungan kelas ${filename}`;
     setPdfFeedback(msg);
@@ -325,6 +366,8 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
       config,
       school,
       semester: selectedSemester,
+      teachingAssignments,
+      learningPlans,
     });
     const msg = `Berhasil mengekspor rekapitulasi nilai seluruh siswa (${result.studentCount} siswa · ${result.rombelCount} rombel) ke ${result.filename}`;
     setPdfFeedback(msg);
@@ -979,6 +1022,12 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                             Guru: {subject.teacherName}
                           </div>
                         )}
+                        {summary.gradingMethodMeta && (
+                          <div className="text-[10px] font-normal text-sky-800 mt-0.5">
+                            Metode: {summary.gradingMethodMeta.methodLabel} (v
+                            {summary.gradingMethodMeta.version})
+                          </div>
+                        )}
                       </td>
                       <td className="border border-slate-300 px-2 py-2 text-center font-mono tabular-nums">
                         {summary.keaktifan ?? '-'}
@@ -987,7 +1036,14 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                         {summary.sikap ?? '-'}
                       </td>
                       <td className="border border-slate-300 px-2 py-2 text-center font-mono tabular-nums font-bold">
-                        {summary.nilaiRapor ?? '-'}
+                        <div>{summary.nilaiRapor ?? '-'}</div>
+                        {summary.gradingMethodMeta?.convertedValue &&
+                          summary.gradingMethodMeta.convertedValue !==
+                            String(summary.nilaiRapor ?? '') && (
+                            <div className="text-[10px] font-normal text-slate-500">
+                              {summary.gradingMethodMeta.convertedValue}
+                            </div>
+                          )}
                       </td>
                       <td className="border border-slate-300 px-2 py-2 text-center font-medium">
                         {summary.predikat.kode !== '-'

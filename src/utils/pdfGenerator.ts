@@ -112,9 +112,15 @@ function renderStudentRaporPage(
       attSampleCount++;
     }
 
-    const subjectLabel = resolvedSubject.teacherName
-      ? `${resolvedSubject.name}\nGuru: ${resolvedSubject.teacherName}`
-      : resolvedSubject.name;
+    const methodTag = summary.gradingMethodMeta
+      ? `Metode: ${summary.gradingMethodMeta.methodLabel} (v${summary.gradingMethodMeta.version})`
+      : '';
+    const subjectMetaLines = [
+      resolvedSubject.name,
+      resolvedSubject.teacherName ? `Guru: ${resolvedSubject.teacherName}` : '',
+      methodTag,
+    ].filter(Boolean);
+    const subjectLabel = subjectMetaLines.join('\n');
 
     return [
       String(idx + 1),

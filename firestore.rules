@@ -715,6 +715,13 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidGradingMethodConfigMap(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll(['id', 'method', 'version']) &&
+        cfg.method in ['average', 'weighted_average', 'highest_score', 'latest_score', 'tp_mastery'] &&
+        cfg.version is number && cfg.version >= 1 && cfg.version <= 10000;
+    }
+
     function isValidLearningPlan(data) {
       return data.keys().hasAll([
         'assignmentId', 'subjectId', 'rombel', 'teacherUid',
@@ -724,7 +731,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'assignmentId', 'subjectId', 'rombel', 'teacherUid',
         'curriculum', 'academicYear', 'semester', 'slmCount', 'kkmOverride',
-        'learningTargets', 'learningResources', 'history',
+        'learningTargets', 'learningResources', 'gradingMethodConfig', 'history',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.assignmentId) &&
@@ -736,6 +743,7 @@ service cloud.firestore {
       isValidSemester(data.semester) &&
       data.slmCount is number && data.slmCount >= 0 && data.slmCount <= 8 &&
       (!('kkmOverride' in data) || data.kkmOverride == null || (data.kkmOverride is number && data.kkmOverride >= 0 && data.kkmOverride <= 100)) &&
+      (!('gradingMethodConfig' in data) || data.gradingMethodConfig == null || isValidGradingMethodConfigMap(data.gradingMethodConfig)) &&
       data.learningTargets is list && data.learningTargets.size() <= 10 &&
       data.learningResources is list && data.learningResources.size() <= 40 &&
       data.history is list && data.history.size() <= 50 &&
@@ -763,9 +771,10 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'referenceCode', 'studentId', 'rombel', 'semester',
-        'catatanWali', 'ekstrakurikuler', 'predikatEkskul',
+        'catatanWali', 'ekstrakurikuler', 'predikatEkskul', 'publishedMethodSnapshots',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      (!('publishedMethodSnapshots' in data) || data.publishedMethodSnapshots == null || (data.publishedMethodSnapshots is map && data.publishedMethodSnapshots.size() <= 30)) &&
       isValidOptionalRefCode(data) &&
       isValidRaporNoteCore(data);
     }
@@ -780,6 +789,7 @@ service cloud.firestore {
       (!('catatanWali' in data) || data.catatanWali == null || (data.catatanWali is string && data.catatanWali.size() <= 600)) &&
       (!('ekstrakurikuler' in data) || data.ekstrakurikuler == null || (data.ekstrakurikuler is string && data.ekstrakurikuler.size() <= 120)) &&
       (!('predikatEkskul' in data) || data.predikatEkskul == null || (data.predikatEkskul is string && data.predikatEkskul.size() <= 40)) &&
+      (!('publishedMethodSnapshots' in data) || data.publishedMethodSnapshots == null || (data.publishedMethodSnapshots is map && data.publishedMethodSnapshots.size() <= 30)) &&
       (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
 
@@ -1226,11 +1236,13 @@ service cloud.firestore {
       match /learningPlans/{assignmentId} {
         allow get: if isValidId(schoolId) && isValidId(assignmentId) && isVerified() && (
           isSchoolAdminOrCustomOwner(schoolId) ||
-          (existing().teacherUid == request.auth.uid && isVerifiedAssignmentOwner(schoolId, assignmentId))
+          (existing().teacherUid == request.auth.uid && isVerifiedAssignmentOwner(schoolId, assignmentId)) ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
         );
         allow list: if isValidId(schoolId) && isVerified() && (
           isSchoolAdminOrCustomOwner(schoolId) ||
-          existing().teacherUid == request.auth.uid
+          existing().teacherUid == request.auth.uid ||
+          isHomeroomTeacherForRombel(schoolId, existing().rombel)
         );
 
         allow create: if isVerified() &&
@@ -1315,7 +1327,8 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'referenceCode', 'studentId', 'rombel', 'semester',
-            'catatanWali', 'ekstrakurikuler', 'predikatEkskul', 'updatedBy', 'updatedAt'
+            'catatanWali', 'ekstrakurikuler', 'predikatEkskul',
+            'publishedMethodSnapshots', 'updatedBy', 'updatedAt'
           ]);
 
         allow delete: if isValidId(schoolId) && isValidId(noteId) && canAccessSchool(schoolId);

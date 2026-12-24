@@ -1,4 +1,5 @@
 import type {
+  AssignmentLearningPlan,
   GradingConfig,
   RombelId,
   SchoolProfile,
@@ -7,6 +8,7 @@ import type {
   StudentRaporNote,
   StudentSubjectGrade,
   SubjectInfo,
+  TeachingAssignment,
 } from '../types/rapor';
 import type { WorkBook, WorkSheet } from 'xlsx-js-style';
 import { XLSX } from './xlsxLibrary';
@@ -18,6 +20,7 @@ import {
   getSubjectsForRombel,
   type AdminLedgerRow,
 } from './grading';
+import { resolveSubjectsForRombelWithPlans } from './teachingAssignments';
 
 export interface AllStudentsRecapExportParams {
   students: Student[];
@@ -27,6 +30,8 @@ export interface AllStudentsRecapExportParams {
   config: GradingConfig;
   school: SchoolProfile;
   semester: Semester;
+  teachingAssignments?: Record<string, TeachingAssignment>;
+  learningPlans?: Record<string, AssignmentLearningPlan>;
 }
 
 export interface AllStudentsRecapExportResult {
@@ -257,21 +262,57 @@ export function buildAllStudentsRecapWorkbook(params: AllStudentsRecapExportPara
   workbook: WorkBook;
   meta: AllStudentsRecapExportResult;
 } {
-  const { students, subjects, grades, notes, config, school, semester } = params;
-  const wb = XLSX.utils.book_new();
-  const usedSheetNames = new Set<string>();
-
-  const allLedgerRows = buildAdminLedgerRows(
+  const {
     students,
     subjects,
     grades,
+    notes,
     config,
-    'ALL',
+    school,
     semester,
-  );
+    teachingAssignments,
+    learningPlans,
+  } = params;
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set<string>();
 
-  const rombelSet = new Set<RombelId>(allLedgerRows.map((r) => r.student.rombel));
+  const hasPlans =
+    Boolean(teachingAssignments && Object.keys(teachingAssignments).length > 0) ||
+    Boolean(learningPlans && Object.keys(learningPlans).length > 0);
+
+  const rombelSet = new Set<RombelId>(students.map((s) => s.rombel));
   const sortedRombels = Array.from(rombelSet).sort(compareRombelIds);
+
+  const rowsByRombel = new Map<RombelId, AdminLedgerRow[]>();
+  const resolvedSubjectsByRombel = new Map<RombelId, SubjectInfo[]>();
+  const allLedgerRows: AdminLedgerRow[] = [];
+
+  if (hasPlans && sortedRombels.length > 0) {
+    for (const rombel of sortedRombels) {
+      const scopedSubjects = resolveSubjectsForRombelWithPlans({
+        subjects,
+        rombel,
+        academicYear: school.academicYear,
+        semester,
+        assignments: teachingAssignments,
+        learningPlans,
+      });
+      resolvedSubjectsByRombel.set(rombel, scopedSubjects);
+      const rRows = buildAdminLedgerRows(students, scopedSubjects, grades, config, rombel, semester);
+      rowsByRombel.set(rombel, rRows);
+      allLedgerRows.push(...rRows);
+    }
+  } else {
+    const baseRows = buildAdminLedgerRows(students, subjects, grades, config, 'ALL', semester);
+    allLedgerRows.push(...baseRows);
+    for (const rombel of sortedRombels) {
+      rowsByRombel.set(
+        rombel,
+        baseRows.filter((r) => r.student.rombel === rombel),
+      );
+      resolvedSubjectsByRombel.set(rombel, subjects);
+    }
+  }
 
   const schoolLabel = (school.schoolName || 'Sekolah Dasar').trim();
   const semesterLabel = semester === '1' ? 'Semester 1 (Ganjil)' : 'Semester 2 (Genap)';
@@ -291,8 +332,9 @@ export function buildAllStudentsRecapWorkbook(params: AllStudentsRecapExportPara
   XLSX.utils.book_append_sheet(wb, mainSheet, mainSheetName);
 
   for (const rombel of sortedRombels) {
-    const rombelRows = allLedgerRows.filter((r) => r.student.rombel === rombel);
-    const rombelSubjects = getSubjectsForRombel(rombel, subjects);
+    const rombelRows = rowsByRombel.get(rombel) || [];
+    const scopedAllSubjects = resolvedSubjectsByRombel.get(rombel) || subjects;
+    const rombelSubjects = getSubjectsForRombel(rombel, scopedAllSubjects);
     const homeroomTeacher = school.homeroomTeachers[rombel] || `Wali Kelas ${rombel}`;
     const rombelSheetName = sanitizeSheetName(`Kelas ${rombel}`, usedSheetNames);
     const rombelSubtitle = `Tahun Ajaran ${school.academicYear || '-'} · ${semesterLabel} · Wali Kelas: ${homeroomTeacher} · ${rombelRows.length} Siswa · KKM ${config.kkm}`;

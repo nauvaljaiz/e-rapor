@@ -1188,6 +1188,12 @@ export async function loadCloudOverrides(
           catatanWali: String(d.catatanWali || ''),
           ekstrakurikuler: String(d.ekstrakurikuler || ''),
           predikatEkskul: String(d.predikatEkskul || ''),
+          ...(d.publishedMethodSnapshots && typeof d.publishedMethodSnapshots === 'object'
+            ? {
+                publishedMethodSnapshots:
+                  d.publishedMethodSnapshots as StudentRaporNote['publishedMethodSnapshots'],
+              }
+            : {}),
         };
       });
     } catch (error) {
@@ -1501,38 +1507,59 @@ export async function loadCloudOverrides(
     console.warn('Riwayat penugasan dilewati:', error);
   }
 
-  // Assignment-Scoped Learning Plans (TP, KKTP, Materi, ATP)
+  // Assignment-Scoped Learning Plans (TP, KKTP, Materi, ATP & Grading Method Config)
   try {
-    const lpQuery = options?.isAdmin
-      ? query(collection(db, learningPlansPath), limit(500))
-      : authorUid
-        ? query(collection(db, learningPlansPath), where('teacherUid', '==', authorUid), limit(200))
-        : null;
-    if (lpQuery) {
-      const lpSnap = await getDocs(lpQuery);
-      lpSnap.forEach((docSnap) => {
-        const d = docSnap.data();
-        if (!d.assignmentId || !d.subjectId || !isValidRombelId(d.rombel)) return;
-        learningPlans[docSnap.id] = {
-          id: docSnap.id,
-          assignmentId: String(d.assignmentId),
-          subjectId: String(d.subjectId),
-          rombel: d.rombel,
-          teacherUid: String(d.teacherUid || ''),
-          curriculum: String(d.curriculum || 'Kurikulum Merdeka'),
-          academicYear: String(d.academicYear || '2025/2026'),
-          semester: d.semester === '2' ? '2' : '1',
-          slmCount: clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2),
-          ...(typeof d.kkmOverride === 'number'
-            ? { kkmOverride: clampSubjectKkm(d.kkmOverride, 70) }
-            : {}),
-          learningTargets: Array.isArray(d.learningTargets) ? d.learningTargets : [],
-          learningResources: Array.isArray(d.learningResources) ? d.learningResources : [],
-          history: Array.isArray(d.history) ? d.history : [],
-          updatedAt: firestoreTimestampToIso(d.updatedAt),
-          updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
-        };
-      });
+    const parseLpDoc = (docSnap: { id: string; data: () => Record<string, unknown> }) => {
+      const d = docSnap.data();
+      if (!d.assignmentId || !d.subjectId || !isValidRombelId(d.rombel)) return;
+      learningPlans[docSnap.id] = {
+        id: docSnap.id,
+        assignmentId: String(d.assignmentId),
+        subjectId: String(d.subjectId),
+        rombel: d.rombel,
+        teacherUid: String(d.teacherUid || ''),
+        curriculum: String(d.curriculum || 'Kurikulum Merdeka'),
+        academicYear: String(d.academicYear || '2025/2026'),
+        semester: d.semester === '2' ? '2' : '1',
+        slmCount: clampSlmCount(typeof d.slmCount === 'number' ? d.slmCount : 2),
+        ...(typeof d.kkmOverride === 'number'
+          ? { kkmOverride: clampSubjectKkm(d.kkmOverride, 70) }
+          : {}),
+        learningTargets: Array.isArray(d.learningTargets) ? d.learningTargets : [],
+        learningResources: Array.isArray(d.learningResources) ? d.learningResources : [],
+        ...(d.gradingMethodConfig && typeof d.gradingMethodConfig === 'object'
+          ? {
+              gradingMethodConfig:
+                d.gradingMethodConfig as AssignmentLearningPlan['gradingMethodConfig'],
+            }
+          : {}),
+        history: Array.isArray(d.history) ? d.history : [],
+        updatedAt: firestoreTimestampToIso(d.updatedAt),
+        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+      };
+    };
+
+    if (options?.isAdmin) {
+      const lpSnap = await getDocs(query(collection(db, learningPlansPath), limit(500)));
+      lpSnap.forEach(parseLpDoc);
+    } else {
+      if (authorUid) {
+        const teacherLpSnap = await getDocs(
+          query(collection(db, learningPlansPath), where('teacherUid', '==', authorUid), limit(200)),
+        );
+        teacherLpSnap.forEach(parseLpDoc);
+      }
+      // Homeroom teachers read learningPlans for their homeroom classes (read-only) so rapor matches subject teachers' methods
+      for (const hr of homeroomRombels.slice(0, 10)) {
+        try {
+          const hrSnap = await getDocs(
+            query(collection(db, learningPlansPath), where('rombel', '==', hr), limit(100)),
+          );
+          hrSnap.forEach(parseLpDoc);
+        } catch {
+          // ignore if rules not deployed yet
+        }
+      }
     }
   } catch (error) {
     console.warn('Perangkat pembelajaran (TP/KKTP) dilewati:', error);
@@ -3294,6 +3321,9 @@ export async function saveCloudRaporNote(
         catatanWali: note.catatanWali.slice(0, 600),
         ekstrakurikuler: note.ekstrakurikuler.slice(0, 120),
         predikatEkskul: note.predikatEkskul.slice(0, 40),
+        ...(note.publishedMethodSnapshots
+          ? { publishedMethodSnapshots: JSON.parse(JSON.stringify(note.publishedMethodSnapshots)) }
+          : {}),
         authorId: actorUid,
         updatedBy: actorUid,
         createdAt: serverTimestamp(),
@@ -3304,6 +3334,9 @@ export async function saveCloudRaporNote(
         catatanWali: note.catatanWali.slice(0, 600),
         ekstrakurikuler: note.ekstrakurikuler.slice(0, 120),
         predikatEkskul: note.predikatEkskul.slice(0, 40),
+        ...(note.publishedMethodSnapshots
+          ? { publishedMethodSnapshots: JSON.parse(JSON.stringify(note.publishedMethodSnapshots)) }
+          : {}),
         updatedBy: actorUid,
         updatedAt: serverTimestamp(),
       });
@@ -4299,6 +4332,10 @@ export async function saveCloudLearningPlan(
   const ref = doc(db, 'schools', schoolId, 'learningPlans', planId);
   const nowIso = new Date().toISOString();
 
+  const cleanGradingMethodConfig = plan.gradingMethodConfig
+    ? (JSON.parse(JSON.stringify(plan.gradingMethodConfig)) as AssignmentLearningPlan['gradingMethodConfig'])
+    : undefined;
+
   const cleanPlan: AssignmentLearningPlan = {
     ...plan,
     id: planId,
@@ -4312,6 +4349,7 @@ export async function saveCloudLearningPlan(
     slmCount: clampSlmCount(plan.slmCount),
     learningTargets: plan.learningTargets.slice(0, 10),
     learningResources: plan.learningResources.slice(0, 40),
+    ...(cleanGradingMethodConfig ? { gradingMethodConfig: cleanGradingMethodConfig } : {}),
     history: (plan.history || []).slice(0, 50),
     updatedAt: nowIso,
     updatedBy: actorUid,
@@ -4328,9 +4366,10 @@ export async function saveCloudLearningPlan(
       semester: cleanPlan.semester,
       slmCount: cleanPlan.slmCount,
       kkmOverride: cleanPlan.kkmOverride ?? null,
-      learningTargets: cleanPlan.learningTargets,
-      learningResources: cleanPlan.learningResources,
-      history: cleanPlan.history,
+      learningTargets: JSON.parse(JSON.stringify(cleanPlan.learningTargets)),
+      learningResources: JSON.parse(JSON.stringify(cleanPlan.learningResources)),
+      gradingMethodConfig: cleanGradingMethodConfig ?? null,
+      history: JSON.parse(JSON.stringify(cleanPlan.history)),
       authorId: actorUid,
       updatedBy: actorUid,
       updatedAt: serverTimestamp(),

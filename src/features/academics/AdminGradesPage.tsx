@@ -25,6 +25,7 @@ import {
 } from '../../shared/components';
 import type {
   AdminUserRecord,
+  AssignmentLearningPlan,
   GradingConfig,
   RombelId,
   SchoolProfile,
@@ -32,6 +33,7 @@ import type {
   Student,
   StudentSubjectGrade,
   SubjectInfo,
+  TeachingAssignment,
 } from '../../types/rapor';
 import {
   applyKktpScoreUpdate,
@@ -51,6 +53,7 @@ import {
   type AdminLedgerCell,
 } from '../../utils/grading';
 import { notifyError, notifySuccess } from '../../utils/notifications';
+import { resolveSubjectsForRombelWithPlans } from '../../utils/teachingAssignments';
 
 interface AdminGradesPanelProps {
   currentUserUid: string;
@@ -61,6 +64,8 @@ interface AdminGradesPanelProps {
   subjects: SubjectInfo[];
   grades: Record<string, StudentSubjectGrade>;
   config: GradingConfig;
+  teachingAssignments?: Record<string, TeachingAssignment>;
+  learningPlans?: Record<string, AssignmentLearningPlan>;
   selectedSemester: Semester;
   onChangeSemester: (semester: Semester) => void;
   onUpdateGrade: (updated: StudentSubjectGrade) => void;
@@ -82,6 +87,8 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
   subjects,
   grades,
   config,
+  teachingAssignments,
+  learningPlans,
   selectedSemester,
   onChangeSemester,
   onUpdateGrade,
@@ -164,19 +171,52 @@ export const AdminGradesPanel: React.FC<AdminGradesPanelProps> = ({
     [rombelFilter, subjects],
   );
 
-  const ledgerRows = useMemo(
-    () =>
-      buildAdminLedgerRows(
-        students,
-        displayedSubjects,
-        grades,
-        config,
-        rombelFilter,
-        selectedSemester,
-        searchQuery,
-      ),
-    [students, displayedSubjects, grades, config, rombelFilter, selectedSemester, searchQuery],
-  );
+  const ledgerRows = useMemo(() => {
+    const hasPlans =
+      Boolean(teachingAssignments && Object.keys(teachingAssignments).length > 0) &&
+      Boolean(learningPlans && Object.keys(learningPlans).length > 0);
+    const cache = new Map<RombelId, Map<string, SubjectInfo>>();
+    const resolveOverride = hasPlans
+      ? (subject: SubjectInfo, rombel: RombelId): SubjectInfo => {
+          let rombelMap = cache.get(rombel);
+          if (!rombelMap) {
+            const list = resolveSubjectsForRombelWithPlans({
+              subjects: displayedSubjects,
+              rombel,
+              semester: selectedSemester,
+              assignments: teachingAssignments,
+              learningPlans,
+              academicYear: school?.academicYear || '',
+            });
+            rombelMap = new Map(list.map((s) => [s.id, s]));
+            cache.set(rombel, rombelMap);
+          }
+          return rombelMap.get(subject.id) || resolveSubjectForRombel(subject, rombel);
+        }
+      : undefined;
+
+    return buildAdminLedgerRows(
+      students,
+      displayedSubjects,
+      grades,
+      config,
+      rombelFilter,
+      selectedSemester,
+      searchQuery,
+      resolveOverride,
+    );
+  }, [
+    students,
+    displayedSubjects,
+    grades,
+    config,
+    rombelFilter,
+    selectedSemester,
+    searchQuery,
+    teachingAssignments,
+    learningPlans,
+    school?.academicYear,
+  ]);
 
   const activeEditBundle = useMemo(() => {
     if (!editingTarget) return null;
