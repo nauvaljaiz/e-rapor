@@ -1000,126 +1000,16 @@ export async function exportTimetableToExcelFile(params: {
   teacherCodeMap: Record<string, number>;
   focusTeacherUid?: string;
 }): Promise<void> {
-  const { XLSX } = await import('./xlsxLibrary');
-  const wb = XLSX.utils.book_new();
-  const subjectMap = new Map(params.subjects.map((s) => [s.id, s]));
-
-  // Sheet 1: Jadwal Induk (all classes × 6 days)
-  const indukRows: Array<Array<string | number>> = [
-    [`JADWAL PELAJARAN ${params.school.schoolName.toUpperCase()}`],
-    [`TAHUN PELAJARAN ${params.config.academicYear} — SEMESTER ${params.config.semester}`],
-    [],
-  ];
-  for (const day of params.config.activeDays) {
-    indukRows.push([getTimetableDayLabel(day).toUpperCase()]);
-    indukRows.push(['No', 'Waktu', ...params.rombels]);
-    for (const p of getEffectiveTimetablePeriods(params.config, day)) {
-      const timeRange = `${p.startTime}-${p.endTime}`;
-      if (p.isBreak) {
-        indukRows.push([p.periodNo, timeRange, ...params.rombels.map(() => p.label || 'ISTIRAHAT')]);
-      } else {
-        indukRows.push([
-          p.periodNo,
-          timeRange,
-          ...params.rombels.map((r) =>
-            formatCompactTimetableCode(
-              params.config.cells[buildTimetableCellKey(day, p.periodNo, r)],
-              params.subjectCodeMap,
-              params.teacherCodeMap,
-            ),
-          ),
-        ]);
-      }
-    }
-    indukRows.push([]);
-  }
-  const wsInduk = XLSX.utils.aoa_to_sheet(indukRows);
-  XLSX.utils.book_append_sheet(wb, wsInduk, 'JADWAL INDUK');
-
-  // Sheet 2: Pembagian Jam
-  const pembagianRows: Array<Array<string | number>> = [
-    [`PEMBAGIAN JAM MENGAJAR — ${params.school.schoolName.toUpperCase()}`],
-    [`TAHUN PELAJARAN ${params.config.academicYear} — SEMESTER ${params.config.semester}`],
-    [],
-    ['Kode Guru', 'Nama Guru', 'Mata Pelajaran', ...params.rombels, 'Jumlah JP'],
-  ];
-  for (const row of params.config.teacherLoads) {
-    const sub = subjectMap.get(row.subjectId);
-    const total = params.rombels.reduce((acc, r) => acc + (row.hoursByRombel?.[r] || 0), 0);
-    pembagianRows.push([
-      params.teacherCodeMap[row.teacherUid] || '-',
-      row.teacherName,
-      sub?.name || row.subjectId,
-      ...params.rombels.map((r) => row.hoursByRombel?.[r] || ''),
-      total,
-    ]);
-  }
-  const wsPembagian = XLSX.utils.aoa_to_sheet(pembagianRows);
-  XLSX.utils.book_append_sheet(wb, wsPembagian, 'PEMBAGIAN JAM');
-
-  // Sheet 3: Jadwal Per Guru (either focused teacher or all teachers with scheduled hours)
-  const targetTeachers = params.focusTeacherUid
-    ? params.teachers.filter((t) => t.uid === params.focusTeacherUid)
-    : params.teachers;
-  const guruRows: Array<Array<string | number>> = [
-    [`JADWAL MENGAJAR GURU — ${params.school.schoolName.toUpperCase()}`],
-    [`TAHUN PELAJARAN ${params.config.academicYear} — SEMESTER ${params.config.semester}`],
-    [],
-  ];
-  for (const t of targetTeachers) {
-    const view = buildTeacherPersonalScheduleView({
-      config: params.config,
-      teacherUid: t.uid,
-      teacherName: t.name,
-      teacherCode: t.code,
-      subjects: params.subjects,
-      rombels: params.rombels,
-      subjectCodeMap: params.subjectCodeMap,
-    });
-    if (!params.focusTeacherUid && view.totalScheduledJp === 0 && view.totalAllocatedJp === 0) {
-      continue;
-    }
-    guruRows.push([`Kode ${t.code} — ${t.name}`, `Total JP Terjadwal: ${view.totalScheduledJp}`]);
-    guruRows.push(['Hari', 'Jam Ke', 'Waktu', 'Mata Pelajaran', 'Kelas']);
-    for (const day of params.config.activeDays) {
-      for (const slot of view.byDay[day]) {
-        if (!slot.isBreak && slot.subjectName === '-') continue;
-        guruRows.push([
-          getTimetableDayLabel(day),
-          slot.periodNo,
-          slot.timeRange,
-          slot.isBreak ? slot.breakLabel || 'ISTIRAHAT' : slot.subjectName,
-          slot.rombel,
-        ]);
-      }
-    }
-    guruRows.push([]);
-  }
-  const wsGuru = XLSX.utils.aoa_to_sheet(guruRows);
-  XLSX.utils.book_append_sheet(wb, wsGuru, 'JADWAL PER GURU');
-
-  // Sheet 4: Kode Guru & Kode Mapel
-  const legendRows: Array<Array<string | number>> = [
-    ['KODE GURU', 'NAMA GURU', '', 'KODE MAPEL', 'MATA PELAJARAN', 'KODE SINGKAT'],
-  ];
-  const maxLen = Math.max(params.teachers.length, params.subjects.length);
-  for (let i = 0; i < maxLen; i++) {
-    const t = params.teachers[i];
-    const s = params.subjects[i];
-    legendRows.push([
-      t ? t.code : '',
-      t ? t.name : '',
-      '',
-      s ? params.subjectCodeMap[s.id] || '' : '',
-      s ? s.name : '',
-      s ? s.code : '',
-    ]);
-  }
-  const wsLegend = XLSX.utils.aoa_to_sheet(legendRows);
-  XLSX.utils.book_append_sheet(wb, wsLegend, 'KODE GURU & MAPEL');
-
-  const safeYear = params.config.academicYear.replace(/[^a-zA-Z0-9]/g, '-');
-  const suffix = params.focusTeacherUid ? '_Guru' : '_Sekolah';
-  const filename = `Jadwal_Pelajaran${suffix}_${safeYear}_Sem${params.config.semester}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  const { downloadStyledTimetableExcel } = await import('./timetableExcelExport');
+  await downloadStyledTimetableExcel({
+    config: params.config,
+    school: params.school,
+    subjects: params.subjects,
+    rombels: params.rombels,
+    teachers: params.teachers,
+    subjectCodeMap: params.subjectCodeMap,
+    teacherCodeMap: params.teacherCodeMap,
+    mode: params.focusTeacherUid ? 'per_teacher' : 'full',
+    targetTeacherUid: params.focusTeacherUid || 'ALL',
+  });
 }
