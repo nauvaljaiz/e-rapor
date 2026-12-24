@@ -60,6 +60,7 @@ import {
   TimetableCurriculumLoadPanel,
   TimetableSettingsPanel,
 } from './TimetableCurriculumLoadPanel';
+import { TimetablePeriodEditor } from './TimetablePeriodEditor';
 import {
   ClassSchedulePanel,
   MasterPrintSchedulePanel,
@@ -111,7 +112,7 @@ interface SchedulingPageProps {
 }
 
 type AdminPrimaryTab = 'overview' | 'schedule' | 'validation' | 'operations' | 'print_settings';
-type ScheduleSubTab = 'matrix' | 'pembagian';
+type ScheduleSubTab = 'matrix' | 'pembagian' | 'jam_waktu';
 type PrintSettingsSubTab = 'per_guru' | 'per_kelas' | 'cetak_induk' | 'alokasi_waktu';
 type TeacherSchedulingTab = 'my_schedule' | 'homeroom_class';
 
@@ -508,6 +509,9 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
     } else if (target === 'pembagian') {
       setPrimaryTab('schedule');
       setScheduleSubTab('pembagian');
+    } else if (target === 'jam_waktu') {
+      setPrimaryTab('schedule');
+      setScheduleSubTab('jam_waktu');
     } else if (target === 'validasi') {
       setPrimaryTab('validation');
     } else if (target === 'operasional') {
@@ -868,6 +872,21 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
                     </span>
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleSubTab('jam_waktu')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                    scheduleSubTab === 'jam_waktu'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Jam &amp; Waktu</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-600 rounded">
+                    {activeConfig.periods.filter((p) => p.isActive !== false).length}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -883,8 +902,15 @@ export const SchedulingPage: React.FC<SchedulingPageProps> = ({
                 conflictCellKeys={conflictCellKeys}
                 onChangeConfig={handleChangeConfig}
                 onGoToPembagian={() => setScheduleSubTab('pembagian')}
+                onGoToPeriods={() => setScheduleSubTab('jam_waktu')}
                 onOpenManualModal={() => setIsManualModalOpen(true)}
                 onOpenCopyModal={() => setIsCopyModalOpen(true)}
+              />
+            ) : scheduleSubTab === 'jam_waktu' ? (
+              <TimetablePeriodEditor
+                config={activeConfig}
+                onChangeConfig={handleChangeConfig}
+                onBack={() => setScheduleSubTab('matrix')}
               />
             ) : (
               <TimetableCurriculumLoadPanel
