@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Copy,
   Eraser,
   Eye,
@@ -26,6 +27,7 @@ import {
   BTN_SECONDARY,
   ConfirmModal,
   EmptyState,
+  Modal,
   SELECT_CLS,
 } from '../../shared/components';
 import {
@@ -37,6 +39,8 @@ import {
   type TimetableConflictItem,
   type TimetableTeacherDirectoryItem,
 } from '../../utils/timetable';
+import { getEffectiveTimetablePeriods } from '../../utils/timetablePeriods';
+import { TimetablePeriodEditor } from './TimetablePeriodEditor';
 
 type ActiveBrush =
   | {
@@ -114,6 +118,7 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
   const [showConflictsPanel, setShowConflictsPanel] = useState<boolean>(false);
   const [showActivityMenu, setShowActivityMenu] = useState<boolean>(false);
   const [confirmClearDay, setConfirmClearDay] = useState<TimetableDay | null>(null);
+  const [showPeriodEditorModal, setShowPeriodEditorModal] = useState<boolean>(false);
 
   const activityMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -529,6 +534,16 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
               <span className="hidden sm:inline-block h-5 w-px bg-slate-200 mx-0.5" aria-hidden="true" />
             )}
 
+            <button
+              type="button"
+              onClick={() => setShowPeriodEditorModal(true)}
+              className={`${BTN_SECONDARY} !h-8 !px-2.5 !text-xs`}
+              title="Atur lengkap jam pelajaran, durasi, jenis sesi, dan jam khusus per hari"
+            >
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden xl:inline">Atur Jam</span>
+            </button>
+
             {onOpenManualModal && (
               <button
                 type="button"
@@ -885,7 +900,10 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
       {/* ============================================================ */}
       <div className="space-y-4">
         {visibleDays.map((day) => {
-          const dayPeriods = config.dayPeriodOverrides?.[day] || config.periods;
+          const dayPeriods = getEffectiveTimetablePeriods(config, day);
+          const hasDayCustomPeriods = Boolean(
+            config.dayPeriodOverrides?.[day] && config.dayPeriodOverrides[day]!.length > 0,
+          );
           const dayConflictCount = conflictsByDay.get(day) || 0;
 
           // Count filled cells for this day for a subtle completion pill
@@ -906,6 +924,11 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
                   <h3 className="text-sm font-semibold text-slate-900">
                     {getTimetableDayLabel(day)}
                   </h3>
+                  {hasDayCustomPeriods && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-sky-50 border border-sky-200 text-sky-800">
+                      Jam Khusus
+                    </span>
+                  )}
                   <span className="text-[11px] text-slate-500 tabular-nums">
                     {dayFilledCount} sesi terisi
                   </span>
@@ -933,8 +956,16 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
                 <table className="w-full border-collapse">
                   <thead>
                     <tr className="bg-slate-50/70 border-b border-slate-200/80 text-[11px] font-semibold text-slate-600">
-                      <th className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3 text-left w-[108px] border-r border-slate-200/80">
-                        Jam / Waktu
+                      <th className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3 text-left w-[124px] border-r border-slate-200/80">
+                        <button
+                          type="button"
+                          onClick={() => setShowPeriodEditorModal(true)}
+                          title="Klik untuk mengatur jam / waktu pelajaran secara lengkap"
+                          className="inline-flex items-center gap-1.5 text-slate-700 hover:text-sky-800 transition-colors cursor-pointer"
+                        >
+                          <span>Jam / Waktu</span>
+                          <Clock className="w-3 h-3 text-sky-700/80" aria-hidden="true" />
+                        </button>
                       </th>
                       {rombels.map((r) => {
                         const rombelQuota = activeLessonQuota?.byRombel[r];
@@ -1178,6 +1209,17 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
         onCancel={() => setConfirmClearDay(null)}
         onConfirm={handleConfirmClearDay}
       />
+
+      {/* Full Bell Schedule / Jam / Waktu Editor Modal */}
+      <Modal
+        open={showPeriodEditorModal}
+        onClose={() => setShowPeriodEditorModal(false)}
+        size="xl"
+        title="Atur Lengkap Jam / Waktu Pelajaran"
+        subtitle="Perubahan langsung diterapkan ke draf matriks jadwal. Tekan Simpan Draf pada halaman utama untuk menyimpan ke cloud."
+      >
+        <TimetablePeriodEditor config={config} onChangeConfig={onChangeConfig} />
+      </Modal>
     </AnimatedSection>
   );
 };

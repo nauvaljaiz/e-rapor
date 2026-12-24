@@ -1,9 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Clock,
   Plus,
   RefreshCw,
-  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -12,7 +10,6 @@ import type {
   SubjectInfo,
   TeachingAssignment,
   TimetableDay,
-  TimetablePeriodSlot,
   TimetableTeacherLoadRow,
 } from '../../types/rapor';
 import {
@@ -26,11 +23,11 @@ import {
 } from '../../shared/components';
 import {
   computeCurriculumAllocationCheck,
-  DEFAULT_TIMETABLE_PERIODS,
   mergeTeacherLoadsFromAssignments,
   TIMETABLE_DAYS,
   type TimetableTeacherDirectoryItem,
 } from '../../utils/timetable';
+import { TimetablePeriodEditor } from './TimetablePeriodEditor';
 
 // ============================================================
 // 1. PEMBAGIAN JAM & STRUKTUR KURIKULUM (`KURIKULUM` + `PEMBAGIAN JAM`)
@@ -480,61 +477,14 @@ export const TimetableSettingsPanel: React.FC<TimetableSettingsPanelProps> = ({
     });
   };
 
-  const handleUpdatePeriod = (
-    periodNo: number,
-    patch: Partial<TimetablePeriodSlot>,
-  ) => {
-    onChangeConfig((prev) => ({
-      ...prev,
-      periods: prev.periods.map((p) =>
-        p.periodNo === periodNo ? { ...p, ...patch } : p,
-      ),
-    }));
-  };
-
-  const handleAddPeriod = () => {
-    onChangeConfig((prev) => {
-      if (prev.periods.length >= 20) return prev;
-      const last = prev.periods[prev.periods.length - 1];
-      const nextNo = last ? last.periodNo + 1 : 1;
-      return {
-        ...prev,
-        periods: [
-          ...prev.periods,
-          {
-            periodNo: nextNo,
-            startTime: last?.endTime || '15:40',
-            endTime: '16:20',
-            isBreak: false,
-            label: '',
-          },
-        ],
-      };
-    });
-  };
-
-  const handleRemoveLastPeriod = () => {
-    onChangeConfig((prev) => {
-      if (prev.periods.length <= 1) return prev;
-      return {
-        ...prev,
-        periods: prev.periods.slice(0, -1),
-      };
-    });
-  };
-
-  const handleResetPeriods = () => {
-    onChangeConfig((prev) => ({
-      ...prev,
-      periods: DEFAULT_TIMETABLE_PERIODS.map((p) => ({ ...p })),
-    }));
-  };
-
   return (
     <AnimatedSection className="space-y-5">
+      {/* Full Bell Schedule / Jam / Waktu Editor (Pola Umum + Jam Khusus per Hari + Generator) */}
+      <TimetablePeriodEditor config={config} onChangeConfig={onChangeConfig} />
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Kiri: Pengaturan Detail Cetak & Hari Aktif (HOME sheet) */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-xl p-5 space-y-4">
+        <div className="lg:col-span-6 bg-white border border-slate-200/80 rounded-xl p-5 space-y-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
               Pengaturan Header &amp; Tanda Tangan Jadwal
@@ -638,7 +588,7 @@ export const TimetableSettingsPanel: React.FC<TimetableSettingsPanelProps> = ({
                       key={d.day}
                       type="button"
                       onClick={() => handleToggleDay(d.day)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                         active
                           ? 'bg-sky-800 border-sky-800 text-white'
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -653,161 +603,52 @@ export const TimetableSettingsPanel: React.FC<TimetableSettingsPanelProps> = ({
           </div>
         </div>
 
-        {/* Kanan: Alokasi Waktu / Bell Schedule (ALOKASI WAKTU sheet) */}
-        <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl overflow-hidden flex flex-col">
-          <div className="p-4 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-sky-800" aria-hidden="true" />
-                <span>Alokasi Waktu (Jam Pelajaran &amp; Istirahat)</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Atur jam mulai–selesai dan tandai slot istirahat agar otomatis dikecualikan dari deteksi bentrok.
-              </p>
+        {/* Kanan: Referensi Kode Guru & Kode Mata Pelajaran */}
+        <div className="lg:col-span-6 space-y-5">
+          <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h4 className="text-xs font-semibold text-slate-900">Referensi Kode Guru (Otomatis)</h4>
+              <StatusBadge tone="sky">{teachers.length} Guru</StatusBadge>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button type="button" onClick={handleResetPeriods} className={BTN_SECONDARY}>
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Reset 14 Slot</span>
-              </button>
-              <button type="button" onClick={handleAddPeriod} className={BTN_PRIMARY}>
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Tambah Jam</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-                <tr className="text-[11px] font-semibold text-slate-600">
-                  <th className="py-2 px-2.5 text-center w-14">Jam Ke</th>
-                  <th className="py-2 px-2 text-left">Mulai</th>
-                  <th className="py-2 px-2 text-left">Selesai</th>
-                  <th className="py-2 px-2 text-center w-20">Istirahat?</th>
-                  <th className="py-2 px-2.5 text-left">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {config.periods.map((p) => (
-                  <tr
-                    key={p.periodNo}
-                    className={p.isBreak ? 'bg-amber-50/50' : 'hover:bg-slate-50/50'}
-                  >
-                    <td className="py-1.5 px-2.5 text-center font-mono font-semibold text-slate-700">
-                      {p.periodNo}
-                    </td>
-                    <td className="py-1.5 px-2">
-                      <input
-                        type="time"
-                        value={p.startTime}
-                        onChange={(e) =>
-                          handleUpdatePeriod(p.periodNo, { startTime: e.target.value })
-                        }
-                        className="h-8 px-2 font-mono text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
-                      />
-                    </td>
-                    <td className="py-1.5 px-2">
-                      <input
-                        type="time"
-                        value={p.endTime}
-                        onChange={(e) =>
-                          handleUpdatePeriod(p.periodNo, { endTime: e.target.value })
-                        }
-                        className="h-8 px-2 font-mono text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
-                      />
-                    </td>
-                    <td className="py-1.5 px-2 text-center">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(p.isBreak)}
-                        onChange={(e) =>
-                          handleUpdatePeriod(p.periodNo, {
-                            isBreak: e.target.checked,
-                            label: e.target.checked && !p.label ? 'ISTIRAHAT' : p.label,
-                          })
-                        }
-                        aria-label={`Jam ke-${p.periodNo} adalah istirahat`}
-                        className="w-4 h-4 rounded border-slate-300 text-sky-800 focus:ring-sky-700"
-                      />
-                    </td>
-                    <td className="py-1.5 px-2.5">
-                      <input
-                        type="text"
-                        value={p.label || ''}
-                        onChange={(e) =>
-                          handleUpdatePeriod(p.periodNo, { label: e.target.value })
-                        }
-                        placeholder={p.isBreak ? 'ISTIRAHAT' : 'Keterangan opsional'}
-                        className="w-full h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-sky-700"
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {config.periods.length > 1 && (
-            <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/50 flex justify-between items-center text-xs text-slate-500">
-              <span>Total {config.periods.length} slot waktu per hari</span>
-              <button
-                type="button"
-                onClick={handleRemoveLastPeriod}
-                className="text-rose-700 hover:underline font-medium"
-              >
-                Hapus Slot Terakhir (Jam {config.periods[config.periods.length - 1].periodNo})
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Referensi Kode Guru & Kode Mata Pelajaran */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <h4 className="text-xs font-semibold text-slate-900">Referensi Kode Guru (Otomatis)</h4>
-            <StatusBadge tone="sky">{teachers.length} Guru</StatusBadge>
-          </div>
-          <div className="p-3.5 max-h-[260px] overflow-y-auto divide-y divide-slate-100 text-xs">
-            {teachers.map((t) => (
-              <div key={t.uid} className="py-1.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="inline-flex items-center justify-center w-7 h-6 rounded bg-sky-50 border border-sky-200 font-mono font-bold text-sky-900 shrink-0">
-                    {t.code}
-                  </span>
-                  <span className="font-medium text-slate-900 truncate">{t.name}</span>
-                </div>
-                {t.email && <span className="text-slate-400 text-[11px] truncate">{t.email}</span>}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <h4 className="text-xs font-semibold text-slate-900">
-              Referensi Kode Mata Pelajaran (Master Mapel)
-            </h4>
-            <StatusBadge tone="sky">
-              {subjects.filter((s) => s.isActive !== false).length} Mapel
-            </StatusBadge>
-          </div>
-          <div className="p-3.5 max-h-[260px] overflow-y-auto divide-y divide-slate-100 text-xs">
-            {subjects
-              .filter((s) => s.isActive !== false)
-              .map((s) => (
-                <div key={s.id} className="py-1.5 flex items-center justify-between gap-2">
+            <div className="p-3.5 max-h-[200px] overflow-y-auto divide-y divide-slate-100 text-xs">
+              {teachers.map((t) => (
+                <div key={t.uid} className="py-1.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="inline-flex items-center justify-center w-7 h-6 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-slate-800 shrink-0">
-                      {subjectCodeMap[s.id] || '-'}
+                    <span className="inline-flex items-center justify-center w-7 h-6 rounded bg-sky-50 border border-sky-200 font-mono font-bold text-sky-900 shrink-0">
+                      {t.code}
                     </span>
-                    <span className="font-medium text-slate-900 truncate">{s.name}</span>
+                    <span className="font-medium text-slate-900 truncate">{t.name}</span>
                   </div>
-                  <span className="font-mono text-[11px] text-slate-500 shrink-0">{s.code}</span>
+                  {t.email && <span className="text-slate-400 text-[11px] truncate">{t.email}</span>}
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h4 className="text-xs font-semibold text-slate-900">
+                Referensi Kode Mata Pelajaran (Master Mapel)
+              </h4>
+              <StatusBadge tone="sky">
+                {subjects.filter((s) => s.isActive !== false).length} Mapel
+              </StatusBadge>
+            </div>
+            <div className="p-3.5 max-h-[200px] overflow-y-auto divide-y divide-slate-100 text-xs">
+              {subjects
+                .filter((s) => s.isActive !== false)
+                .map((s) => (
+                  <div key={s.id} className="py-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="inline-flex items-center justify-center w-7 h-6 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-slate-800 shrink-0">
+                        {subjectCodeMap[s.id] || '-'}
+                      </span>
+                      <span className="font-medium text-slate-900 truncate">{s.name}</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">{s.code}</span>
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       </div>

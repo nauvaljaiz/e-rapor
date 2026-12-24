@@ -32,6 +32,7 @@ import {
   getTimetableDayLabel,
   type TimetableTeacherDirectoryItem,
 } from '../../utils/timetable';
+import { getEffectiveTimetablePeriods } from '../../utils/timetablePeriods';
 
 // ============================================================
 // 1. JADWAL PER GURU (Guru Personal View & Admin Per-Guru Tab)
@@ -682,7 +683,7 @@ export const MasterPrintSchedulePanel: React.FC<MasterPrintSchedulePanelProps> =
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {config.periods.map((p) => {
+            {getEffectiveTimetablePeriods(config, day).map((p) => {
               const timeRange = `${p.startTime}-${p.endTime}`;
               if (p.isBreak) {
                 return (

@@ -14,6 +14,7 @@ import type {
   TimetableTeacherLoadRow,
 } from '../types/rapor';
 import { compareRombelIds } from './grading';
+import { getEffectiveTimetablePeriods } from './timetablePeriods';
 
 export const TIMETABLE_DAYS: ReadonlyArray<{
   day: TimetableDay;
@@ -385,7 +386,7 @@ export interface TimetableConflictItem {
 }
 
 export function detectTimetableConflicts(
-  config: Pick<SchoolTimetableConfig, 'cells' | 'activeDays' | 'periods'>,
+  config: Pick<SchoolTimetableConfig, 'cells' | 'activeDays' | 'periods' | 'dayPeriodOverrides'>,
   rombels: ReadonlyArray<RombelId>,
 ): {
   conflicts: TimetableConflictItem[];
@@ -393,10 +394,11 @@ export function detectTimetableConflicts(
 } {
   const conflicts: TimetableConflictItem[] = [];
   const conflictCellKeys = new Set<string>();
-  const periodMap = new Map(config.periods.map((p) => [p.periodNo, p]));
 
   for (const day of config.activeDays) {
-    for (const period of config.periods) {
+    const dayPeriods = getEffectiveTimetablePeriods(config, day);
+    const periodMap = new Map(dayPeriods.map((p) => [p.periodNo, p]));
+    for (const period of dayPeriods) {
       if (period.isBreak) continue;
       // Map teacherUid -> list of { rombel, cellKey, teacherName }
       const byTeacher = new Map<
@@ -523,7 +525,7 @@ export interface TeacherSubjectQuotaRow {
 }
 
 export function computeTeacherQuotaRows(params: {
-  config: Pick<SchoolTimetableConfig, 'teacherLoads' | 'cells' | 'activeDays' | 'periods'>;
+  config: Pick<SchoolTimetableConfig, 'teacherLoads' | 'cells' | 'activeDays' | 'periods' | 'dayPeriodOverrides'>;
   teacherUid: string;
   subjects: ReadonlyArray<SubjectInfo>;
   rombels: ReadonlyArray<RombelId>;
@@ -537,17 +539,25 @@ export function computeTeacherQuotaRows(params: {
 
   // Count scheduled occurrences per (subjectId, rombel) for this teacher
   const scheduledCounts = new Map<string, number>();
-  const breakPeriodNos = new Set(
-    params.config.periods.filter((p) => p.isBreak).map((p) => p.periodNo),
-  );
-  const activeDaySet = new Set(params.config.activeDays);
+  const validLessonPeriodsByDay = new Map<TimetableDay, Set<number>>();
+  for (const day of params.config.activeDays) {
+    validLessonPeriodsByDay.set(
+      day,
+      new Set(
+        getEffectiveTimetablePeriods(params.config, day)
+          .filter((p) => !p.isBreak)
+          .map((p) => p.periodNo),
+      ),
+    );
+  }
 
   for (const [key, entry] of Object.entries(params.config.cells || {})) {
     if (!entry || entry.kind !== 'lesson') continue;
     if (entry.teacherUid !== params.teacherUid || !entry.subjectId) continue;
     const parsed = parseTimetableCellKey(key);
     if (!parsed) continue;
-    if (!activeDaySet.has(parsed.day) || breakPeriodNos.has(parsed.periodNo)) continue;
+    const dayValid = validLessonPeriodsByDay.get(parsed.day);
+    if (!dayValid || !dayValid.has(parsed.periodNo)) continue;
     const countKey = `${entry.subjectId}__${parsed.rombel}`;
     scheduledCounts.set(countKey, (scheduledCounts.get(countKey) || 0) + 1);
   }
@@ -667,8 +677,9 @@ export function buildTeacherPersonalScheduleView(params: {
 
   for (const dayInfo of TIMETABLE_DAYS) {
     const day = dayInfo.day;
+    const dayPeriods = getEffectiveTimetablePeriods(params.config, day);
     const rows: TeacherScheduleSlotRow[] = [];
-    for (const period of params.config.periods) {
+    for (const period of dayPeriods) {
       const timeRange = `${period.startTime}–${period.endTime}`;
       if (period.isBreak) {
         rows.push({
@@ -749,7 +760,7 @@ export function buildTeacherPersonalScheduleView(params: {
         let matchedAny = false;
         for (const row of byDay[day]) {
           if (row.isBreak) continue;
-          const period = params.config.periods.find((p) => p.periodNo === row.periodNo);
+          const period = getEffectiveTimetablePeriods(params.config, day).find((p) => p.periodNo === row.periodNo);
           if (!period) continue;
           if (period.startTime >= sch.startTime && period.endTime <= sch.endTime) {
             row.subjectId = sch.subjectId;
@@ -845,7 +856,7 @@ export function buildClassScheduleView(params: {
 
   for (const dayInfo of TIMETABLE_DAYS) {
     const day = dayInfo.day;
-    byDay[day] = params.config.periods.map((period) => {
+    byDay[day] = getEffectiveTimetablePeriods(params.config, day).map((period) => {
       const timeRange = `${period.startTime}–${period.endTime}`;
       if (period.isBreak) {
         return {
@@ -905,10 +916,10 @@ export function convertTimetableToTeachingSchedules(params: {
   rombels: ReadonlyArray<RombelId>;
 }): Array<Omit<TeachingSchedule, 'id'>> {
   const results: Array<Omit<TeachingSchedule, 'id'>> = [];
-  const sortedPeriods = [...params.config.periods].sort((a, b) => a.periodNo - b.periodNo);
   const sortedRombels = [...params.rombels].sort(compareRombelIds);
 
   for (const day of params.config.activeDays) {
+    const dayPeriods = getEffectiveTimetablePeriods(params.config, day);
     for (const rombel of sortedRombels) {
       let currentBlock: {
         subjectId: string;
@@ -937,7 +948,7 @@ export function convertTimetableToTeachingSchedules(params: {
         currentBlock = null;
       };
 
-      for (const period of sortedPeriods) {
+      for (const period of dayPeriods) {
         if (period.isBreak) {
           flushBlock();
           continue;
@@ -952,7 +963,7 @@ export function convertTimetableToTeachingSchedules(params: {
           currentBlock &&
           currentBlock.subjectId === entry.subjectId &&
           currentBlock.teacherUid === entry.teacherUid &&
-          period.periodNo === currentBlock.lastPeriodNo + 1
+          currentBlock.endTime === period.startTime
         ) {
           currentBlock.endTime = period.endTime;
           currentBlock.lastPeriodNo = period.periodNo;
@@ -1002,7 +1013,7 @@ export async function exportTimetableToExcelFile(params: {
   for (const day of params.config.activeDays) {
     indukRows.push([getTimetableDayLabel(day).toUpperCase()]);
     indukRows.push(['No', 'Waktu', ...params.rombels]);
-    for (const p of params.config.periods) {
+    for (const p of getEffectiveTimetablePeriods(params.config, day)) {
       const timeRange = `${p.startTime}-${p.endTime}`;
       if (p.isBreak) {
         indukRows.push([p.periodNo, timeRange, ...params.rombels.map(() => p.label || 'ISTIRAHAT')]);

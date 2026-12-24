@@ -46,6 +46,7 @@ import {
   getTimetableDayLabel,
   type TimetableTeacherDirectoryItem,
 } from '../../utils/timetable';
+import { getEffectiveTimetablePeriods } from '../../utils/timetablePeriods';
 import {
   buildScheduleCsvContent,
   findDateSlotAdjustments,
@@ -584,7 +585,7 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {config.periods.map((period) => {
+                  {config.periods.filter((p) => p.isActive !== false).map((period) => {
                     if (period.isBreak) {
                       return (
                         <tr key={`break_${period.periodNo}`} className="bg-slate-50/80">
@@ -1160,7 +1161,7 @@ export const TeacherScheduleWorkspace: React.FC<TeacherScheduleWorkspaceProps> =
                           onChange={(e) => setReqProposedPeriod(Number(e.target.value))}
                           className={SELECT_CLS}
                         >
-                          {config.periods
+                          {getEffectiveTimetablePeriods(config, reqProposedDay)
                             .filter((p) => !p.isBreak)
                             .map((p) => (
                               <option key={p.periodNo} value={p.periodNo}>
