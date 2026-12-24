@@ -30,6 +30,7 @@ import {
 import { SubjectScheduleEditorSection } from './SubjectScheduleEditorSection';
 import { TeachingAssignmentManagerPanel } from './TeachingAssignmentManagerPanel';
 import { GradingMethodSettingsPanel } from './GradingMethodSettingsPanel';
+import { LegacyMigrationCard } from '../settings/LegacyMigrationCard';
 import type {
   AdminUserRecord,
   AssignmentLearningPlan,
@@ -37,6 +38,7 @@ import type {
   GradingConfig,
   RombelId,
   SchoolMemberRecord,
+  SchoolProfile,
   Semester,
   Student,
   StudentSubjectGrade,
@@ -50,12 +52,11 @@ import type {
   TeachingSchedule,
 } from '../../types/rapor';
 import {
-  appendLearningPlanHistory,
   checkMasterSubjectDependencies,
-  createInitialLearningPlanForAssignment,
   findDuplicateMasterSubject,
+  findDuplicateSubjectFieldGroups,
+  getCanonicalSubjectField,
 } from '../../utils/teachingAssignments';
-import { GRADING_METHOD_LABELS } from '../../utils/gradingMethods';
 import {
   ALL_ROMBELS,
   canDeleteSubject,
@@ -101,6 +102,7 @@ interface SubjectSetupPageProps {
   schedules?: Record<string, TeachingSchedule>;
   students?: Student[];
   grades?: Record<string, StudentSubjectGrade>;
+  school?: SchoolProfile;
   schoolConfig?: GradingConfig;
   teachingAssignments?: Record<string, TeachingAssignment>;
   teachingAssignmentHistory?: TeachingAssignmentHistoryEntry[];
@@ -121,10 +123,7 @@ interface SubjectSetupPageProps {
     nextStatus: TeachingAssignmentStatus,
     endDate?: string,
   ) => Promise<void>;
-  onSaveLearningPlan?: (
-    assignmentId: string,
-    plan: AssignmentLearningPlan,
-  ) => Promise<AssignmentLearningPlan>;
+  onSaveSchoolSettings?: (nextSchool: SchoolProfile, nextConfig: GradingConfig) => Promise<void>;
   onBackToGradebook: () => void;
   onSaveSubjects: (nextSubjects: SubjectInfo[]) => Promise<void> | void;
 }
@@ -232,6 +231,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   schedules = {},
   students = [],
   grades = {},
+  school,
   schoolConfig = DEFAULT_GRADING_CONFIG,
   teachingAssignments = {},
   teachingAssignmentHistory = [],
@@ -244,16 +244,13 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
   onDeleteSchedule,
   onSaveTeachingAssignment,
   onUpdateTeachingAssignmentStatus,
-  onSaveLearningPlan,
+  onSaveSchoolSettings,
   onBackToGradebook,
   onSaveSubjects,
 }) => {
   const [activeCatalogTab, setActiveCatalogTab] = useState<
     'master' | 'assignments' | 'grading_methods'
   >('master');
-  const [selectedMethodAssignmentId, setSelectedMethodAssignmentId] = useState<string>('');
-  const [methodRombelFilter, setMethodRombelFilter] = useState<string>('ALL');
-  const [methodSubjectFilter, setMethodSubjectFilter] = useState<string>('ALL');
   const effectivePoolRombels = useMemo(
     () =>
       availableRombels && availableRombels.length > 0
@@ -776,7 +773,8 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         name: trimmedName,
       });
       if (duplicate) {
-        const msg = `Duplikasi Master Mapel terdeteksi: "${trimmedName}" (${item.code.toUpperCase()}) bentrok dengan "${duplicate.name}" (${duplicate.code}). Gunakan satu entri master mapel dan bedakan guru/rombel di tab Penugasan Guru.`;
+        const fieldInfo = getCanonicalSubjectField(trimmedName, item.code);
+        const msg = `Aturan 1 Bidang = 1 Mapel: "${trimmedName}" (${item.code.toUpperCase()}) berada di bidang "${fieldInfo.label}" yang sama dengan "${duplicate.name}" (${duplicate.code}). Tidak boleh ada lebih dari 1 mata pelajaran dalam 1 bidang — gunakan 1 Master Mapel lalu atur penugasan guru & rombel di tab Penugasan Guru.`;
         setSelectedId(item.id);
         setFormError(msg);
         notifyError(msg);
@@ -943,65 +941,58 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
     });
   }, [pendingDeleteId, teachingAssignments, grades, schedules, learningPlans]);
 
-  const activeAssignmentsList = useMemo(
+  const activeAssignmentsCount = useMemo(
     () =>
-      Object.values(teachingAssignments)
-        .filter((a) => a.status === 'active')
-        .sort((a, b) => {
-          const rCmp = compareRombelIds(a.rombel, b.rombel);
-          if (rCmp !== 0) return rCmp;
-          return a.subjectId.localeCompare(b.subjectId);
-        }),
+      Object.values(teachingAssignments).filter((a) => a.status === 'active').length,
     [teachingAssignments],
   );
 
-  const activeAssignmentsCount = activeAssignmentsList.length;
-
-  const filteredMethodAssignments = useMemo(
-    () =>
-      activeAssignmentsList.filter((a) => {
-        if (methodRombelFilter !== 'ALL' && a.rombel !== methodRombelFilter) return false;
-        if (methodSubjectFilter !== 'ALL' && a.subjectId !== methodSubjectFilter) return false;
-        return true;
-      }),
-    [activeAssignmentsList, methodRombelFilter, methodSubjectFilter],
+  const duplicateFieldGroups = useMemo(
+    () => findDuplicateSubjectFieldGroups(drafts),
+    [drafts],
   );
 
-  const selectedMethodAssignment = useMemo(
-    () =>
-      filteredMethodAssignments.find((a) => a.id === selectedMethodAssignmentId) ||
-      filteredMethodAssignments[0] ||
-      null,
-    [filteredMethodAssignments, selectedMethodAssignmentId],
-  );
+  const activeDraftDuplicate = useMemo(() => {
+    if (!activeDraft || (!activeDraft.name.trim() && !activeDraft.code.trim())) return null;
+    return findDuplicateMasterSubject(drafts, {
+      id: activeDraft.id,
+      code: activeDraft.code,
+      name: activeDraft.name,
+    });
+  }, [activeDraft, drafts]);
 
-  const selectedMethodMasterSubject = useMemo(() => {
-    if (!selectedMethodAssignment) return null;
-    return subjects.find((s) => s.id === selectedMethodAssignment.subjectId) || null;
-  }, [selectedMethodAssignment, subjects]);
-
-  const selectedMethodPlan = useMemo(() => {
-    if (!selectedMethodAssignment || !selectedMethodMasterSubject) return null;
-    return (
-      learningPlans[selectedMethodAssignment.id] ||
-      createInitialLearningPlanForAssignment(selectedMethodAssignment, selectedMethodMasterSubject)
-    );
-  }, [selectedMethodAssignment, selectedMethodMasterSubject, learningPlans]);
-
-  const handleSaveAdminGradingMethod = async (nextConfig: SubjectGradingMethodConfig) => {
-    if (!selectedMethodAssignment || !selectedMethodPlan || !onSaveLearningPlan) return;
-    const summaryNote = `Memperbarui metode pengolahan nilai ke ${GRADING_METHOD_LABELS[nextConfig.method]} (v${nextConfig.version}).`;
-    const nextPlan: AssignmentLearningPlan = {
-      ...selectedMethodPlan,
-      gradingMethodConfig: nextConfig,
-      history: appendLearningPlanHistory(selectedMethodPlan.history, {
-        actorUid: currentUserUid || 'admin',
-        actorName: teacherName || 'Admin Sekolah',
-        section: 'Pengaturan',
-        summary: summaryNote,
-      }),
+  const handleSaveAdminSchoolGradingMethod = async (nextMethodConfig: SubjectGradingMethodConfig) => {
+    if (!onSaveSchoolSettings || !school) return;
+    const nextConfig: GradingConfig = {
+      ...schoolConfig,
+      ...(nextMethodConfig.method === 'weighted_average'
+        ? {
+            bobotKehadiran: nextMethodConfig.includeComponents.kehadiran
+              ? Math.round(nextMethodConfig.weights.kehadiran)
+              : 0,
+            bobotKeaktifan: nextMethodConfig.includeComponents.keaktifan
+              ? Math.round(nextMethodConfig.weights.keaktifan)
+              : 0,
+            bobotSikap: nextMethodConfig.includeComponents.sikap
+              ? Math.round(nextMethodConfig.weights.sikap)
+              : 0,
+            bobotFormatif: nextMethodConfig.includeComponents.formatif
+              ? Math.round(nextMethodConfig.weights.formatif)
+              : 0,
+            bobotSumatif: nextMethodConfig.includeComponents.sumatif
+              ? Math.round(nextMethodConfig.weights.sumatif)
+              : 0,
+            bobotSas: nextMethodConfig.includeComponents.sas
+              ? Math.round(nextMethodConfig.weights.sas)
+              : 0,
+          }
+        : {}),
+      gradingMethodConfig: nextMethodConfig,
     };
-    await onSaveLearningPlan(selectedMethodAssignment.id, nextPlan);
+    await onSaveSchoolSettings(school, nextConfig);
+    notifySuccess(
+      'Metode Pengolahan Nilai sekolah berhasil disimpan dan diterapkan seragam ke seluruh mata pelajaran & kelas.',
+    );
   };
 
   if (!isAdmin) {
@@ -1128,7 +1119,7 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
               {activeAssignmentsCount}
             </span>
           </button>
-          {onSaveLearningPlan && (
+          {onSaveSchoolSettings && school && (
             <button
               type="button"
               role="tab"
@@ -1147,115 +1138,25 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                 />
               )}
               <Calculator className="relative z-10 w-3.5 h-3.5" aria-hidden="true" />
-              <span className="relative z-10">Metode Penilaian Mapel</span>
+              <span className="relative z-10">Metode Penilaian Sekolah</span>
             </button>
           )}
         </div>
       )}
 
-      {activeCatalogTab === 'grading_methods' && onSaveLearningPlan ? (
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Pengaturan Metode Pengolahan Nilai per Mata Pelajaran &amp; Rombel
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Pilih penugasan guru aktif untuk melihat atau mengatur metode pengolahan nilai,
-                  KKTP, konversi, predikat, dan deskripsi capaian secara spesifik.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Filter Rombel"
-                  value={methodRombelFilter}
-                  onChange={(e) => setMethodRombelFilter(e.target.value)}
-                  className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
-                >
-                  <option value="ALL">Semua Rombel</option>
-                  {effectivePoolRombels.map((r) => (
-                    <option key={r} value={r}>
-                      Kelas {r}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter Mata Pelajaran"
-                  value={methodSubjectFilter}
-                  onChange={(e) => setMethodSubjectFilter(e.target.value)}
-                  className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
-                >
-                  <option value="ALL">Semua Mata Pelajaran</option>
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {filteredMethodAssignments.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-xs text-slate-500">
-                Belum ada penugasan guru aktif yang cocok dengan filter. Tambahkan penugasan pada tab{' '}
-                <strong>Penugasan Guru &amp; Riwayat</strong> terlebih dahulu.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                {filteredMethodAssignments.map((asg) => {
-                  const sub = subjects.find((s) => s.id === asg.subjectId);
-                  const plan = learningPlans[asg.id];
-                  const isSelected = selectedMethodAssignment?.id === asg.id;
-                  const methodLabel = plan?.gradingMethodConfig
-                    ? `${GRADING_METHOD_LABELS[plan.gradingMethodConfig.method]} (v${plan.gradingMethodConfig.version})`
-                    : 'Standar Sekolah';
-                  return (
-                    <button
-                      key={asg.id}
-                      type="button"
-                      onClick={() => setSelectedMethodAssignmentId(asg.id)}
-                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-sky-50/80 border-sky-700 ring-1 ring-sky-700/20'
-                          : 'bg-white border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900 truncate">
-                          {sub?.name || asg.subjectId}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-semibold text-slate-700 shrink-0">
-                          Kelas {asg.rombel}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {asg.teacherName} · Sem {asg.semester}
-                      </div>
-                      <div className="mt-1.5 text-[11px] font-medium text-sky-900 truncate">
-                        {methodLabel}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {selectedMethodAssignment && selectedMethodMasterSubject && selectedMethodPlan && (
-            <GradingMethodSettingsPanel
-              assignment={selectedMethodAssignment}
-              masterSubject={selectedMethodMasterSubject}
-              learningPlan={selectedMethodPlan}
-              students={students.filter((s) => s.rombel === selectedMethodAssignment.rombel)}
-              grades={grades}
-              schoolConfig={schoolConfig}
-              actorUid={currentUserUid || 'admin'}
-              actorName={teacherName || 'Admin Sekolah'}
-              onSaveConfig={handleSaveAdminGradingMethod}
-            />
-          )}
-        </div>
+      {activeCatalogTab === 'grading_methods' && onSaveSchoolSettings && school ? (
+        <GradingMethodSettingsPanel
+          isSchoolWide
+          schoolConfig={schoolConfig}
+          allSubjects={subjects}
+          students={students}
+          grades={grades}
+          schoolAcademicYear={academicYear}
+          schoolSemester={defaultSemester}
+          actorUid={currentUserUid || 'admin'}
+          actorName={teacherName || 'Admin Sekolah'}
+          onSaveConfig={handleSaveAdminSchoolGradingMethod}
+        />
       ) : activeCatalogTab === 'assignments' &&
       onSaveTeachingAssignment &&
       onUpdateTeachingAssignmentStatus ? (
@@ -1273,6 +1174,31 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
         />
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
+
+      <AnimatedBanner show={duplicateFieldGroups.length > 0} bannerKey="subject-duplicate-field-banner">
+        <div className="space-y-3">
+          <div
+            role="alert"
+            className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-xl text-xs sm:text-[13px] space-y-1"
+          >
+            <div className="font-semibold">
+              Terdeteksi duplikat bidang mata pelajaran (Aturan: 1 Bidang = 1 Mapel)
+            </div>
+            <p className="text-amber-900">
+              Satu bidang studi hanya boleh memiliki 1 Master Mapel. Anda dapat menggabungkannya secara otomatis melalui panel migrasi di bawah (tanpa menghapus nilai siswa) atau hapus manual lalu atur pembagian guru &amp; kelas di tab <strong>Penugasan Guru &amp; Riwayat</strong>:
+            </p>
+            <ul className="list-disc pl-5 text-xs text-amber-900 space-y-0.5">
+              {duplicateFieldGroups.map((g) => (
+                <li key={g.fieldKey}>
+                  <strong>{g.fieldLabel}:</strong>{' '}
+                  {g.subjects.map((s) => `${s.name} (${s.code})`).join(', ')}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <LegacyMigrationCard isAdmin={isAdmin} />
+        </div>
+      </AnimatedBanner>
 
       <AnimatedBanner show={Boolean(saveSuccessNotice)} bannerKey="subject-save-success">
         <div
@@ -1738,6 +1664,15 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
                       className="w-full h-10 px-3.5 text-sm font-mono uppercase text-slate-900 bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
                     />
                   </div>
+                  {activeDraftDuplicate && (
+                    <div className="sm:col-span-12 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                      <strong>Bidang mapel sudah ada:</strong> "{activeDraft.name || activeDraft.code}" bentrok bidang{' '}
+                      <strong>
+                        {getCanonicalSubjectField(activeDraft.name, activeDraft.code).label}
+                      </strong>{' '}
+                      dengan <strong>{activeDraftDuplicate.name} ({activeDraftDuplicate.code})</strong>. Satu bidang hanya boleh memiliki 1 mata pelajaran.
+                    </div>
+                  )}
                   <div className="sm:col-span-12">
                     <label
                       htmlFor="subject-teacher-input"

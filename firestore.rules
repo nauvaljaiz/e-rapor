@@ -314,6 +314,7 @@ service cloud.firestore {
       (!('bobotSumatif' in data) || (data.bobotSumatif is int && data.bobotSumatif >= 0 && data.bobotSumatif <= 100)) &&
       (!('bobotSas' in data) || (data.bobotSas is int && data.bobotSas >= 0 && data.bobotSas <= 100)) &&
       (!('kkm' in data) || (data.kkm is int && data.kkm >= 0 && data.kkm <= 100)) &&
+      (!('gradingMethodConfig' in data) || data.gradingMethodConfig == null || isValidGradingMethodConfigMap(data.gradingMethodConfig)) &&
       (!('homeroomTeachers' in data) || (data.homeroomTeachers is map && data.homeroomTeachers.size() <= 60)) &&
       (!('classProfiles' in data) || (data.classProfiles is map && data.classProfiles.size() <= 60)) &&
       (!('createdAt' in data) || data.createdAt is timestamp) &&
@@ -334,6 +335,7 @@ service cloud.firestore {
         'headmasterName', 'headmasterNip', 'reportDate',
         'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
         'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
+        'gradingMethodConfig',
         'homeroomTeachers', 'classProfiles', 'createdAt', 'updatedAt'
       ]) &&
       isValidSchoolCore(data);
@@ -365,6 +367,7 @@ service cloud.firestore {
       (!('bobotSumatif' in data) || (data.bobotSumatif is number && data.bobotSumatif >= 0 && data.bobotSumatif <= 100)) &&
       (!('bobotSas' in data) || (data.bobotSas is number && data.bobotSas >= 0 && data.bobotSas <= 100)) &&
       (!('kkm' in data) || (data.kkm is number && data.kkm >= 0 && data.kkm <= 100)) &&
+      (!('gradingMethodConfig' in data) || data.gradingMethodConfig == null || isValidGradingMethodConfigMap(data.gradingMethodConfig)) &&
       (!('homeroomTeachers' in data) || data.homeroomTeachers == null || (data.homeroomTeachers is map && data.homeroomTeachers.size() <= 60)) &&
       (!('classProfiles' in data) || data.classProfiles == null || (data.classProfiles is map && data.classProfiles.size() <= 60));
     }
@@ -1045,6 +1048,7 @@ service cloud.firestore {
           'headmasterName', 'headmasterNip', 'reportDate',
           'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
           'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
+          'gradingMethodConfig',
           'homeroomTeachers', 'classProfiles', 'updatedAt'
         ]);
 
@@ -1252,7 +1256,10 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isSchoolAdminOrCustomOwner(schoolId) ||
-            isVerifiedActiveAssignmentOwnerForPlan(schoolId, assignmentId, incoming())
+            (
+              !('gradingMethodConfig' in incoming()) &&
+              isVerifiedActiveAssignmentOwnerForPlan(schoolId, assignmentId, incoming())
+            )
           );
 
         allow update: if isVerified() &&
@@ -1267,7 +1274,10 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isSchoolAdminOrCustomOwner(schoolId) ||
-            isVerifiedActiveAssignmentOwnerForPlan(schoolId, assignmentId, incoming())
+            (
+              !('gradingMethodConfig' in incoming().diff(existing()).affectedKeys()) &&
+              isVerifiedActiveAssignmentOwnerForPlan(schoolId, assignmentId, incoming())
+            )
           );
 
         allow delete: if isValidId(schoolId) &&

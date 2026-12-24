@@ -38,9 +38,12 @@ import {
   createDefaultWorkspaceState,
   createReferenceCodeServiceForSchool,
   deleteCloudAttendanceSession,
+  deleteCloudGrade,
+  deleteCloudLearningPlan,
   deleteCloudSchedule,
   deleteCloudStudent,
   deleteCloudSubjectAttendanceSession,
+  deleteCloudTeachingAssignment,
   ensureCloudSchoolDoc,
   ensureCurrentTeacherMember,
   ensureSingleSchoolMigratedForAdmin,
@@ -129,10 +132,15 @@ import {
   canEditAssignmentLearningPlan,
   deriveMemberScopeFromAssignments,
   findAssignmentForSubjectRombel,
+  findDuplicateSubjectFieldGroups,
   getActiveAssignmentsForTeacher,
   resolveSubjectWithAssignmentContext,
   validateTeachingAssignmentConflict,
 } from '../../utils/teachingAssignments';
+import {
+  analyzeLegacyWorkspaceMigration,
+  type LegacyMigrationPlan,
+} from '../../utils/legacyDataMigration';
 import { buildAttendanceSessionId } from '../../utils/attendance';
 import {
   canEditClassAttendance,
@@ -370,6 +378,9 @@ export interface WorkspaceContextValue {
   handleDiscardOfflineItem: (queueId: string) => void;
   handleResetDemo: () => void;
   handleResetAllSchoolData: () => Promise<ResetSchoolDataResult>;
+  legacyMigrationPlan: LegacyMigrationPlan;
+  isRunningLegacyMigration: boolean;
+  handleRunLegacyDataMigration: () => Promise<LegacyMigrationPlan>;
   referenceCodeConfig: ReferenceCodeConfig;
   referenceCodeAuditLogs: ReferenceCodeAuditLog[];
   isMigratingReferenceCodes: boolean;
@@ -464,6 +475,7 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
   );
   const [referenceCodeAuditLogs, setReferenceCodeAuditLogs] = useState<ReferenceCodeAuditLog[]>([]);
   const [isMigratingReferenceCodes, setIsMigratingReferenceCodes] = useState(false);
+  const [isRunningLegacyMigration, setIsRunningLegacyMigration] = useState(false);
   const autoMigrationKeyRef = useRef<string>('');
 
   const refCodeBundle = useMemo(
@@ -1554,6 +1566,14 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     if (isSignedIn && !verifiedAdmin) {
       throw new Error(
         'Akses ditolak: Master mata pelajaran hanya dapat dikelola oleh Operator/Admin Sekolah.',
+      );
+    }
+    const duplicateGroups = findDuplicateSubjectFieldGroups(nextEditedSubjects);
+    if (duplicateGroups.length > 0) {
+      const first = duplicateGroups[0];
+      const names = first.subjects.map((s) => `"${s.name}" (${s.code})`).join(' & ');
+      throw new Error(
+        `Setiap bidang mata pelajaran hanya boleh memiliki 1 entri: bidang "${first.fieldLabel}" terdeteksi ganda (${names}). Hapus duplikatnya lalu atur penugasan guru/rombel pada menu Penugasan Guru.`,
       );
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
@@ -3673,6 +3693,180 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     if (err) notifyError(err);
   };
 
+  const legacyMigrationPlan = useMemo(
+    () =>
+      analyzeLegacyWorkspaceMigration({
+        workspace,
+        schoolMembers,
+        selectedSemester,
+        actorUid: user?.uid || 'admin',
+        actorName: currentMember?.displayName || user?.displayName || user?.email || 'Admin Sekolah',
+      }),
+    [
+      workspace,
+      schoolMembers,
+      selectedSemester,
+      user?.uid,
+      user?.displayName,
+      user?.email,
+      currentMember?.displayName,
+    ],
+  );
+
+  const handleRunLegacyDataMigration = async (): Promise<LegacyMigrationPlan> => {
+    if (isSignedIn && !verifiedAdmin) {
+      throw new Error('Akses ditolak: Hanya Admin Sekolah yang dapat menjalankan migrasi data lama.');
+    }
+    const plan = analyzeLegacyWorkspaceMigration({
+      workspace: workspaceRef.current,
+      schoolMembers,
+      selectedSemester,
+      actorUid: user?.uid || 'admin',
+      actorName: currentMember?.displayName || user?.displayName || user?.email || 'Admin Sekolah',
+    });
+    if (!plan.needsMigration) {
+      return plan;
+    }
+
+    setIsRunningLegacyMigration(true);
+    const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
+    const isCloudActive = Boolean(user && isEmailVerified && targetSchoolId);
+
+    try {
+      if (isCloudActive) {
+        const ops = plan.cloudOps;
+        const actorName =
+          currentMember?.displayName || user?.displayName || user?.email || 'Admin Sekolah';
+
+        // 1) Save school-wide grading method config first (Admin-only)
+        if (ops.configChanged) {
+          await saveCloudSchoolSettings(
+            targetSchoolId,
+            plan.nextState.school,
+            plan.nextState.config,
+          );
+        }
+
+        // 2) Save deduplicated master subjects (1 bidang = 1 mapel)
+        if (ops.subjectsChanged) {
+          await saveCloudSubjects(targetSchoolId, plan.nextState.subjects);
+        }
+
+        // 3) Upsert remapped/merged grades BEFORE deleting old duplicate grade IDs
+        if (ops.gradesToUpsert.length > 0) {
+          await saveCloudGradesBatch(targetSchoolId, ops.gradesToUpsert);
+        }
+        for (const oldGradeId of ops.gradeIdsToDelete) {
+          try {
+            await deleteCloudGrade(targetSchoolId, oldGradeId);
+          } catch (err) {
+            console.warn('Gagal menghapus dokumen nilai duplikat lama:', oldGradeId, err);
+          }
+        }
+
+        // 4) Upsert remapped/newly synced TeachingAssignments BEFORE deleting old IDs
+        const subjectById = new Map(plan.nextState.subjects.map((s) => [s.id, s]));
+        for (const asg of ops.assignmentsToUpsert) {
+          await saveCloudTeachingAssignment(targetSchoolId, asg, {
+            isAdmin: true,
+            actorName,
+            subjectName: subjectById.get(asg.subjectId)?.name || asg.subjectId,
+            previousAssignment: workspaceRef.current.teachingAssignments?.[asg.id] || null,
+            action: workspaceRef.current.teachingAssignments?.[asg.id] ? 'updated' : 'created',
+          });
+        }
+        for (const oldAsgId of ops.assignmentIdsToDelete) {
+          try {
+            await deleteCloudTeachingAssignment(targetSchoolId, oldAsgId);
+          } catch (err) {
+            console.warn('Gagal menghapus penugasan lama hasil remap:', oldAsgId, err);
+          }
+        }
+
+        // 5) Upsert cleaned/remapped LearningPlans BEFORE deleting old IDs
+        for (const lp of ops.plansToUpsert) {
+          const parentAsg = plan.nextState.teachingAssignments[lp.assignmentId];
+          if (parentAsg) {
+            await saveCloudLearningPlan(targetSchoolId, lp, parentAsg, {
+              isAdmin: true,
+              currentUserUid: user?.uid || 'admin',
+            });
+          }
+        }
+        for (const oldPlanId of ops.planIdsToDelete) {
+          try {
+            await deleteCloudLearningPlan(targetSchoolId, oldPlanId);
+          } catch (err) {
+            console.warn('Gagal menghapus perangkat pembelajaran lama hasil remap:', oldPlanId, err);
+          }
+        }
+
+        // 6) Upsert remapped schedules
+        for (const sch of ops.schedulesToUpsert) {
+          await saveCloudSchedule(targetSchoolId, sch);
+        }
+
+        // 7) Upsert remapped subject attendance sessions BEFORE deleting old IDs
+        for (const sess of ops.sessionsToUpsert) {
+          await saveCloudSubjectAttendanceSession(targetSchoolId, sess, {
+            isAdmin: true,
+            actorName,
+            actorRole: 'admin',
+            forceOverwrite: true,
+          });
+        }
+        for (const oldSessId of ops.sessionIdsToDelete) {
+          const oldSess = workspaceRef.current.subjectAttendanceSessions?.[oldSessId];
+          if (oldSess) {
+            try {
+              await deleteCloudSubjectAttendanceSession(targetSchoolId, oldSess, actorName);
+            } catch (err) {
+              console.warn('Gagal menghapus absensi mapel lama hasil remap:', oldSessId, err);
+            }
+          }
+        }
+
+        // 8) Upsert remapped timetables & rapor notes
+        for (const tt of ops.timetablesToUpsert) {
+          await saveCloudTimetable(targetSchoolId, tt, { isAdmin: true });
+        }
+        for (const note of ops.notesToUpsert) {
+          await saveCloudRaporNote(targetSchoolId, note, note.semester);
+        }
+
+        // 9) Update synchronized SchoolMemberRecord assignments
+        for (const m of ops.membersToUpdate) {
+          const isTargetAdmin =
+            adminUsers.some((a) => a.uid === m.uid) || isBootstrappedAdminEmail(m.email);
+          await updateSchoolMemberAssignment(
+            targetSchoolId,
+            m.uid,
+            m.assignedSubjectIds,
+            m.assignedRombels,
+            isTargetAdmin ? 'admin' : 'teacher',
+            m.homeroomRombels,
+          );
+        }
+        if (ops.membersToUpdate.length > 0) {
+          try {
+            const refreshedMembers = await listSchoolMembers(targetSchoolId);
+            setSchoolMembers(refreshedMembers);
+          } catch {
+            setSchoolMembers(plan.nextMembers);
+          }
+        }
+      } else {
+        setSchoolMembers(plan.nextMembers);
+      }
+
+      persistLocalWorkspaceForSession(plan.nextState, targetSchoolId, user?.uid, verifiedAdmin);
+      setWorkspace(plan.nextState);
+      return plan;
+    } finally {
+      setIsRunningLegacyMigration(false);
+    }
+  };
+
   const value: WorkspaceContextValue = {
     workspace,
     schoolRombels,
@@ -3750,6 +3944,9 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     handleDiscardOfflineItem,
     handleResetDemo,
     handleResetAllSchoolData,
+    legacyMigrationPlan,
+    isRunningLegacyMigration,
+    handleRunLegacyDataMigration,
     referenceCodeConfig,
     referenceCodeAuditLogs,
     isMigratingReferenceCodes,

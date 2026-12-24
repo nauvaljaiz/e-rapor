@@ -190,6 +190,55 @@ export function buildGradingMethodConfigId(params: {
   return `gmc_${yr}_s${sem}_${rmb}_${sub}`.slice(0, 100);
 }
 
+export function createDefaultSchoolGradingMethodConfig(params: {
+  academicYear: string;
+  semester: Semester;
+  schoolConfig?: GradingConfig;
+  actorUid?: string;
+  actorName?: string;
+}): SubjectGradingMethodConfig {
+  const {
+    academicYear,
+    semester,
+    schoolConfig = DEFAULT_GRADING_CONFIG,
+    actorUid = 'admin',
+    actorName = 'Admin Sekolah',
+  } = params;
+  const dummySubject: SubjectInfo = {
+    id: 'ALL',
+    code: 'ALL',
+    name: 'Seluruh Mata Pelajaran',
+    shortName: 'Semua Mapel',
+    kkm: schoolConfig.kkm ?? 70,
+    rombels: [],
+    tpCount: 4,
+    slmCount: 2,
+    tpLabels: [
+      'Tujuan Pembelajaran 1',
+      'Tujuan Pembelajaran 2',
+      'Tujuan Pembelajaran 3',
+      'Tujuan Pembelajaran 4',
+    ],
+  };
+  const base = createDefaultSubjectGradingMethodConfig({
+    academicYear,
+    semester,
+    rombel: 'ALL',
+    subject: dummySubject,
+    teacherUid: 'school_admin',
+    schoolConfig,
+    actorUid,
+    actorName,
+  });
+  return {
+    ...base,
+    id: 'school_global_grading_method',
+    rombel: 'ALL',
+    subjectId: 'ALL',
+    teacherUid: 'school_admin',
+  };
+}
+
 export function createDefaultSubjectGradingMethodConfig(params: {
   academicYear: string;
   semester: Semester;
@@ -1028,13 +1077,21 @@ export function computeTpBreakdowns(params: {
 }): TpAchievementBreakdown[] {
   const { subject, includedItems, methodConfig, schoolConfig } = params;
   const tpKeys = getTpKeys(subject.tpCount);
-  const defaultThreshold =
-    methodConfig.kktp?.defaultThreshold ?? resolveSubjectKkm(subject, schoolConfig.kkm);
+  const isSchoolGlobal = methodConfig.subjectId === 'ALL' || methodConfig.rombel === 'ALL';
+  const defaultThreshold = isSchoolGlobal
+    ? resolveSubjectKkm(subject, methodConfig.kktp?.defaultThreshold ?? schoolConfig.kkm)
+    : (methodConfig.kktp?.defaultThreshold ?? resolveSubjectKkm(subject, schoolConfig.kkm));
 
   return tpKeys.map((tpKey, idx) => {
     const kktpItem = methodConfig.kktp?.perTp?.[tpKey];
-    const tpLabel = kktpItem?.tpLabel || subject.tpLabels?.[idx]?.trim() || `TP ${idx + 1}`;
-    const threshold = kktpItem?.threshold ?? defaultThreshold;
+    const subjectTpLabel = subject.tpLabels?.[idx]?.trim();
+    const tpLabel = isSchoolGlobal
+      ? (subjectTpLabel || kktpItem?.tpLabel || `TP ${idx + 1}`)
+      : (kktpItem?.tpLabel || subjectTpLabel || `TP ${idx + 1}`);
+    const threshold =
+      kktpItem?.threshold !== undefined && !isSchoolGlobal
+        ? kktpItem.threshold
+        : (kktpItem?.threshold ?? defaultThreshold);
     const linked = includedItems.filter(
       (it) => (it.tpKey === tpKey || it.sourceKey === tpKey) && it.effectiveScore !== null,
     );

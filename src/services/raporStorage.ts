@@ -922,6 +922,11 @@ export async function ensureCloudSchoolDoc(
             ? 20
             : 0,
       kkm: typeof data.kkm === 'number' ? data.kkm : config.kkm,
+      ...(data.gradingMethodConfig && typeof data.gradingMethodConfig === 'object'
+        ? { gradingMethodConfig: data.gradingMethodConfig as GradingConfig['gradingMethodConfig'] }
+        : config.gradingMethodConfig
+          ? { gradingMethodConfig: config.gradingMethodConfig }
+          : {}),
     },
   };
 }
@@ -1907,6 +1912,11 @@ export async function saveCloudSchoolSettings(
       bobotSumatif: Math.max(0, Math.min(100, Math.round(config.bobotSumatif || 0))),
       bobotSas: Math.max(0, Math.min(100, Math.round(config.bobotSas || 0))),
       kkm: Math.max(0, Math.min(100, Math.round(config.kkm || 70))),
+      ...(config.gradingMethodConfig
+        ? {
+            gradingMethodConfig: JSON.parse(JSON.stringify(config.gradingMethodConfig)),
+          }
+        : {}),
       homeroomTeachers: sanitizeHomeroomTeachers(
         syncHomeroomTeachersAndClassProfiles(school).homeroomTeachers,
       ),
@@ -4604,4 +4614,46 @@ export async function markCloudScheduleNotificationRead(
     console.warn('Gagal menandai notifikasi jadwal dibaca:', error);
   }
   return { ...notif, readByUids: nextReadBy };
+}
+
+export async function deleteCloudGrade(
+  targetSchoolIdRaw: string,
+  gradeIdRaw: string,
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const gradeId = sanitizeId(gradeIdRaw);
+  const path = `schools/${schoolId}/grades/${gradeId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'grades', gradeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCloudTeachingAssignment(
+  targetSchoolIdRaw: string,
+  assignmentIdRaw: string,
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const assignmentId = sanitizeId(assignmentIdRaw);
+  const path = `schools/${schoolId}/teachingAssignments/${assignmentId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'teachingAssignments', assignmentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCloudLearningPlan(
+  targetSchoolIdRaw: string,
+  assignmentIdRaw: string,
+): Promise<void> {
+  const schoolId = sanitizeId(targetSchoolIdRaw);
+  const assignmentId = sanitizeId(assignmentIdRaw);
+  const path = `schools/${schoolId}/learningPlans/${assignmentId}`;
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'learningPlans', assignmentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }

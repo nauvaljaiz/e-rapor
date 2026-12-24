@@ -682,12 +682,13 @@ export function computeGradeSummary(
   rombelOrGrade?: RombelId | GradeLevel,
 ): ComputedGradeSummary {
   const effectiveSubject = rombelOrGrade ? resolveSubjectForRombel(subject, rombelOrGrade) : subject;
-  if (effectiveSubject.gradingMethodConfig) {
+  const activeMethodConfig = config.gradingMethodConfig || effectiveSubject.gradingMethodConfig;
+  if (activeMethodConfig) {
     return computeSubjectGradeWithMethod({
       studentName,
       subject: effectiveSubject,
       grade,
-      methodConfig: effectiveSubject.gradingMethodConfig,
+      methodConfig: activeMethodConfig,
       schoolConfig: config,
     });
   }

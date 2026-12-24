@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeSubjectGradeWithMethod,
+  createDefaultSchoolGradingMethodConfig,
   createDefaultSubjectGradingMethodConfig,
   DEFAULT_CONVERSION_PRESETS,
   DEFAULT_PREDICATE_BANDS,
@@ -894,4 +895,153 @@ test('End-to-end integration: different subjects/classes use independent grading
   assert.equal(canAccessTeachingAssignment(asgMtk4A, 'guru_mtk', false), true);
   assert.equal(canAccessTeachingAssignment(asgMtk4A, 'guru_mtk_b', false), false);
   assert.equal(canAccessTeachingAssignment(asgMtk4A, 'wali_kelas_4a', false), false);
+});
+
+test('Admin-only school-wide grading method applies uniformly across ALL subjects, rombels, Ledger, Analytics, and Excel Recap (overrides any per-subject config)', () => {
+  const students: Student[] = [
+    { id: 's1', nis: '1001', name: 'Alya Putri', gender: 'P', rombel: '4A' },
+    { id: 's2', nis: '1002', name: 'Bima Pratama', gender: 'L', rombel: '4B' },
+  ];
+
+  // Admin selects school-wide method = highest_score
+  const schoolMethodConfig = {
+    ...createDefaultSchoolGradingMethodConfig({
+      academicYear: '2025/2026',
+      semester: '1',
+      schoolConfig: DEFAULT_GRADING_CONFIG,
+      actorUid: 'admin_1',
+      actorName: 'Admin Sekolah',
+    }),
+    method: 'highest_score' as const,
+    includeComponents: {
+      kehadiran: false,
+      keaktifan: false,
+      sikap: false,
+      formatif: true,
+      sumatif: true,
+      sas: true,
+    },
+    version: 2,
+  };
+
+  const adminSchoolConfig = {
+    ...DEFAULT_GRADING_CONFIG,
+    gradingMethodConfig: schoolMethodConfig,
+  };
+
+  // Even if a subject carries a stale per-subject config (average), Admin's school-wide method MUST win!
+  const subjectMtkWithStaleConfig: SubjectInfo = {
+    ...BASE_SUBJECT,
+    gradingMethodConfig: makeConfig({ method: 'average', version: 1 }),
+  };
+
+  const grades: Record<string, StudentSubjectGrade> = {
+    '1_4A_mtk_s1': makeGrade({
+      id: '1_4A_mtk_s1',
+      studentId: 's1',
+      rombel: '4A',
+      subjectId: 'mtk',
+      formative: makeFormative({ tp1: 70, tp2: 80, tp3: 96 }), // highest = 96, avg = 82
+    }),
+    '1_4A_ipas_s1': makeGrade({
+      id: '1_4A_ipas_s1',
+      studentId: 's1',
+      rombel: '4A',
+      subjectId: 'ipas',
+      formative: makeFormative({ tp1: 68, tp2: 92 }), // highest = 92, avg = 80
+    }),
+    '1_4B_mtk_s2': makeGrade({
+      id: '1_4B_mtk_s2',
+      studentId: 's2',
+      rombel: '4B',
+      subjectId: 'mtk',
+      formative: makeFormative({ tp1: 60, tp2: 75, tp3: 90 }), // highest = 90, avg = 75
+    }),
+  };
+
+  // 1) computeGradeSummary follows Admin's school-wide highest_score for ALL subjects & rombels
+  const sumMtk4A = computeGradeSummary(
+    students[0].name,
+    subjectMtkWithStaleConfig,
+    grades['1_4A_mtk_s1'],
+    adminSchoolConfig,
+  );
+  const sumIpas4A = computeGradeSummary(
+    students[0].name,
+    BASE_SUBJECT_IPA,
+    grades['1_4A_ipas_s1'],
+    adminSchoolConfig,
+  );
+  const sumMtk4B = computeGradeSummary(
+    students[1].name,
+    subjectMtkWithStaleConfig,
+    grades['1_4B_mtk_s2'],
+    adminSchoolConfig,
+  );
+
+  assert.equal(sumMtk4A.nilaiRapor, 96);
+  assert.equal(sumIpas4A.nilaiRapor, 92);
+  assert.equal(sumMtk4B.nilaiRapor, 90);
+  // Each subject preserves its own authentic TP labels in descriptions!
+  assert.match(sumMtk4A.deskripsi, /Bangun Datar|Pecahan Senilai|Bilangan Cacah/i);
+  assert.match(sumIpas4A.deskripsi, /Energi|Tumbuhan/i);
+
+  // 2) Admin Ledger follows Admin's school-wide method uniformly
+  const ledger = buildAdminLedgerRows(
+    students,
+    [subjectMtkWithStaleConfig, BASE_SUBJECT_IPA],
+    grades,
+    adminSchoolConfig,
+    'ALL',
+    '1',
+  );
+  assert.equal(
+    ledger.find((r) => r.student.id === 's1')?.cells.find((c) => c.subject.id === 'mtk')?.summary.nilaiRapor,
+    96,
+  );
+  assert.equal(
+    ledger.find((r) => r.student.id === 's1')?.cells.find((c) => c.subject.id === 'ipas')?.summary.nilaiRapor,
+    92,
+  );
+  assert.equal(
+    ledger.find((r) => r.student.id === 's2')?.cells.find((c) => c.subject.id === 'mtk')?.summary.nilaiRapor,
+    90,
+  );
+
+  // 3) Analytics follows Admin's school-wide method uniformly
+  const analytics = buildAnalyticsReport({
+    students,
+    subjects: [subjectMtkWithStaleConfig, BASE_SUBJECT_IPA],
+    grades,
+    config: adminSchoolConfig,
+    academicYear: '2025/2026',
+    semester: '1',
+    isAdmin: true,
+    isSignedIn: true,
+  });
+  // Alya: (96 + 92) / 2 = 94, Bima: 90
+  assert.equal(analytics.studentRows.find((r) => r.student.id === 's1')?.averageScore, 94);
+  assert.equal(analytics.studentRows.find((r) => r.student.id === 's2')?.averageScore, 90);
+
+  // 4) Excel Recap follows Admin's school-wide method uniformly
+  const { workbook } = buildAllStudentsRecapWorkbook({
+    students,
+    subjects: [subjectMtkWithStaleConfig, BASE_SUBJECT_IPA],
+    grades,
+    notes: {},
+    config: adminSchoolConfig,
+    school: DEFAULT_SCHOOL_PROFILE,
+    semester: '1',
+  });
+  const rows4A = XLSX.utils.sheet_to_json<Array<string | number>>(workbook.Sheets['Kelas 4A'], {
+    header: 1,
+  });
+  const rows4B = XLSX.utils.sheet_to_json<Array<string | number>>(workbook.Sheets['Kelas 4B'], {
+    header: 1,
+  });
+  const alyaXlsx = rows4A.find((r) => r.includes('Alya Putri'))!;
+  const bimaXlsx = rows4B.find((r) => r.includes('Bima Pratama'))!;
+  assert.ok(alyaXlsx.includes(96));
+  assert.ok(alyaXlsx.includes(92));
+  assert.ok(bimaXlsx.includes(90));
 });

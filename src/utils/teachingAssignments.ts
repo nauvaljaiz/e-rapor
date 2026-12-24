@@ -23,6 +23,10 @@ import {
   resolveSubjectForRombel,
   sanitizeSubjectId,
 } from './grading';
+import {
+  findDuplicateSubjectFieldGroups,
+  getCanonicalSubjectField,
+} from './subjectName';
 
 function sanitizeIdPart(raw: string, maxLen = 32): string {
   return (
@@ -560,7 +564,8 @@ export function appendLearningPlanHistory(
 }
 
 /**
- * Ensures unique subject code/name check for master catalog creation/update.
+ * Ensures unique subject code, name, AND canonical subject field (bidang) for master catalog.
+ * Rule: 1 bidang hanya boleh memiliki 1 mata pelajaran (mis. tidak boleh ada lebih dari 1 Matematika).
  */
 export function findDuplicateMasterSubject(
   subjects: ReadonlyArray<SubjectInfo>,
@@ -568,13 +573,23 @@ export function findDuplicateMasterSubject(
 ): SubjectInfo | null {
   const cleanCode = candidate.code.trim().toUpperCase();
   const cleanName = candidate.name.trim().toLowerCase();
+  const candidateField = cleanName
+    ? getCanonicalSubjectField(candidate.name, candidate.code)
+    : null;
+
   for (const s of subjects) {
     if (candidate.id && s.id === candidate.id) continue;
     if (cleanCode && s.code.trim().toUpperCase() === cleanCode) return s;
     if (cleanName && s.name.trim().toLowerCase() === cleanName) return s;
+    if (candidateField && candidateField.key !== 'unknown' && s.name.trim()) {
+      const existingField = getCanonicalSubjectField(s.name, s.code);
+      if (existingField.key === candidateField.key) return s;
+    }
   }
   return null;
 }
+
+export { findDuplicateSubjectFieldGroups, getCanonicalSubjectField };
 
 export function getMasterSubjectEffectiveGrades(
   subject: SubjectInfo,

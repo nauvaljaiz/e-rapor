@@ -13,6 +13,7 @@ import {
   FileText,
   History,
   Layers,
+  Lock,
   Plus,
   Save,
   Trash2,
@@ -154,10 +155,15 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
       );
     }
 
+    const assignedRombelsForSubject = myActiveAssignments
+      .filter((a) => a.subjectId === targetAssignment!.subjectId)
+      .map((a) => a.rombel);
+
     return (
       <AssignmentLearningWorkspace
         assignment={targetAssignment!}
         masterSubject={masterSubject}
+        assignedRombelsForSubject={assignedRombelsForSubject}
         savedPlan={learningPlans[targetAssignment!.id] || null}
         students={students.filter((s) => s.rombel === targetAssignment!.rombel)}
         grades={grades}
@@ -185,8 +191,8 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
   return (
     <PageContainer testId="my-subjects-page">
       <PageHeader
-        title="Mata Pelajaran Saya"
-        description="Daftar mata pelajaran yang secara resmi ditugaskan oleh Operator/Admin Sekolah. Kelola TP, KKTP, dan materi pembelajaran sesuai ruang lingkup penugasan Anda."
+        title="Atur Mata Pelajaran Saya"
+        description="Mata pelajaran dan rombel yang Anda ajar menyesuaikan penugasan resmi dari Admin Sekolah (tidak dapat diubah oleh akun guru). Kelola KKM penugasan, SLM, TP, KKTP, dan perangkat pembelajaran untuk setiap kelas yang ditugaskan."
         meta={
           <>
             <StatusBadge tone="sky">Guru Pengampu</StatusBadge>
@@ -291,10 +297,10 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>Metode Pengolahan Nilai</span>
+                      <span>Metode Nilai (Sekolah)</span>
                       <span className="font-medium text-sky-900 truncate max-w-[180px]">
-                        {plan?.gradingMethodConfig
-                          ? `${GRADING_METHOD_LABELS[plan.gradingMethodConfig.method]} (v${plan.gradingMethodConfig.version})`
+                        {schoolConfig.gradingMethodConfig
+                          ? `${GRADING_METHOD_LABELS[schoolConfig.gradingMethodConfig.method]} (v${schoolConfig.gradingMethodConfig.version})`
                           : 'Standar Sekolah'}
                       </span>
                     </div>
@@ -360,6 +366,7 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
 interface AssignmentLearningWorkspaceProps {
   assignment: TeachingAssignment;
   masterSubject: SubjectInfo;
+  assignedRombelsForSubject?: RombelId[];
   savedPlan: AssignmentLearningPlan | null;
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
@@ -376,6 +383,7 @@ interface AssignmentLearningWorkspaceProps {
 const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = ({
   assignment,
   masterSubject,
+  assignedRombelsForSubject = [],
   savedPlan,
   students,
   grades,
@@ -613,6 +621,13 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
       const summary = `Menyimpan perangkat pembelajaran (${planDraft.learningTargets.length} TP, ${planDraft.learningTargets.reduce((s, t) => s + t.kktpItems.length, 0)} KKTP, ${planDraft.learningResources.length} materi/perangkat).`;
       const planWithHistory: AssignmentLearningPlan = {
         ...planDraft,
+        // Strictly lock subject, rombel, teacher, and period to the official Admin assignment
+        assignmentId: assignment.id,
+        subjectId: assignment.subjectId,
+        rombel: assignment.rombel,
+        teacherUid: assignment.teacherUid,
+        academicYear: assignment.academicYear,
+        semester: assignment.semester,
         history: appendLearningPlanHistory(planDraft.history, {
           actorUid,
           actorName,
@@ -632,21 +647,8 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
     }
   };
 
-  const handleSaveGradingMethod = async (nextConfig: SubjectGradingMethodConfig) => {
-    const summaryNote = `Memperbarui metode pengolahan nilai ke ${GRADING_METHOD_LABELS[nextConfig.method]} (v${nextConfig.version}).`;
-    const nextPlan: AssignmentLearningPlan = {
-      ...planDraft,
-      gradingMethodConfig: nextConfig,
-      history: appendLearningPlanHistory(planDraft.history, {
-        actorUid,
-        actorName,
-        section: 'Pengaturan',
-        summary: summaryNote,
-      }),
-    };
-    const saved = await onSavePlan(nextPlan);
-    setPlanDraft(structuredClone(saved));
-    setDirtySection(null);
+  const handleSaveGradingMethod = async (_nextConfig: SubjectGradingMethodConfig) => {
+    notifyError('Metode Pengolahan Nilai hanya dapat diubah oleh Admin Sekolah.');
   };
 
   // Student achievement summary for selected TP
@@ -674,7 +676,7 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
     <PageContainer testId="assignment-learning-workspace">
       <PageHeader
         title={`${masterSubject.name} — Kelas ${assignment.rombel}`}
-        description="Pengelolaan TP, KKTP, dan perangkat pembelajaran dalam ruang lingkup penugasan resmi Anda. Identitas master mata pelajaran bersifat baca-saja."
+        description="Kelola KKM penugasan, SLM, TP, KKTP, dan materi pembelajaran. Mata pelajaran serta rombel yang diajar dikunci sesuai penugasan resmi dari Admin Sekolah."
         meta={
           <>
             <StatusBadge tone="sky">{masterSubject.code}</StatusBadge>
@@ -715,6 +717,49 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
           </>
         }
       />
+
+      {/* Locked Subject & Rombel Assignment Card (Strictly controlled by Admin) */}
+      <div
+        data-testid="teacher-locked-assignment-scope"
+        className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-4 space-y-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+            <span>Mata Pelajaran &amp; Rombel Ditugaskan Admin (Terkunci)</span>
+          </div>
+          <StatusBadge tone="neutral">Diatur oleh Admin Sekolah</StatusBadge>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-white border border-slate-200/80 rounded-lg px-3 py-2">
+            <div className="text-[11px] text-slate-500">Mata Pelajaran</div>
+            <div className="font-semibold text-slate-900 mt-0.5 flex items-center gap-1.5">
+              <span>{masterSubject.name}</span>
+              <span className="font-mono text-[11px] text-sky-800">({masterSubject.code})</span>
+            </div>
+          </div>
+          <div className="bg-white border border-slate-200/80 rounded-lg px-3 py-2">
+            <div className="text-[11px] text-slate-500">Rombel yang Diajar</div>
+            <div className="font-semibold text-slate-900 mt-0.5">
+              Kelas {assignment.rombel}
+              {assignedRombelsForSubject.length > 1 && (
+                <span className="text-[11px] font-normal text-slate-500 ml-1.5">
+                  (Semua tugas mapel ini: {assignedRombelsForSubject.join(', ')})
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="bg-white border border-slate-200/80 rounded-lg px-3 py-2">
+            <div className="text-[11px] text-slate-500">Kurikulum &amp; Periode</div>
+            <div className="font-semibold text-slate-900 mt-0.5">
+              {assignment.curriculum} · TA {assignment.academicYear} Sem {assignment.semester}
+            </div>
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Mata pelajaran dan daftar rombel hanya dapat diubah melalui penugasan oleh Admin Sekolah. Selain keduanya, Anda bebas mengatur KKM penugasan, jumlah SLM, TP, KKTP, catatan pembelajaran, dan materi ajar di bawah ini.
+        </p>
+      </div>
 
       {/* Read-only Master Subject & Official CP Reference */}
       {masterSubject.cpReference && (
@@ -771,6 +816,22 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600">
+                <span>KKM Kelas {assignment.rombel}:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  aria-label={`KKM Kelas ${assignment.rombel}`}
+                  value={planDraft.kkmOverride ?? masterSubject.kkm ?? 70}
+                  onChange={(e) => {
+                    const val = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+                    setPlanDraft((p) => ({ ...p, kkmOverride: val }));
+                    markDirty('Pengaturan');
+                  }}
+                  className="w-20 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-mono font-semibold text-slate-900 text-center"
+                />
+              </label>
               <label className="inline-flex items-center gap-2 text-xs text-slate-600">
                 <span>Jumlah SLM:</span>
                 <select
@@ -1175,7 +1236,7 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
         </div>
       )}
 
-      {/* TAB 4: METODE PENGOLAHAN NILAI */}
+      {/* TAB 4: METODE PENGOLAHAN NILAI (BACA SAJA — DIATUR ADMIN SEKOLAH) */}
       {activeTab === 'metode_nilai' && (
         <GradingMethodSettingsPanel
           assignment={assignment}
@@ -1184,8 +1245,10 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
           students={students}
           grades={grades}
           schoolConfig={schoolConfig}
+          overrideBaselineConfig={schoolConfig.gradingMethodConfig || null}
           actorUid={actorUid}
           actorName={actorName}
+          readOnly
           onSaveConfig={handleSaveGradingMethod}
         />
       )}

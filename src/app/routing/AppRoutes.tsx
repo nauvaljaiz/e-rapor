@@ -315,6 +315,7 @@ export const AppRoutes: React.FC = () => {
             schedules={workspace.schedules}
             students={workspace.students}
             grades={workspace.grades}
+            school={workspace.school}
             schoolConfig={workspace.config}
             teachingAssignments={workspace.teachingAssignments}
             teachingAssignmentHistory={workspace.teachingAssignmentHistory}
@@ -327,7 +328,7 @@ export const AppRoutes: React.FC = () => {
             onDeleteSchedule={handleDeleteSchedule}
             onSaveTeachingAssignment={handleSaveTeachingAssignment}
             onUpdateTeachingAssignmentStatus={handleUpdateTeachingAssignmentStatus}
-            onSaveLearningPlan={handleSaveLearningPlan}
+            onSaveSchoolSettings={handleSaveSettings}
             onBackToGradebook={() => navigate('/akademik/penilaian')}
             onSaveSubjects={handleSaveSubjects}
           />

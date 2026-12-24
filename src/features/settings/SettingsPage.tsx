@@ -28,6 +28,8 @@ import {
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
 import { ReferenceCodeSettingsPanel } from './ReferenceCodeSettingsPanel';
 import { DapodikSettingsPanel } from './DapodikSettingsPanel';
+import { LegacyMigrationCard } from './LegacyMigrationCard';
+import { GradingMethodSettingsPanel } from '../academics/GradingMethodSettingsPanel';
 import {
   AnimatedBanner,
   AnimatedCard,
@@ -56,6 +58,7 @@ import type {
   SchoolProfile,
   Semester,
   Student,
+  SubjectGradingMethodConfig,
   SubjectInfo,
 } from '../../types/rapor';
 import {
@@ -156,6 +159,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [resetSchoolName, setResetSchoolName] = useState('');
   const [resetAcknowledged, setResetAcknowledged] = useState(false);
   const [isResettingCloud, setIsResettingCloud] = useState(false);
+
+  const handleSaveSchoolGradingMethod = async (nextMethodConfig: SubjectGradingMethodConfig) => {
+    const nextConfig: GradingConfig = {
+      ...configDraft,
+      ...(nextMethodConfig.method === 'weighted_average'
+        ? {
+            bobotKehadiran: nextMethodConfig.includeComponents.kehadiran
+              ? Math.round(nextMethodConfig.weights.kehadiran)
+              : 0,
+            bobotKeaktifan: nextMethodConfig.includeComponents.keaktifan
+              ? Math.round(nextMethodConfig.weights.keaktifan)
+              : 0,
+            bobotSikap: nextMethodConfig.includeComponents.sikap
+              ? Math.round(nextMethodConfig.weights.sikap)
+              : 0,
+            bobotFormatif: nextMethodConfig.includeComponents.formatif
+              ? Math.round(nextMethodConfig.weights.formatif)
+              : 0,
+            bobotSumatif: nextMethodConfig.includeComponents.sumatif
+              ? Math.round(nextMethodConfig.weights.sumatif)
+              : 0,
+            bobotSas: nextMethodConfig.includeComponents.sas
+              ? Math.round(nextMethodConfig.weights.sas)
+              : 0,
+          }
+        : {}),
+      gradingMethodConfig: nextMethodConfig,
+    };
+    setConfigDraft(nextConfig);
+    await onSaveSettings(school, nextConfig);
+    notifySuccess(
+      'Metode Pengolahan Nilai sekolah berhasil disimpan dan diterapkan ke seluruh mata pelajaran & kelas.',
+    );
+  };
 
   // Admin management state
   const [newAdminUid, setNewAdminUid] = useState('');
@@ -827,6 +864,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* TAB 2: PENILAIAN & AKADEMIK                         */}
         {/* ═══════════════════════════════════════════════════ */}
         {activeTab === 'grading' && (
+          <div className="space-y-6">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Metode Pengolahan Nilai Sekolah (Hanya Admin)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Metode yang dipilih di sini berlaku seragam untuk seluruh mata pelajaran, rombel,
+                  Input Nilai, Leger, Rapor, PDF, Excel, dan Analitik.
+                </p>
+              </div>
+              <StatusBadge tone="sky">Kebijakan Terpusat</StatusBadge>
+            </div>
+            <GradingMethodSettingsPanel
+              isSchoolWide
+              schoolConfig={config}
+              allSubjects={subjects}
+              students={students}
+              grades={workspace.grades}
+              schoolAcademicYear={school.academicYear}
+              schoolSemester={selectedSemester}
+              actorUid={currentUserUid || 'admin'}
+              actorName={currentMember?.displayName || currentUserEmail || 'Admin Sekolah'}
+              readOnly={!isAdmin}
+              onSaveConfig={handleSaveSchoolGradingMethod}
+            />
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Kolom Kiri: Rumus Absensi & Bobot */}
             <div className="lg:col-span-7 space-y-5">
@@ -1192,6 +1258,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </AnimatedCard>
             </div>
           </div>
+          </div>
         )}
 
         {/* ═══════════════════════════════════════════════════ */}
@@ -1425,6 +1492,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ═══════════════════════════════════════════════════ */}
         {activeTab === 'system' && (
           <div className="space-y-5">
+            <LegacyMigrationCard isAdmin={isAdmin} />
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
               {/* Sinkronisasi & Backup Penuh */}
               <AnimatedCard

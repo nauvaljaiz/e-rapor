@@ -1267,12 +1267,20 @@ export const GradebookSheet: React.FC<GradebookSheetProps> = ({
                     {resolvedActiveSubject.teacherName?.trim() || 'Belum diisi'}
                   </div>
                   <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                    <StatusBadge tone={resolvedActiveSubject.gradingMethodConfig ? 'sky' : 'neutral'}>
-                      {resolvedActiveSubject.gradingMethodConfig
-                        ? `${GRADING_METHOD_LABELS[resolvedActiveSubject.gradingMethodConfig.method]} · v${resolvedActiveSubject.gradingMethodConfig.version}`
-                        : 'Standar Sekolah'}
+                    <StatusBadge
+                      tone={
+                        config.gradingMethodConfig || resolvedActiveSubject.gradingMethodConfig
+                          ? 'sky'
+                          : 'neutral'
+                      }
+                    >
+                      {config.gradingMethodConfig
+                        ? `${GRADING_METHOD_LABELS[config.gradingMethodConfig.method]} · v${config.gradingMethodConfig.version}`
+                        : resolvedActiveSubject.gradingMethodConfig
+                          ? `${GRADING_METHOD_LABELS[resolvedActiveSubject.gradingMethodConfig.method]} · v${resolvedActiveSubject.gradingMethodConfig.version}`
+                          : 'Standar Sekolah'}
                     </StatusBadge>
-                    {(isAdmin || canGradeCurrentSelection) && (
+                    {isAdmin && (
                       <button
                         type="button"
                         onClick={onOpenSubjectModal}

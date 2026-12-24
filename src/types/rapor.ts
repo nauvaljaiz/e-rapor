@@ -379,6 +379,8 @@ export interface GradingConfig {
   bobotSumatif: number;
   bobotSas: number;
   kkm: number;
+  /** Kebijakan Metode Pengolahan Nilai terpusat (hanya diubah oleh Admin Sekolah, berlaku untuk seluruh mapel & kelas). */
+  gradingMethodConfig?: SubjectGradingMethodConfig;
 }
 
 export interface ClassProfile {

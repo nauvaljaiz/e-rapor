@@ -36,6 +36,7 @@ import type {
 } from '../../types/rapor';
 import {
   computeSubjectGradeWithMethod,
+  createDefaultSchoolGradingMethodConfig,
   createDefaultSubjectGradingMethodConfig,
   DEFAULT_CONVERSION_PRESETS,
   DEFAULT_PREDICATE_BANDS,
@@ -44,7 +45,13 @@ import {
   REMEDIAL_POLICY_LABELS,
   validateGradingMethodConfig,
 } from '../../utils/gradingMethods';
-import { createEmptyGrade, getSlmKeys, getTpKeys } from '../../utils/grading';
+import {
+  createEmptyGrade,
+  getSlmKeys,
+  getSubjectsForRombel,
+  getTpKeys,
+  resolveSubjectForRombel,
+} from '../../utils/grading';
 import {
   BTN_PRIMARY,
   BTN_SECONDARY,
@@ -58,15 +65,22 @@ import {
 type SupportSubTab = 'kktp' | 'conversion' | 'predicates' | 'description' | 'progress';
 
 interface GradingMethodSettingsPanelProps {
-  assignment: TeachingAssignment;
-  masterSubject: SubjectInfo;
-  learningPlan: AssignmentLearningPlan;
+  assignment?: TeachingAssignment;
+  masterSubject?: SubjectInfo;
+  learningPlan?: AssignmentLearningPlan;
   schoolConfig: GradingConfig;
   students: Student[];
   grades: Record<string, StudentSubjectGrade>;
   actorUid: string;
   actorName: string;
   readOnly?: boolean;
+  /** Mode kebijakan terpusat sekolah (Hanya Admin — berlaku untuk seluruh mapel & rombel). */
+  isSchoolWide?: boolean;
+  /** Override konfigurasi dasar yang ditampilkan (mis. kebijakan sekolah pada mode baca-saja guru). */
+  overrideBaselineConfig?: SubjectGradingMethodConfig | null;
+  allSubjects?: SubjectInfo[];
+  schoolAcademicYear?: string;
+  schoolSemester?: '1' | '2';
   onSaveConfig: (nextConfig: SubjectGradingMethodConfig) => Promise<void>;
 }
 
@@ -92,31 +106,128 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
   actorUid,
   actorName,
   readOnly = false,
+  isSchoolWide = false,
+  overrideBaselineConfig,
+  allSubjects = [],
+  schoolAcademicYear = '2025/2026',
+  schoolSemester = '1',
   onSaveConfig,
 }) => {
+  const effectiveAcademicYear = assignment?.academicYear || schoolAcademicYear;
+  const effectiveSemester = assignment?.semester || schoolSemester;
+
+  const hasSavedBaseline = Boolean(
+    overrideBaselineConfig ||
+      (isSchoolWide ? schoolConfig.gradingMethodConfig : learningPlan?.gradingMethodConfig),
+  );
+
   const baselineConfig = useMemo<SubjectGradingMethodConfig>(() => {
-    if (learningPlan.gradingMethodConfig) {
+    if (overrideBaselineConfig) {
+      return overrideBaselineConfig;
+    }
+    if (isSchoolWide) {
+      if (schoolConfig.gradingMethodConfig) {
+        return schoolConfig.gradingMethodConfig;
+      }
+      return createDefaultSchoolGradingMethodConfig({
+        academicYear: effectiveAcademicYear,
+        semester: effectiveSemester,
+        schoolConfig,
+        actorUid,
+        actorName,
+      });
+    }
+    if (learningPlan?.gradingMethodConfig) {
       return learningPlan.gradingMethodConfig;
     }
-    return createDefaultSubjectGradingMethodConfig({
-      academicYear: assignment.academicYear,
-      semester: assignment.semester,
-      rombel: assignment.rombel,
-      subject: masterSubject,
-      teacherUid: assignment.teacherUid,
+    if (assignment && masterSubject) {
+      return createDefaultSubjectGradingMethodConfig({
+        academicYear: assignment.academicYear,
+        semester: assignment.semester,
+        rombel: assignment.rombel,
+        subject: masterSubject,
+        teacherUid: assignment.teacherUid,
+        schoolConfig,
+        learningPlan,
+        actorUid,
+        actorName,
+      });
+    }
+    return createDefaultSchoolGradingMethodConfig({
+      academicYear: effectiveAcademicYear,
+      semester: effectiveSemester,
       schoolConfig,
-      learningPlan,
       actorUid,
       actorName,
     });
-  }, [learningPlan, assignment, masterSubject, schoolConfig, actorUid, actorName]);
+  }, [
+    overrideBaselineConfig,
+    isSchoolWide,
+    schoolConfig,
+    learningPlan,
+    assignment,
+    masterSubject,
+    effectiveAcademicYear,
+    effectiveSemester,
+    actorUid,
+    actorName,
+  ]);
 
   const [draft, setDraft] = useState<SubjectGradingMethodConfig>(() =>
     structuredClone(baselineConfig),
   );
   const [supportTab, setSupportTab] = useState<SupportSubTab>('kktp');
+
+  // In school-wide mode, Admin can pick any (rombel, subject, student) for realistic live simulation
+  const availableSimRombels = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of students) {
+      if (s.rombel) set.add(s.rombel);
+    }
+    return Array.from(set).sort();
+  }, [students]);
+
+  const [simRombel, setSimRombel] = useState<string>(
+    () => assignment?.rombel || availableSimRombels[0] || '4A',
+  );
+
+  useEffect(() => {
+    if (assignment?.rombel) {
+      setSimRombel(assignment.rombel);
+    } else if (availableSimRombels.length > 0 && !availableSimRombels.includes(simRombel)) {
+      setSimRombel(availableSimRombels[0]);
+    }
+  }, [assignment?.rombel, availableSimRombels, simRombel]);
+
+  const simSubjectsForRombel = useMemo(() => {
+    if (!isSchoolWide) return masterSubject ? [masterSubject] : [];
+    const pool = allSubjects.filter((s) => s.isActive !== false);
+    const inRombel = getSubjectsForRombel(simRombel, pool);
+    return inRombel.length > 0 ? inRombel : pool;
+  }, [isSchoolWide, masterSubject, allSubjects, simRombel]);
+
+  const [simSubjectId, setSimSubjectId] = useState<string>(
+    () => masterSubject?.id || simSubjectsForRombel[0]?.id || '',
+  );
+
+  useEffect(() => {
+    if (!isSchoolWide && masterSubject) {
+      setSimSubjectId(masterSubject.id);
+    } else if (
+      simSubjectsForRombel.length > 0 &&
+      !simSubjectsForRombel.some((s) => s.id === simSubjectId)
+    ) {
+      setSimSubjectId(simSubjectsForRombel[0].id);
+    }
+  }, [isSchoolWide, masterSubject, simSubjectsForRombel, simSubjectId]);
+
+  const simStudents = useMemo(() => {
+    if (!isSchoolWide) return students;
+    return students.filter((s) => s.rombel === simRombel);
+  }, [isSchoolWide, students, simRombel]);
+
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    () => students[0]?.id || '__sample__',
+    () => simStudents[0]?.id || '__sample__',
   );
   const [isSaving, setIsSaving] = useState(false);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
@@ -127,20 +238,49 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
   }, [baselineConfig]);
 
   useEffect(() => {
-    if (students.length > 0 && !students.some((s) => s.id === selectedStudentId)) {
-      setSelectedStudentId(students[0].id);
-    } else if (students.length === 0) {
+    if (simStudents.length > 0 && !simStudents.some((s) => s.id === selectedStudentId)) {
+      setSelectedStudentId(simStudents[0].id);
+    } else if (simStudents.length === 0) {
       setSelectedStudentId('__sample__');
     }
-  }, [students, selectedStudentId]);
+  }, [simStudents, selectedStudentId]);
+
+  const activeSimSubject = useMemo<SubjectInfo>(() => {
+    const raw =
+      (!isSchoolWide && masterSubject) ||
+      simSubjectsForRombel.find((s) => s.id === simSubjectId) ||
+      simSubjectsForRombel[0] || {
+        id: 'sample_mapel',
+        code: 'MP',
+        name: 'Contoh Mata Pelajaran',
+        shortName: 'Mapel',
+        kkm: schoolConfig.kkm ?? 70,
+        rombels: [simRombel],
+        tpCount: 4,
+        slmCount: 2,
+        tpLabels: [
+          'Tujuan Pembelajaran 1',
+          'Tujuan Pembelajaran 2',
+          'Tujuan Pembelajaran 3',
+          'Tujuan Pembelajaran 4',
+        ],
+      };
+    return resolveSubjectForRombel(raw, simRombel);
+  }, [isSchoolWide, masterSubject, simSubjectsForRombel, simSubjectId, schoolConfig.kkm, simRombel]);
 
   const tpKeys = useMemo(
-    () => getTpKeys(Math.max(1, learningPlan.learningTargets.length || masterSubject.tpCount)),
-    [learningPlan.learningTargets.length, masterSubject.tpCount],
+    () =>
+      getTpKeys(
+        Math.max(
+          1,
+          (!isSchoolWide && learningPlan?.learningTargets.length) || activeSimSubject.tpCount || 4,
+        ),
+      ),
+    [isSchoolWide, learningPlan?.learningTargets.length, activeSimSubject.tpCount],
   );
   const slmKeys = useMemo(
-    () => getSlmKeys(learningPlan.slmCount ?? masterSubject.slmCount),
-    [learningPlan.slmCount, masterSubject.slmCount],
+    () => getSlmKeys((!isSchoolWide ? learningPlan?.slmCount : undefined) ?? activeSimSubject.slmCount ?? 2),
+    [isSchoolWide, learningPlan?.slmCount, activeSimSubject.slmCount],
   );
 
   const isDirty = useMemo(
@@ -150,9 +290,22 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
 
   const validation = useMemo(() => validateGradingMethodConfig(draft), [draft]);
 
-  // Count how many students already have grades recorded for this (semester, rombel, subject)
+  // Count how many graded student-subject entries will be recalculated by this change
   const affectedGradedStudentsCount = useMemo(() => {
     let count = 0;
+    if (isSchoolWide) {
+      for (const rec of Object.values(grades)) {
+        if (rec.semester !== effectiveSemester) continue;
+        const hasAny =
+          rec.participation?.keaktifan !== null ||
+          rec.participation?.sikap !== null ||
+          Object.values(rec.formative || {}).some((v) => typeof v === 'number') ||
+          Object.values(rec.summative || {}).some((v) => typeof v === 'number');
+        if (hasAny) count++;
+      }
+      return count;
+    }
+    if (!assignment) return 0;
     for (const st of students) {
       const key = `${assignment.semester}_${assignment.rombel}_${assignment.subjectId}_${st.id}`;
       const rec = grades[key];
@@ -165,39 +318,40 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
       if (hasAny) count++;
     }
     return count;
-  }, [students, grades, assignment]);
+  }, [isSchoolWide, students, grades, assignment, effectiveSemester]);
 
   // Build live simulation using ACTUAL student data and the EXACT same engine
   const simulationResult = useMemo(() => {
-    const targetStudent = students.find((s) => s.id === selectedStudentId) || null;
+    const targetStudent = simStudents.find((s) => s.id === selectedStudentId) || null;
     const simSubject: SubjectInfo = {
-      ...masterSubject,
+      ...activeSimSubject,
       tpCount: tpKeys.length,
       slmCount: slmKeys.length,
       tpLabels: tpKeys.map(
         (k, idx) =>
-          draft.kktp.perTp[k]?.tpLabel ||
-          learningPlan.learningTargets[idx]?.title ||
-          masterSubject.tpLabels[idx] ||
+          (isSchoolWide
+            ? activeSimSubject.tpLabels[idx]
+            : draft.kktp.perTp[k]?.tpLabel || learningPlan?.learningTargets[idx]?.title) ||
+          activeSimSubject.tpLabels[idx] ||
           `TP ${idx + 1}`,
       ),
       gradingMethodConfig: draft,
     };
 
     if (targetStudent) {
-      const gradeKey = `${assignment.semester}_${assignment.rombel}_${assignment.subjectId}_${targetStudent.id}`;
+      const gradeKey = `${effectiveSemester}_${simRombel}_${simSubject.id}_${targetStudent.id}`;
       const actualGrade =
         grades[gradeKey] ||
         createEmptyGrade(
           targetStudent.id,
-          assignment.rombel,
-          assignment.subjectId,
-          assignment.semester,
+          simRombel,
+          simSubject.id,
+          effectiveSemester,
         );
       // Optional previous semester comparison (Sem 1 when viewing Sem 2)
       let prevScore: number | null = null;
-      if (assignment.semester === '2') {
-        const prevKey = `1_${assignment.rombel}_${assignment.subjectId}_${targetStudent.id}`;
+      if (effectiveSemester === '2') {
+        const prevKey = `1_${simRombel}_${simSubject.id}_${targetStudent.id}`;
         const prevGrade = grades[prevKey];
         if (prevGrade) {
           prevScore = computeSubjectGradeWithMethod({
@@ -225,7 +379,7 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
 
     // Fallback realistic sample only when class has 0 students yet
     const sampleGrade: StudentSubjectGrade = {
-      ...createEmptyGrade('sample', assignment.rombel, assignment.subjectId, assignment.semester),
+      ...createEmptyGrade('sample', simRombel, simSubject.id, effectiveSemester),
       attendance: { sakit: 1, ijin: 0, alfa: 0 },
       participation: { keaktifan: 86, sikap: 88 },
       formative: { tp1: 78, tp2: 86, tp3: 92, tp4: null },
@@ -244,14 +398,16 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
       }),
     };
   }, [
-    students,
+    simStudents,
     selectedStudentId,
-    masterSubject,
+    activeSimSubject,
     tpKeys,
     slmKeys,
+    isSchoolWide,
     draft,
-    learningPlan.learningTargets,
-    assignment,
+    learningPlan?.learningTargets,
+    effectiveSemester,
+    simRombel,
     grades,
     schoolConfig,
   ]);
@@ -265,9 +421,7 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
     if (!validation.valid || readOnly) return;
     setIsSaving(true);
     try {
-      const nextVersion = learningPlan.gradingMethodConfig
-        ? baselineConfig.version + 1
-        : 1;
+      const nextVersion = hasSavedBaseline ? baselineConfig.version + 1 : 1;
       const nowIso = new Date().toISOString();
       const methodChanged = baselineConfig.method !== draft.method;
       const summaryParts: string[] = [];
@@ -282,6 +436,16 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
       }
       const nextConfig: SubjectGradingMethodConfig = {
         ...draft,
+        ...(isSchoolWide
+          ? {
+              id: 'school_global_grading_method',
+              rombel: 'ALL',
+              subjectId: 'ALL',
+              teacherUid: 'school_admin',
+              academicYear: effectiveAcademicYear,
+              semester: effectiveSemester,
+            }
+          : {}),
         version: nextVersion,
         updatedAt: nowIso,
         updatedBy: actorUid,
@@ -292,7 +456,7 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
             timestamp: nowIso,
             actorUid,
             actorName,
-            previousMethod: learningPlan.gradingMethodConfig ? baselineConfig.method : undefined,
+            previousMethod: hasSavedBaseline ? baselineConfig.method : undefined,
             nextMethod: draft.method,
             summary: summaryParts.join('; '),
           },
@@ -315,16 +479,31 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-slate-900">
-              {masterSubject.name} · Kelas {assignment.rombel}
+              {isSchoolWide
+                ? 'Kebijakan Metode Pengolahan Nilai Sekolah'
+                : `${activeSimSubject.name} · Kelas ${simRombel}`}
             </span>
             <StatusBadge tone="sky">
               Metode Aktif: {GRADING_METHOD_LABELS[draft.method]}
             </StatusBadge>
             <StatusBadge tone="neutral">Versi v{baselineConfig.version}</StatusBadge>
-            {readOnly && <StatusBadge tone="amber">Mode Lihat Saja</StatusBadge>}
+            {isSchoolWide && <StatusBadge tone="emerald">Hanya Admin · Berlaku Semua Mapel</StatusBadge>}
+            {readOnly && <StatusBadge tone="amber">Ditetapkan Admin (Baca Saja)</StatusBadge>}
           </div>
           <p className="text-slate-500">
-            Konfigurasi ini khusus berlaku untuk <strong>TA {assignment.academicYear} · Semester {assignment.semester}</strong> · Guru: <strong>{assignment.teacherName}</strong> — tidak memengaruhi mata pelajaran atau kelas lain.
+            {readOnly ? (
+              <>
+                Metode pengolahan nilai hanya dapat diubah oleh <strong>Admin Sekolah</strong> dan berlaku seragam untuk seluruh mata pelajaran &amp; rombel (<strong>TA {effectiveAcademicYear} · Semester {effectiveSemester}</strong>). Anda tetap dapat melihat simulasi perhitungan pada kelas ini.
+              </>
+            ) : isSchoolWide ? (
+              <>
+                Pengaturan ini ditetapkan oleh <strong>Admin Sekolah</strong> untuk <strong>TA {effectiveAcademicYear} · Semester {effectiveSemester}</strong> dan otomatis diterapkan ke seluruh mata pelajaran, rombel, Input Nilai, Leger, Rapor, PDF, Excel, dan Analitik.
+              </>
+            ) : (
+              <>
+                Konfigurasi ini berlaku untuk <strong>TA {effectiveAcademicYear} · Semester {effectiveSemester}</strong> · Guru: <strong>{assignment?.teacherName || actorName}</strong>.
+              </>
+            )}
           </p>
         </div>
         <button
@@ -824,8 +1003,8 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
                     const entry = draft.kktp.perTp[tpKey] || {
                       tpKey,
                       tpLabel:
-                        learningPlan.learningTargets[idx]?.title ||
-                        masterSubject.tpLabels[idx] ||
+                        (!isSchoolWide && learningPlan?.learningTargets[idx]?.title) ||
+                        activeSimSubject.tpLabels[idx] ||
                         `TP ${idx + 1}`,
                       threshold: draft.kktp.defaultThreshold,
                       descriptiveCriteria: '',
@@ -1290,23 +1469,53 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
             </p>
           </div>
 
-          <div className="min-w-[220px]">
-            <select
-              aria-label="Pilih siswa untuk simulasi"
-              value={selectedStudentId}
-              onChange={(e) => setSelectedStudentId(e.target.value)}
-              className={SELECT_CLS}
-            >
-              {students.length === 0 ? (
-                <option value="__sample__">Contoh Siswa (Simulasi)</option>
-              ) : (
-                students.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name} (NIS {st.nis})
+          <div className="flex flex-wrap items-center gap-2">
+            {isSchoolWide && availableSimRombels.length > 0 && (
+              <select
+                aria-label="Pilih rombel untuk simulasi"
+                value={simRombel}
+                onChange={(e) => setSimRombel(e.target.value)}
+                className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+              >
+                {availableSimRombels.map((r) => (
+                  <option key={r} value={r}>
+                    Kelas {r}
                   </option>
-                ))
-              )}
-            </select>
+                ))}
+              </select>
+            )}
+            {isSchoolWide && simSubjectsForRombel.length > 0 && (
+              <select
+                aria-label="Pilih mata pelajaran untuk simulasi"
+                value={simSubjectId}
+                onChange={(e) => setSimSubjectId(e.target.value)}
+                className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 max-w-[200px]"
+              >
+                {simSubjectsForRombel.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="min-w-[210px]">
+              <select
+                aria-label="Pilih siswa untuk simulasi"
+                value={selectedStudentId}
+                onChange={(e) => setSelectedStudentId(e.target.value)}
+                className={SELECT_CLS}
+              >
+                {simStudents.length === 0 ? (
+                  <option value="__sample__">Contoh Siswa (Simulasi)</option>
+                ) : (
+                  simStudents.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} (NIS {st.nis})
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -1554,7 +1763,9 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
             ) : (
               <span className="text-slate-500 inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Konfigurasi versi v{baselineConfig.version} sedang aktif untuk rapor kelas {assignment.rombel}.
+                {isSchoolWide || readOnly
+                  ? `Kebijakan sekolah versi v${baselineConfig.version} sedang aktif untuk seluruh mata pelajaran & kelas.`
+                  : `Konfigurasi versi v${baselineConfig.version} sedang aktif untuk rapor kelas ${simRombel}.`}
               </span>
             )}
           </div>
@@ -1628,21 +1839,30 @@ export const GradingMethodSettingsPanel: React.FC<GradingMethodSettingsPanelProp
             <p>
               Anda akan menyimpan metode{' '}
               <strong>{GRADING_METHOD_LABELS[draft.method]}</strong> (Versi{' '}
-              <strong>v{learningPlan.gradingMethodConfig ? baselineConfig.version + 1 : 1}</strong>)
-              untuk <strong>{masterSubject.name} · Kelas {assignment.rombel}</strong> (TA{' '}
-              {assignment.academicYear} Semester {assignment.semester}).
+              <strong>v{hasSavedBaseline ? baselineConfig.version + 1 : 1}</strong>){' '}
+              {isSchoolWide ? (
+                <>
+                  sebagai <strong>kebijakan seragam seluruh sekolah</strong> (semua mata pelajaran &amp; rombel, TA{' '}
+                  {effectiveAcademicYear} Semester {effectiveSemester}).
+                </>
+              ) : (
+                <>
+                  untuk <strong>{activeSimSubject.name} · Kelas {simRombel}</strong> (TA{' '}
+                  {effectiveAcademicYear} Semester {effectiveSemester}).
+                </>
+              )}
             </p>
             {affectedGradedStudentsCount > 0 && (
               <p className="text-amber-800 font-medium">
-                Perhatian: Terdapat {affectedGradedStudentsCount} siswa yang sudah memiliki nilai pada
-                mapel &amp; kelas ini. Nilai akhir rapor, predikat, dan deskripsi otomatis akan
-                dihitung ulang mengikuti konfigurasi baru tanpa menghapus nilai asesmen historis.
+                Perhatian: Terdapat {affectedGradedStudentsCount} catatan nilai siswa yang sudah terisi.
+                Seluruh nilai akhir rapor, predikat, leger, analitik, dan deskripsi otomatis akan
+                dihitung ulang mengikuti metode ini tanpa menghapus nilai asesmen historis.
               </p>
             )}
           </div>
         }
         variant="primary"
-        confirmLabel="Ya, Terapkan & Simpan"
+        confirmLabel="Ya, Terapkan ke Semua"
         cancelLabel="Batal"
         isProcessing={isSaving}
         onCancel={() => setConfirmSaveOpen(false)}

@@ -16,7 +16,9 @@ import {
   deriveMemberScopeFromAssignments,
   findAssignmentForSubjectRombel,
   findDuplicateMasterSubject,
+  findDuplicateSubjectFieldGroups,
   getActiveAssignmentsForTeacher,
+  getCanonicalSubjectField,
   resolveSubjectWithAssignmentContext,
   validateTeachingAssignmentConflict,
 } from './teachingAssignments';
@@ -378,4 +380,97 @@ test('deriveMemberScopeFromAssignments & findAssignmentForSubjectRombel stay syn
     semester: '1',
   });
   assert.equal(matched?.teacherUid, 'guru_c');
+});
+
+test('1 Bidang = 1 Mapel: blocks duplicate subjects in the same field (e.g. multiple Matematika variants) while keeping distinct fields allowed', () => {
+  // Canonical field normalization collapses class/rombel/alias variants into 1 bidang
+  assert.equal(getCanonicalSubjectField('Matematika').key, 'matematika');
+  assert.equal(getCanonicalSubjectField('Matematika Kelas 4').key, 'matematika');
+  assert.equal(getCanonicalSubjectField('Matematika (4A)').key, 'matematika');
+  assert.equal(getCanonicalSubjectField('MTK 1A').key, 'matematika');
+  assert.equal(getCanonicalSubjectField('Bahasa Indonesia').key, 'bahasa_indonesia');
+  assert.equal(getCanonicalSubjectField('B. Indo Kelas 5').key, 'bahasa_indonesia');
+  assert.equal(getCanonicalSubjectField('Pendidikan Pancasila').key, 'pendidikan_pancasila');
+  assert.equal(getCanonicalSubjectField('PPKn').key, 'pendidikan_pancasila');
+  assert.equal(getCanonicalSubjectField('PJOK').key, 'pjok');
+  assert.equal(getCanonicalSubjectField('Penjasorkes Kelas 6').key, 'pjok');
+  assert.equal(getCanonicalSubjectField('PAI').key, 'pai');
+  assert.equal(
+    getCanonicalSubjectField('Pendidikan Agama Islam dan Budi Pekerti').key,
+    'pai',
+  );
+
+  // Distinct subjects MUST remain distinct
+  assert.notEqual(
+    getCanonicalSubjectField('Bahasa Indonesia').key,
+    getCanonicalSubjectField('Bahasa Inggris').key,
+  );
+  assert.notEqual(
+    getCanonicalSubjectField('Bahasa Inggris').key,
+    getCanonicalSubjectField('Bahasa Jawa').key,
+  );
+  assert.notEqual(
+    getCanonicalSubjectField('Seni Rupa').key,
+    getCanonicalSubjectField('Seni Musik').key,
+  );
+  assert.notEqual(
+    getCanonicalSubjectField('Pendidikan Agama Islam').key,
+    getCanonicalSubjectField('Pendidikan Agama Kristen').key,
+  );
+
+  // Duplicate detection catches "Matematika Kelas 4" with different code "MTK4" against master "Matematika"
+  const dupField = findDuplicateMasterSubject([MASTER_MTK, MASTER_IPAS], {
+    code: 'MTK4',
+    name: 'Matematika Kelas 4',
+  });
+  assert.equal(dupField?.id, 'mtk');
+
+  const dupAlias = findDuplicateMasterSubject([MASTER_MTK, MASTER_IPAS], {
+    code: 'MAT',
+    name: 'Matematika (Fase B)',
+  });
+  assert.equal(dupAlias?.id, 'mtk');
+
+  // Allowed: a genuinely different bidang
+  const distinctSub = findDuplicateMasterSubject([MASTER_MTK, MASTER_IPAS], {
+    code: 'BING',
+    name: 'Bahasa Inggris',
+  });
+  assert.equal(distinctSub, null);
+
+  // Group scanner detects multiple entries in the same bidang
+  const groups = findDuplicateSubjectFieldGroups([
+    MASTER_MTK,
+    { ...MASTER_MTK, id: 'mtk_2', code: 'MTK4', name: 'Matematika Kelas 4' },
+    MASTER_IPAS,
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].fieldKey, 'matematika');
+  assert.equal(groups[0].subjects.length, 2);
+});
+
+test('Teacher can edit KKM override, SLM, TP, and KKTP on assigned scope, but cannot edit master subject or rombel assignments', () => {
+  // Teacher cannot edit master subject catalog or teaching assignments (subject & rombel)
+  assert.equal(canEditMasterSubject(false), false);
+  assert.equal(canCreateMasterSubject(false), false);
+  assert.equal(canManageTeachingAssignments(false), false);
+
+  // Teacher CAN edit learning plan (KKM override, SLM, TP, KKTP) ONLY for their own active assignment
+  assert.equal(canEditAssignmentLearningPlan(ASSIGNMENTS[0], 'guru_a', false), true);
+  assert.equal(canEditAssignmentLearningPlan(ASSIGNMENTS[0], 'guru_c', false), false);
+
+  const plan = createInitialLearningPlanForAssignment(ASSIGNMENTS[0], MASTER_MTK);
+  plan.kkmOverride = 80;
+  plan.slmCount = 3;
+  const projected = resolveSubjectWithAssignmentContext({
+    subject: MASTER_MTK,
+    rombel: '4A',
+    assignment: ASSIGNMENTS[0],
+    learningPlan: plan,
+  });
+  assert.equal(projected.kkm, 80);
+  assert.equal(projected.slmCount, 3);
+  // Master subject identity remains locked to Admin's master subject
+  assert.equal(projected.id, 'mtk');
+  assert.equal(projected.name, 'Matematika');
 });
