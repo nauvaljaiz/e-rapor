@@ -92,6 +92,37 @@
   tbody tr {
     transition: background-color 140ms ease;
   }
+
+  /* Unified minimalist dropdown trigger matching Kegiatan popover in Matriks Jadwal */
+  select:not([multiple]):not([size]):not([data-native-select="true"]) {
+    cursor: pointer;
+    border-radius: 0.5rem;
+    font-weight: 500;
+  }
+
+  select:not([multiple]):not([size]):not([data-native-select="true"]):disabled {
+    cursor: not-allowed;
+  }
+
+  select:not([multiple]):not([size]):not([data-native-select="true"]):not(.appearance-none) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' opacity='0.7'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 0.75rem 0.75rem;
+    padding-right: 1.85rem;
+  }
+
+  select:not([multiple]):not([size]):not([data-native-select="true"]):not(.appearance-none)[data-dropdown-open="true"] {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%230369a1' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E");
+  }
+
+  select[data-dropdown-open="true"] {
+    border-color: #0369a1 !important;
+    background-color: #f8fafc !important;
+    box-shadow: 0 0 0 2px rgb(3 105 161 / 0.16);
+  }
 }
 
 .tabular-nums {

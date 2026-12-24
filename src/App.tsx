@@ -8,7 +8,9 @@ import { resolveAuthRedirectPath } from './core/auth';
 import {
   EASE_SMOOTH,
   ErrorBoundary,
+  GlobalTooltipEnhancer,
   NotificationViewport,
+  SelectDropdownEnhancer,
 } from './shared/components';
 import { LoginLoadingScreen, LoginPage } from './features/auth/LoginPage';
 import { TeacherAssistantChat } from './features/assistant/TeacherAssistantChat';
@@ -128,6 +130,8 @@ export default function App() {
           <AppWithProviders />
         </RouterProvider>
         <NotificationViewport />
+        <SelectDropdownEnhancer />
+        <GlobalTooltipEnhancer />
       </MotionConfig>
     </ErrorBoundary>
   );

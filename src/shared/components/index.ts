@@ -46,8 +46,11 @@ export {
   type DapodikTableColumn as TableColumn,
 } from './DataTable';
 export { ErrorBoundary } from './ErrorBoundary';
+export { GlobalTooltipEnhancer } from './GlobalTooltipEnhancer';
 export { NotificationViewport } from './NotificationViewport';
+export { SelectDropdownEnhancer } from './SelectDropdownEnhancer';
 export { TableTooltipProvider, TooltipTh } from './TableTooltip';
+export { TooltipBubble, type TooltipBubbleProps } from './TooltipBubble';
 export {
   AccessDeniedState,
   EmptyState,

@@ -15,7 +15,7 @@ export const DAPODIK_TEXTAREA_CLS =
   'w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/15 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed';
 
 export const DAPODIK_SELECT_CLS =
-  'w-full h-9 sm:h-10 px-3 text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-900 hover:border-slate-300 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/15 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed';
+  'w-full h-9 sm:h-10 pl-3 pr-8 text-xs sm:text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 hover:border-slate-300 focus:outline-none focus:border-sky-700 focus:ring-2 focus:ring-sky-700/15 disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed cursor-pointer';
 
 export const DapodikFormField: React.FC<DapodikFormFieldProps> = ({
   label,

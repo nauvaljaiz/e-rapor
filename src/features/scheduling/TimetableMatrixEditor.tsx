@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -26,6 +27,7 @@ import {
   AnimatedSection,
   BTN_SECONDARY,
   ConfirmModal,
+  EASE_SMOOTH,
   EmptyState,
   Modal,
   SELECT_CLS,
@@ -459,40 +461,49 @@ export const TimetableMatrixEditor: React.FC<TimetableMatrixEditorProps> = ({
                 <ChevronDown className="w-3 h-3 opacity-70" aria-hidden="true" />
               </button>
 
-              {showActivityMenu && (
-                <div className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30">
-                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Kuas Kegiatan Sekolah
-                  </div>
-                  {SPECIAL_TIMETABLE_ACTIVITIES.map((act) => {
-                    const selected =
-                      activeBrush?.mode === 'activity' &&
-                      activeBrush.activityLabel === act.label;
-                    return (
-                      <button
-                        key={act.code}
-                        type="button"
-                        onClick={() => {
-                          setActiveBrush(
+              <AnimatePresence>
+                {showActivityMenu && (
+                  <motion.div
+                    key="activity-brush-menu"
+                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -3, scale: 0.98 }}
+                    transition={{ duration: 0.14, ease: EASE_SMOOTH }}
+                    className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30"
+                  >
+                    <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Kuas Kegiatan Sekolah
+                    </div>
+                    {SPECIAL_TIMETABLE_ACTIVITIES.map((act) => {
+                      const selected =
+                        activeBrush?.mode === 'activity' &&
+                        activeBrush.activityLabel === act.label;
+                      return (
+                        <button
+                          key={act.code}
+                          type="button"
+                          onClick={() => {
+                            setActiveBrush(
+                              selected
+                                ? null
+                                : { mode: 'activity', activityLabel: act.label },
+                            );
+                            setShowActivityMenu(false);
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between transition-colors cursor-pointer ${
                             selected
-                              ? null
-                              : { mode: 'activity', activityLabel: act.label },
-                          );
-                          setShowActivityMenu(false);
-                        }}
-                        className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-amber-50 text-amber-900 font-semibold'
-                            : 'text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>{act.label}</span>
-                        {selected && <Check className="w-3.5 h-3.5 text-amber-700" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                              ? 'bg-amber-50 text-amber-900 font-semibold'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span>{act.label}</span>
+                          {selected && <Check className="w-3.5 h-3.5 text-amber-700" />}
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Eraser Toggle */}
