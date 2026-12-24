@@ -22,6 +22,7 @@ import {
   BTN_PRIMARY,
   BTN_SECONDARY,
   PageHeader,
+  ReferenceCodeBadge,
   SlidingTabIndicator,
   StatusBadge,
 } from '../../shared/components';
@@ -176,6 +177,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
       if (!q) return true;
       return (
         m.displayName.toLowerCase().includes(q) ||
+        (m.referenceCode && m.referenceCode.toLowerCase().includes(q)) ||
         (m.email && m.email.toLowerCase().includes(q)) ||
         m.uid.toLowerCase().includes(q)
       );
@@ -522,7 +524,7 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama guru atau email..."
+                placeholder="Cari nama guru, kode guru, atau email..."
                 aria-label="Cari akun guru"
                 className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-sky-700"
               />
@@ -685,13 +687,17 @@ export const TeacherManagementView: React.FC<TeacherManagementViewProps> = ({
                           <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate leading-snug">
                             {selectedMember.displayName}
                           </h3>
-                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 mt-0.5">
+                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
+                            {selectedMember.referenceCode && (
+                              <ReferenceCodeBadge
+                                code={selectedMember.referenceCode}
+                                label="Kode Guru"
+                                size="xs"
+                                showPrefixLabel
+                              />
+                            )}
                             <span className="truncate max-w-full">
                               {selectedMember.email || 'Email tidak tersedia'}
-                            </span>
-                            <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
-                            <span className="font-mono text-slate-400 truncate max-w-full">
-                              UID: {selectedMember.uid}
                             </span>
                           </div>
                         </div>

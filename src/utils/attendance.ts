@@ -160,9 +160,14 @@ export function normalizeClassAttendanceSession(
       : undefined;
   const updatedAt = typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined;
   const updatedBy = typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined;
+  const referenceCode =
+    typeof raw.referenceCode === 'string' && raw.referenceCode.trim()
+      ? raw.referenceCode.trim().toUpperCase().slice(0, 40)
+      : undefined;
 
   return {
     id,
+    ...(referenceCode ? { referenceCode } : {}),
     rombel,
     semester,
     ...(academicYear ? { academicYear } : {}),

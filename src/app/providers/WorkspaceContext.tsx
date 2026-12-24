@@ -36,6 +36,7 @@ import {
   createCloudScheduleChangeRequest,
   createCloudScheduleNotification,
   createDefaultWorkspaceState,
+  createReferenceCodeServiceForSchool,
   deleteCloudAttendanceSession,
   deleteCloudSchedule,
   deleteCloudStudent,
@@ -53,6 +54,7 @@ import {
   loadLocalWorkspace,
   markCloudScheduleNotificationRead,
   mergeClassSettingsOverrides,
+  persistMigratedReferenceCodesToCloud,
   processOfflineAttendanceQueue,
   removeCloudAdmin,
   removeSchoolMemberAndLink,
@@ -108,6 +110,18 @@ import type {
   TeachingAssignmentStatus,
   TeachingSchedule,
 } from '../../types/rapor';
+import type {
+  ReferenceCodeActor,
+  ReferenceCodeAuditLog,
+  ReferenceCodeConfig,
+  ReferenceCodeEntityInput,
+  ReferenceCodeMigrationStats,
+  ReferenceEntityType,
+} from '../../types/referenceCode';
+import {
+  createDefaultReferenceCodeConfig,
+  isProvisionalOfflineCode,
+} from '../../utils/referenceCodes';
 import {
   canEditAssignmentLearningPlan,
   deriveMemberScopeFromAssignments,
@@ -335,6 +349,28 @@ export interface WorkspaceContextValue {
   handleDiscardOfflineItem: (queueId: string) => void;
   handleResetDemo: () => void;
   handleResetAllSchoolData: () => Promise<ResetSchoolDataResult>;
+  referenceCodeConfig: ReferenceCodeConfig;
+  referenceCodeAuditLogs: ReferenceCodeAuditLog[];
+  isMigratingReferenceCodes: boolean;
+  handleRefreshReferenceCodeAudit: () => Promise<void>;
+  handleUpdateReferenceCodeConfig: (nextConfig: ReferenceCodeConfig) => Promise<ReferenceCodeConfig>;
+  handleResetReferenceSequence: (
+    entityType: ReferenceEntityType,
+    scopeKey: string,
+    newLastSequence: number,
+  ) => Promise<void>;
+  handleRunReferenceCodeMigration: (options?: { silent?: boolean }) => Promise<ReferenceCodeMigrationStats>;
+  handleRegenerateReferenceCode: (params: {
+    entityType: ReferenceEntityType;
+    entityId: string;
+    previousCode?: string;
+    customCode?: string;
+    reason?: string;
+  }) => Promise<string>;
+  reserveEntityReferenceCode: (
+    entityType: ReferenceEntityType,
+    input: ReferenceCodeEntityInput,
+  ) => Promise<{ code: string; expiresAt: string }>;
   handleSignOutOnly: () => Promise<void>;
   handleGoogleSignInForLogin: () => Promise<string | null>;
   handleEmailSignIn: (emailInput: string, passwordInput: string) => Promise<string | null>;
@@ -402,9 +438,52 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const offlineSyncInFlightRef = useRef(false);
 
+  const [referenceCodeConfig, setReferenceCodeConfig] = useState<ReferenceCodeConfig>(() =>
+    createDefaultReferenceCodeConfig(),
+  );
+  const [referenceCodeAuditLogs, setReferenceCodeAuditLogs] = useState<ReferenceCodeAuditLog[]>([]);
+  const [isMigratingReferenceCodes, setIsMigratingReferenceCodes] = useState(false);
+  const autoMigrationKeyRef = useRef<string>('');
+
+  const refCodeBundle = useMemo(
+    () =>
+      createReferenceCodeServiceForSchool(
+        activeSchoolId || SINGLE_SCHOOL_ID,
+        Boolean(user && (emailVerifiedState || user.emailVerified)),
+      ),
+    [activeSchoolId, user, emailVerifiedState],
+  );
+  const refCodeServiceRef = useRef(refCodeBundle.service);
+  refCodeServiceRef.current = refCodeBundle.service;
+
+  useEffect(() => {
+    let active = true;
+    void refCodeBundle.service
+      .refreshConfig()
+      .then((cfg) => {
+        if (active) setReferenceCodeConfig(cfg);
+      })
+      .catch(() => {});
+    void refCodeBundle.service
+      .listAuditLogs()
+      .then((logs) => {
+        if (active) setReferenceCodeAuditLogs(logs);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [refCodeBundle]);
+
   const isEmailVerified = Boolean(user && (emailVerifiedState || user.emailVerified));
   const verifiedAdmin = Boolean(isAdmin && isEmailVerified);
   const isSignedIn = isEmailVerified;
+
+  const getCurrentRefActor = useCallback((): ReferenceCodeActor => ({
+    uid: user?.uid || 'local_admin',
+    name: currentMember?.displayName || user?.displayName || user?.email || 'Operator',
+    role: verifiedAdmin || !user ? 'admin' : 'teacher',
+  }), [user, currentMember, verifiedAdmin]);
   const authGateState = resolveAuthGateState({
     authReady,
     hasUser: Boolean(user),
@@ -1077,15 +1156,48 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       );
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const previousById = new Map(workspace.subjects.map((s) => [s.id, s]));
     const previousIds = new Set(workspace.subjects.map((s) => s.id));
+    const actor = getCurrentRefActor();
 
-    const stampedEdited = nextEditedSubjects.map((s) => {
+    const stampedEdited: SubjectInfo[] = [];
+    for (const s of nextEditedSubjects) {
+      const existing = previousById.get(s.id);
       const resolvedAuthorId = s.authorId || (user?.uid ? user.uid : undefined);
-      return {
+      // Immutability guarantee: keep existing referenceCode unchanged on edit!
+      let referenceCode = existing?.referenceCode || s.referenceCode;
+      if (!referenceCode || isProvisionalOfflineCode(referenceCode)) {
+        try {
+          referenceCode = await refCodeServiceRef.current.generateCode(
+            'subject',
+            { entityId: s.id, name: s.name, subjectName: s.name, subjectCode: s.code },
+            actor,
+            { origin: isOnline ? 'online' : 'offline' },
+          );
+        } catch {
+          referenceCode = refCodeServiceRef.current.generateOfflineSafeCode('subject');
+        }
+      }
+      stampedEdited.push({
         ...s,
+        referenceCode,
+        ...(existing?.previousReferenceCodes
+          ? { previousReferenceCodes: existing.previousReferenceCodes }
+          : {}),
         ...(resolvedAuthorId ? { authorId: resolvedAuthorId } : {}),
-      };
-    });
+      });
+    }
+
+    // Record deleted subjects in reference index so deleted codes are NEVER reused
+    const nextIdSet = new Set(stampedEdited.map((s) => s.id));
+    for (const prevSub of workspace.subjects) {
+      if (!nextIdSet.has(prevSub.id) && prevSub.referenceCode) {
+        void refCodeServiceRef.current
+          .markEntityDeleted('subject', prevSub.id, prevSub.referenceCode, actor)
+          .catch(() => {});
+      }
+    }
+    refCodeBundle.persistLocal();
 
     if (user && isEmailVerified && targetSchoolId) {
       try {
@@ -1209,9 +1321,28 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     const subjectObj = workspaceRef.current.subjects.find((s) => s.id === assignmentInput.subjectId);
     const subjectName = subjectObj?.name || assignmentInput.subjectId;
 
+    // Assign or preserve stable referenceCode for TeachingAssignment
+    let assignmentRefCode = previousAssignment?.referenceCode || assignmentInput.referenceCode;
+    if (!assignmentRefCode || isProvisionalOfflineCode(assignmentRefCode)) {
+      try {
+        assignmentRefCode = await refCodeServiceRef.current.generateCode(
+          'teaching_assignment',
+          {
+            entityId: assignmentInput.id,
+            academicYear: assignmentInput.academicYear || workspaceRef.current.school.academicYear,
+          },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        );
+      } catch {
+        assignmentRefCode = refCodeServiceRef.current.generateOfflineSafeCode('teaching_assignment');
+      }
+      refCodeBundle.persistLocal();
+    }
+
     const { assignment, historyEntry } = await saveCloudTeachingAssignment(
       targetSchoolId,
-      assignmentInput,
+      { ...assignmentInput, referenceCode: assignmentRefCode },
       {
         isAdmin: true,
         actorName,
@@ -1290,7 +1421,67 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       );
     }
     const targetSchoolId = activeSchoolId || SINGLE_SCHOOL_ID;
-    const saved = await saveCloudLearningPlan(targetSchoolId, plan, assignment!, {
+    const actor = getCurrentRefActor();
+    const subObj = workspaceRef.current.subjects.find((s) => s.id === plan.subjectId);
+    const prevPlan = workspaceRef.current.learningPlans?.[assignmentId];
+    const prevTpById = new Map((prevPlan?.learningTargets || []).map((t) => [t.id, t]));
+
+    // Stamp stable referenceCode on new TP & KKTP items; never mutate existing ones
+    const stampedTargets = [];
+    for (const tp of plan.learningTargets || []) {
+      const prevTp = prevTpById.get(tp.id);
+      let tpRefCode = prevTp?.referenceCode || tp.referenceCode;
+      if (!tpRefCode || isProvisionalOfflineCode(tpRefCode)) {
+        try {
+          tpRefCode = await refCodeServiceRef.current.generateCode(
+            'learning_target',
+            {
+              entityId: `${assignmentId}_${tp.id}`,
+              subjectName: subObj?.name || plan.subjectId,
+              subjectCode: subObj?.code,
+              academicYear: plan.academicYear,
+            },
+            actor,
+            { origin: isOnline ? 'online' : 'offline' },
+          );
+        } catch {
+          tpRefCode = refCodeServiceRef.current.generateOfflineSafeCode('learning_target');
+        }
+      }
+      const prevKktpById = new Map((prevTp?.kktpItems || []).map((k) => [k.id, k]));
+      const stampedKktps = [];
+      for (const crit of tp.kktpItems || []) {
+        const prevCrit = prevKktpById.get(crit.id);
+        let critRefCode = prevCrit?.referenceCode || crit.referenceCode;
+        if (!critRefCode || isProvisionalOfflineCode(critRefCode)) {
+          try {
+            critRefCode = await refCodeServiceRef.current.generateCode(
+              'kktp',
+              {
+                entityId: `${assignmentId}_${tp.id}_${crit.id}`,
+                subjectName: subObj?.name || plan.subjectId,
+                subjectCode: subObj?.code,
+                academicYear: plan.academicYear,
+              },
+              actor,
+              { origin: isOnline ? 'online' : 'offline' },
+            );
+          } catch {
+            critRefCode = refCodeServiceRef.current.generateOfflineSafeCode('kktp');
+          }
+        }
+        stampedKktps.push({ ...crit, referenceCode: critRefCode });
+      }
+      stampedTargets.push({ ...tp, referenceCode: tpRefCode, kktpItems: stampedKktps });
+    }
+    refCodeBundle.persistLocal();
+
+    const planWithCodes: AssignmentLearningPlan = {
+      ...plan,
+      learningTargets: stampedTargets,
+    };
+
+    const saved = await saveCloudLearningPlan(targetSchoolId, planWithCodes, assignment!, {
       isAdmin: verifiedAdmin,
       currentUserUid: user.uid,
     });
@@ -1412,24 +1603,50 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
 
   const handleUpdateNote = (note: StudentRaporNote) => {
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    setWorkspace((prev) => {
-      const next: RaporWorkspaceState = {
-        ...prev,
-        notes: {
-          ...prev.notes,
-          [note.id]: note,
-        },
-      };
-      persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
-      return next;
-    });
-    if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudRaporNote(targetSchoolId, note, selectedSemester).catch((err) => {
-        notifyWarning(
-          `Catatan tersimpan di lokal; sinkronisasi cloud tertunda (${formatCloudErrorMessage(err)}).`,
-        );
+    const existingNote = workspaceRef.current.notes[note.id];
+    const preservedRef = existingNote?.referenceCode || note.referenceCode;
+    const baseNote: StudentRaporNote = preservedRef
+      ? { ...note, referenceCode: preservedRef }
+      : note;
+
+    const commitNote = (finalNote: StudentRaporNote) => {
+      setWorkspace((prev) => {
+        const next: RaporWorkspaceState = {
+          ...prev,
+          notes: {
+            ...prev.notes,
+            [finalNote.id]: finalNote,
+          },
+        };
+        persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+        return next;
       });
+      if (user && isEmailVerified && targetSchoolId) {
+        void saveCloudRaporNote(targetSchoolId, finalNote, selectedSemester).catch((err) => {
+          notifyWarning(
+            `Catatan tersimpan di lokal; sinkronisasi cloud tertunda (${formatCloudErrorMessage(err)}).`,
+          );
+        });
+      }
+    };
+
+    if (!baseNote.referenceCode) {
+      void refCodeServiceRef.current
+        .generateCode(
+          'report_card',
+          { entityId: baseNote.id, academicYear: workspaceRef.current.school.academicYear },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        )
+        .then((code) => {
+          refCodeBundle.persistLocal();
+          commitNote({ ...baseNote, referenceCode: code });
+        })
+        .catch(() => commitNote(baseNote));
+      return;
     }
+
+    commitNote(baseNote);
   };
 
   const handleAddStudent = (
@@ -1438,59 +1655,95 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
   ) => {
     if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    const prevRombels = getEffectiveSchoolRombels(workspace.students, workspace.school);
-    const nextStudents = sortStudentsAlphabetically([...workspace.students, student]);
-    const nextRombels = getEffectiveSchoolRombels(nextStudents, workspace.school);
-    const nextSubjects = syncSubjectsToAvailableRombels(
-      workspace.subjects,
-      nextRombels,
-      prevRombels,
-    );
 
-    const nextGrades = { ...workspace.grades };
-    if (initialAttendance && selectedSubjectId) {
-      const empty = createEmptyGrade(
-        student.id,
-        student.rombel,
-        selectedSubjectId,
-        selectedSemester,
+    const finalizeAdd = (codedStudent: Student) => {
+      const current = workspaceRef.current;
+      const prevRombels = getEffectiveSchoolRombels(current.students, current.school);
+      const nextStudents = sortStudentsAlphabetically([...current.students, codedStudent]);
+      const nextRombels = getEffectiveSchoolRombels(nextStudents, current.school);
+      const nextSubjects = syncSubjectsToAvailableRombels(
+        current.subjects,
+        nextRombels,
+        prevRombels,
       );
-      nextGrades[empty.id] = {
-        ...empty,
-        attendance: initialAttendance,
-      };
-    }
 
-    const nextState: RaporWorkspaceState = {
-      ...workspace,
-      students: nextStudents,
-      subjects: nextSubjects,
-      grades: nextGrades,
-    };
-    persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
-    setWorkspace(nextState);
-
-    setSelectedRombel(student.rombel);
-    const validForStudent = getSubjectsForRombel(student.rombel, nextSubjects);
-    if (validForStudent.length > 0 && !validForStudent.some((s) => s.id === selectedSubjectId)) {
-      setSelectedSubjectId(validForStudent[0].id);
-    }
-
-    if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudStudent(targetSchoolId, student).catch(() => {
-        notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
-      });
-      if (nextSubjects.length > 0) {
-        void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
-          notifyWarning('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
-        });
+      const nextGrades = { ...current.grades };
+      if (initialAttendance && selectedSubjectId) {
+        const empty = createEmptyGrade(
+          codedStudent.id,
+          codedStudent.rombel,
+          selectedSubjectId,
+          selectedSemester,
+        );
+        nextGrades[empty.id] = {
+          ...empty,
+          attendance: initialAttendance,
+        };
       }
+
+      const nextState: RaporWorkspaceState = {
+        ...current,
+        students: nextStudents,
+        subjects: nextSubjects,
+        grades: nextGrades,
+      };
+      workspaceRef.current = nextState;
+      persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
+      setWorkspace(nextState);
+
+      setSelectedRombel(codedStudent.rombel);
+      const validForStudent = getSubjectsForRombel(codedStudent.rombel, nextSubjects);
+      if (validForStudent.length > 0 && !validForStudent.some((s) => s.id === selectedSubjectId)) {
+        setSelectedSubjectId(validForStudent[0].id);
+      }
+
+      if (user && isEmailVerified && targetSchoolId) {
+        void saveCloudStudent(targetSchoolId, codedStudent).catch(() => {
+          notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
+        });
+        if (nextSubjects.length > 0) {
+          void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {
+            notifyWarning('Perubahan mapel tersimpan di lokal; sinkronisasi cloud tertunda.');
+          });
+        }
+      }
+    };
+
+    if (student.referenceCode && !isProvisionalOfflineCode(student.referenceCode)) {
+      finalizeAdd(student);
+      return;
     }
+
+    void refCodeServiceRef.current
+      .generateCode(
+        'student',
+        { entityId: student.id, academicYear: workspaceRef.current.school.academicYear },
+        getCurrentRefActor(),
+        {
+          origin: isOnline ? 'online' : 'offline',
+          reservedCode: student.referenceCode,
+        },
+      )
+      .then((code) => {
+        refCodeBundle.persistLocal();
+        finalizeAdd({ ...student, referenceCode: code });
+      })
+      .catch(() => {
+        const fallback = refCodeServiceRef.current.generateOfflineSafeCode('student');
+        finalizeAdd({ ...student, referenceCode: fallback });
+      });
   };
 
   const handleDeleteStudent = (studentId: string) => {
     if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const targetStudent = workspaceRef.current.students.find((s) => s.id === studentId);
+    if (targetStudent?.referenceCode) {
+      void refCodeServiceRef.current
+        .markEntityDeleted('student', studentId, targetStudent.referenceCode, getCurrentRefActor())
+        .then(() => refCodeBundle.persistLocal())
+        .catch(() => {});
+    }
     setWorkspace((prev) => {
       const next: RaporWorkspaceState = {
         ...prev,
@@ -1510,9 +1763,22 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     if (!verifiedAdmin) return;
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const current = workspaceRef.current;
+    // Stability guarantee: student referenceCode NEVER changes on name or rombel edit!
+    const existingStudent = current.students.find((s) => s.id === updated.id);
+    const stableUpdated: Student = {
+      ...updated,
+      ...(existingStudent?.referenceCode
+        ? { referenceCode: existingStudent.referenceCode }
+        : updated.referenceCode
+          ? { referenceCode: updated.referenceCode }
+          : {}),
+      ...(existingStudent?.previousReferenceCodes
+        ? { previousReferenceCodes: existingStudent.previousReferenceCodes }
+        : {}),
+    };
     const prevRombels = getEffectiveSchoolRombels(current.students, current.school);
     const nextStudents = sortStudentsAlphabetically(
-      current.students.map((s) => (s.id === updated.id ? updated : s)),
+      current.students.map((s) => (s.id === stableUpdated.id ? stableUpdated : s)),
     );
     const nextRombels = getEffectiveSchoolRombels(nextStudents, current.school);
     const nextSubjects = syncSubjectsToAvailableRombels(
@@ -1530,12 +1796,12 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     persistLocalWorkspaceForSession(nextState, targetSchoolId, user?.uid, verifiedAdmin);
     setWorkspace(nextState);
 
-    if (selectedRombel !== updated.rombel) {
-      setSelectedRombel(updated.rombel);
+    if (selectedRombel !== stableUpdated.rombel) {
+      setSelectedRombel(stableUpdated.rombel);
     }
 
     if (user && isEmailVerified && targetSchoolId) {
-      void saveCloudStudent(targetSchoolId, updated).catch(() => {
+      void saveCloudStudent(targetSchoolId, stableUpdated).catch(() => {
         notifyWarning('Perubahan siswa tersimpan di lokal; sinkronisasi cloud tertunda.');
       });
       if (nextSubjects.length > 0 && nextRombels.join(',') !== prevRombels.join(',')) {
@@ -1694,17 +1960,42 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
 
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const prevSchoolRombels = getEffectiveSchoolRombels(workspace.students, workspace.school);
+    const existingById = new Map(workspace.students.map((s) => [s.id, s]));
+    const existingByNis = new Map(workspace.students.map((s) => [`${s.rombel}_${s.nis}`, s]));
+    const actor = getCurrentRefActor();
+
+    // Stamp auto referenceCode for imported students while preserving existing codes
+    const codedImports: Student[] = [];
+    for (const imp of importedStudents) {
+      const matched = existingById.get(imp.id) || existingByNis.get(`${imp.rombel}_${imp.nis}`);
+      let refCode = matched?.referenceCode || imp.referenceCode;
+      if (!refCode || isProvisionalOfflineCode(refCode)) {
+        try {
+          refCode = await refCodeServiceRef.current.generateCode(
+            'student',
+            { entityId: imp.id, academicYear: workspace.school.academicYear },
+            actor,
+            { origin: isOnline ? 'online' : 'offline' },
+          );
+        } catch {
+          refCode = refCodeServiceRef.current.generateOfflineSafeCode('student');
+        }
+      }
+      codedImports.push({ ...imp, referenceCode: refCode });
+    }
+    refCodeBundle.persistLocal();
+
     let nextStudents: Student[];
     if (mode === 'replace') {
-      nextStudents = importedStudents;
+      nextStudents = codedImports;
     } else {
       const merged = [...workspace.students];
-      for (const imp of importedStudents) {
+      for (const imp of codedImports) {
         const idx = merged.findIndex(
           (s) => s.id === imp.id || (s.rombel === imp.rombel && s.nis === imp.nis),
         );
         if (idx >= 0) {
-          merged[idx] = imp;
+          merged[idx] = { ...imp, referenceCode: merged[idx].referenceCode || imp.referenceCode };
         } else {
           merged.push(imp);
         }
@@ -1768,11 +2059,23 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       throw new Error('Hanya Admin Sekolah yang dapat mengubah pengaturan sekolah.');
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const academicYearCode = refCodeServiceRef.current.composeCode('academic_year', {
+      academicYear: nextSchool.academicYear,
+    });
+    const semesterCode = refCodeServiceRef.current.composeCode('semester', {
+      academicYear: nextSchool.academicYear,
+      semester: nextSchool.semester,
+    });
+    const enrichedSchool: SchoolProfile = {
+      ...nextSchool,
+      academicYearCode,
+      semesterCode,
+    };
     if (user && isEmailVerified && targetSchoolId) {
-      await saveCloudSchoolSettings(targetSchoolId, nextSchool, nextConfig);
+      await saveCloudSchoolSettings(targetSchoolId, enrichedSchool, nextConfig);
     }
     setWorkspace((prev) => {
-      const next = { ...prev, school: nextSchool, config: nextConfig };
+      const next = { ...prev, school: enrichedSchool, config: nextConfig };
       persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
       return next;
     });
@@ -1866,9 +2169,31 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
     const actorName = currentMember?.displayName || user?.displayName || user?.email || 'Guru';
+    const sessionId =
+      session.id || buildAttendanceSessionId(session.semester, session.rombel, session.date);
+    const existingAtt = workspaceRef.current.attendanceLogs[sessionId];
+    let attRefCode = existingAtt?.referenceCode || session.referenceCode;
+    if (!attRefCode || isProvisionalOfflineCode(attRefCode)) {
+      try {
+        attRefCode = await refCodeServiceRef.current.generateCode(
+          'class_attendance',
+          {
+            entityId: sessionId,
+            rombel: session.rombel,
+            academicYear: session.academicYear || workspace.school.academicYear || '2025/2026',
+          },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        );
+      } catch {
+        attRefCode = refCodeServiceRef.current.generateOfflineSafeCode('class_attendance');
+      }
+      refCodeBundle.persistLocal();
+    }
     const sessionWithYear: ClassAttendanceSession = {
       ...session,
-      id: session.id || buildAttendanceSessionId(session.semester, session.rombel, session.date),
+      id: sessionId,
+      referenceCode: attRefCode,
       academicYear: session.academicYear || workspace.school.academicYear || '2025/2026',
     };
 
@@ -1990,7 +2315,28 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       throw new Error(conflict.message);
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
-    const saved = await saveCloudSchedule(targetSchoolId, schedule);
+    const existingSchedule = schedule.id ? workspaceRef.current.schedules[schedule.id] : undefined;
+    let scheduleRefCode = existingSchedule?.referenceCode || schedule.referenceCode;
+    if (!scheduleRefCode || isProvisionalOfflineCode(scheduleRefCode)) {
+      try {
+        scheduleRefCode = await refCodeServiceRef.current.generateCode(
+          'schedule',
+          {
+            entityId: schedule.id,
+            academicYear: schedule.academicYear || workspace.school.academicYear,
+          },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        );
+      } catch {
+        scheduleRefCode = refCodeServiceRef.current.generateOfflineSafeCode('schedule');
+      }
+      refCodeBundle.persistLocal();
+    }
+    const saved = await saveCloudSchedule(targetSchoolId, {
+      ...schedule,
+      referenceCode: scheduleRefCode,
+    });
     setWorkspace((prev) => ({
       ...prev,
       schedules: {
@@ -2005,6 +2351,13 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
       throw new Error('Hanya Admin Sekolah yang dapat menghapus jadwal mengajar.');
     }
     const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+    const existingSch = workspaceRef.current.schedules[scheduleId];
+    if (existingSch?.referenceCode) {
+      void refCodeServiceRef.current
+        .markEntityDeleted('schedule', scheduleId, existingSch.referenceCode, getCurrentRefActor())
+        .then(() => refCodeBundle.persistLocal())
+        .catch(() => {});
+    }
     await deleteCloudSchedule(targetSchoolId, scheduleId);
     setWorkspace((prev) => {
       const nextSchedules = { ...prev.schedules };
@@ -2241,6 +2594,26 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
         academicYear: session.academicYear,
       });
     const actorName = currentMember?.displayName || user?.displayName || user?.email || 'Guru';
+    const subForRef = workspaceRef.current.subjects.find((s) => s.id === session.subjectId);
+    let subjAttRefCode = existingSession?.referenceCode || session.referenceCode;
+    if (!subjAttRefCode || isProvisionalOfflineCode(subjAttRefCode)) {
+      try {
+        subjAttRefCode = await refCodeServiceRef.current.generateCode(
+          'subject_attendance',
+          {
+            entityId: sessionId,
+            subjectName: subForRef?.name || session.subjectId,
+            subjectCode: subForRef?.code,
+            academicYear: session.academicYear || workspace.school.academicYear,
+          },
+          getCurrentRefActor(),
+          { origin: isOnline ? 'online' : 'offline' },
+        );
+      } catch {
+        subjAttRefCode = refCodeServiceRef.current.generateOfflineSafeCode('subject_attendance');
+      }
+      refCodeBundle.persistLocal();
+    }
 
     try {
       const saved = await saveCloudSubjectAttendanceSession(
@@ -2248,6 +2621,7 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
         {
           ...session,
           id: sessionId,
+          referenceCode: subjAttRefCode,
         },
         {
           origin: 'online',
@@ -2572,6 +2946,323 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     }
   };
 
+  const handleRefreshReferenceCodeAudit = useCallback(async () => {
+    const logs = await refCodeServiceRef.current.listAuditLogs();
+    setReferenceCodeAuditLogs(logs);
+  }, []);
+
+  const handleUpdateReferenceCodeConfig = useCallback(
+    async (nextConfig: ReferenceCodeConfig): Promise<ReferenceCodeConfig> => {
+      if (isSignedIn && !verifiedAdmin) {
+        throw new Error('Akses ditolak: Hanya Admin yang dapat mengubah konfigurasi kode referensi.');
+      }
+      const saved = await refCodeServiceRef.current.updateConfig(nextConfig, getCurrentRefActor());
+      refCodeBundle.persistLocal();
+      setReferenceCodeConfig(saved);
+      await handleRefreshReferenceCodeAudit();
+      return saved;
+    },
+    [isSignedIn, verifiedAdmin, getCurrentRefActor, refCodeBundle, handleRefreshReferenceCodeAudit],
+  );
+
+  const handleResetReferenceSequence = useCallback(
+    async (entityType: ReferenceEntityType, scopeKey: string, newLastSequence: number) => {
+      if (isSignedIn && !verifiedAdmin) {
+        throw new Error('Akses ditolak: Hanya Admin yang dapat mereset sequence kode referensi.');
+      }
+      await refCodeServiceRef.current.resetSequence(
+        entityType,
+        scopeKey,
+        newLastSequence,
+        getCurrentRefActor(),
+      );
+      refCodeBundle.persistLocal();
+      await handleRefreshReferenceCodeAudit();
+    },
+    [isSignedIn, verifiedAdmin, getCurrentRefActor, refCodeBundle, handleRefreshReferenceCodeAudit],
+  );
+
+  const handleRunReferenceCodeMigration = useCallback(
+    async (options?: { silent?: boolean }): Promise<ReferenceCodeMigrationStats> => {
+      setIsMigratingReferenceCodes(true);
+      try {
+        const beforeWs = workspaceRef.current;
+        const beforeMembers = schoolMembers;
+        const actor = getCurrentRefActor();
+        const result = await refCodeServiceRef.current.migrateLegacyWorkspace({
+          school: beforeWs.school,
+          students: beforeWs.students,
+          subjects: beforeWs.subjects,
+          schoolMembers: beforeMembers,
+          teachingAssignments: beforeWs.teachingAssignments || {},
+          schedules: beforeWs.schedules || {},
+          learningPlans: beforeWs.learningPlans || {},
+          attendanceLogs: beforeWs.attendanceLogs || {},
+          subjectAttendanceSessions: beforeWs.subjectAttendanceSessions || {},
+          notes: beforeWs.notes || {},
+          actor,
+        });
+
+        refCodeBundle.persistLocal();
+
+        if (result.stats.migratedCount > 0) {
+          const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+          setWorkspace((prev) => {
+            const next: RaporWorkspaceState = {
+              ...prev,
+              school: result.school,
+              students: result.students,
+              subjects: result.subjects,
+              teachingAssignments: result.teachingAssignments,
+              schedules: result.schedules,
+              learningPlans: result.learningPlans,
+              attendanceLogs: result.attendanceLogs,
+              subjectAttendanceSessions: result.subjectAttendanceSessions,
+              notes: result.notes,
+            };
+            persistLocalWorkspaceForSession(next, targetSchoolId, user?.uid, verifiedAdmin);
+            return next;
+          });
+          setSchoolMembers(result.schoolMembers);
+
+          if (user && isEmailVerified && verifiedAdmin && targetSchoolId) {
+            try {
+              await persistMigratedReferenceCodesToCloud({
+                schoolId: targetSchoolId,
+                before: {
+                  school: beforeWs.school,
+                  students: beforeWs.students,
+                  subjects: beforeWs.subjects,
+                  schoolMembers: beforeMembers,
+                  teachingAssignments: beforeWs.teachingAssignments || {},
+                  schedules: beforeWs.schedules || {},
+                  learningPlans: beforeWs.learningPlans || {},
+                  attendanceLogs: beforeWs.attendanceLogs || {},
+                  subjectAttendanceSessions: beforeWs.subjectAttendanceSessions || {},
+                  notes: beforeWs.notes || {},
+                },
+                after: {
+                  school: result.school,
+                  students: result.students,
+                  subjects: result.subjects,
+                  schoolMembers: result.schoolMembers,
+                  teachingAssignments: result.teachingAssignments,
+                  schedules: result.schedules,
+                  learningPlans: result.learningPlans,
+                  attendanceLogs: result.attendanceLogs,
+                  subjectAttendanceSessions: result.subjectAttendanceSessions,
+                  notes: result.notes,
+                },
+                actor,
+              });
+            } catch (err) {
+              console.warn('Sebagian migrasi kode referensi ke cloud tertunda:', err);
+            }
+          }
+
+          if (!options?.silent) {
+            notifySuccess(
+              `Migrasi selesai: ${result.stats.migratedCount} data lama mendapatkan kode referensi otomatis.`,
+            );
+          }
+        } else if (!options?.silent) {
+          notifyNotice('Seluruh data sudah memiliki kode referensi yang valid.');
+        }
+
+        await handleRefreshReferenceCodeAudit();
+        return result.stats;
+      } finally {
+        setIsMigratingReferenceCodes(false);
+      }
+    },
+    [
+      schoolMembers,
+      getCurrentRefActor,
+      refCodeBundle,
+      activeSchoolId,
+      user,
+      verifiedAdmin,
+      isEmailVerified,
+      handleRefreshReferenceCodeAudit,
+    ],
+  );
+
+  // Automatic silent idempotent migration once per session when data is ready
+  useEffect(() => {
+    const key = `${activeSchoolId || 'local'}_${cloudSyncedReady ? 'cloud' : 'local'}_${verifiedAdmin ? 'adm' : 'usr'}`;
+    if (user && !cloudSyncedReady) return;
+    if (user && !verifiedAdmin) return;
+    if (autoMigrationKeyRef.current === key) return;
+    const ws = workspaceRef.current;
+    const hasMissing =
+      !ws.school.academicYearCode ||
+      ws.students.some((s) => !s.referenceCode) ||
+      ws.subjects.some((s) => !s.referenceCode) ||
+      schoolMembers.some((m) => !m.referenceCode) ||
+      Object.values(ws.teachingAssignments || {}).some((a) => !a.referenceCode) ||
+      Object.values(ws.schedules || {}).some((s) => !s.referenceCode);
+    if (!hasMissing) {
+      autoMigrationKeyRef.current = key;
+      return;
+    }
+    autoMigrationKeyRef.current = key;
+    void handleRunReferenceCodeMigration({ silent: true }).catch(() => {});
+  }, [activeSchoolId, cloudSyncedReady, verifiedAdmin, user, schoolMembers, handleRunReferenceCodeMigration]);
+
+  const handleRegenerateReferenceCode = useCallback(
+    async (params: {
+      entityType: ReferenceEntityType;
+      entityId: string;
+      previousCode?: string;
+      customCode?: string;
+      reason?: string;
+    }): Promise<string> => {
+      if (isSignedIn && !verifiedAdmin) {
+        throw new Error('Akses ditolak: Hanya Admin yang dapat mengubah/meregenerasi kode referensi.');
+      }
+      const actor = getCurrentRefActor();
+      const ws = workspaceRef.current;
+      const targetSchoolId = activeSchoolId || (user?.uid ? SINGLE_SCHOOL_ID : '');
+      const entityData: ReferenceCodeEntityInput = {
+        entityId: params.entityId,
+        academicYear: ws.school.academicYear,
+        semester: ws.school.semester,
+      };
+      if (params.entityType === 'teacher') {
+        const m = schoolMembers.find((item) => item.uid === params.entityId);
+        entityData.name = m?.displayName || params.entityId;
+      } else if (params.entityType === 'subject') {
+        const s = ws.subjects.find((item) => item.id === params.entityId);
+        entityData.name = s?.name || params.entityId;
+        entityData.subjectName = s?.name;
+        entityData.subjectCode = s?.code;
+      }
+
+      const res = await refCodeServiceRef.current.regenerateCode(
+        params.entityType,
+        params.entityId,
+        params.previousCode,
+        entityData,
+        actor,
+        { customCode: params.customCode, reason: params.reason },
+      );
+      refCodeBundle.persistLocal();
+
+      // Apply updated code & previousCode alias to the matching entity
+      if (params.entityType === 'student') {
+        const nextStudents = ws.students.map((st) =>
+          st.id === params.entityId
+            ? {
+                ...st,
+                referenceCode: res.code,
+                previousReferenceCodes: Array.from(
+                  new Set([...(st.previousReferenceCodes || []), ...(res.previousCode ? [res.previousCode] : [])]),
+                ),
+              }
+            : st,
+        );
+        const updated = nextStudents.find((st) => st.id === params.entityId);
+        setWorkspace((prev) => ({ ...prev, students: nextStudents }));
+        if (updated && user && isEmailVerified && targetSchoolId) {
+          void saveCloudStudent(targetSchoolId, updated).catch(() => {});
+        }
+      } else if (params.entityType === 'subject') {
+        const nextSubjects = ws.subjects.map((sub) =>
+          sub.id === params.entityId
+            ? {
+                ...sub,
+                referenceCode: res.code,
+                previousReferenceCodes: Array.from(
+                  new Set([...(sub.previousReferenceCodes || []), ...(res.previousCode ? [res.previousCode] : [])]),
+                ),
+              }
+            : sub,
+        );
+        setWorkspace((prev) => ({ ...prev, subjects: nextSubjects }));
+        if (user && isEmailVerified && targetSchoolId) {
+          void saveCloudSubjects(targetSchoolId, nextSubjects).catch(() => {});
+        }
+      } else if (params.entityType === 'teacher') {
+        const nextMembers = schoolMembers.map((m) =>
+          m.uid === params.entityId
+            ? {
+                ...m,
+                referenceCode: res.code,
+                previousReferenceCodes: Array.from(
+                  new Set([...(m.previousReferenceCodes || []), ...(res.previousCode ? [res.previousCode] : [])]),
+                ),
+              }
+            : m,
+        );
+        setSchoolMembers(nextMembers);
+        if (user && isEmailVerified && targetSchoolId) {
+          await persistMigratedReferenceCodesToCloud({
+            schoolId: targetSchoolId,
+            before: {
+              school: ws.school,
+              students: ws.students,
+              subjects: ws.subjects,
+              schoolMembers,
+              teachingAssignments: ws.teachingAssignments || {},
+              schedules: ws.schedules || {},
+              learningPlans: ws.learningPlans || {},
+              attendanceLogs: ws.attendanceLogs || {},
+              subjectAttendanceSessions: ws.subjectAttendanceSessions || {},
+              notes: ws.notes || {},
+            },
+            after: {
+              school: ws.school,
+              students: ws.students,
+              subjects: ws.subjects,
+              schoolMembers: nextMembers,
+              teachingAssignments: ws.teachingAssignments || {},
+              schedules: ws.schedules || {},
+              learningPlans: ws.learningPlans || {},
+              attendanceLogs: ws.attendanceLogs || {},
+              subjectAttendanceSessions: ws.subjectAttendanceSessions || {},
+              notes: ws.notes || {},
+            },
+            actor,
+          }).catch(() => {});
+        }
+      }
+
+      await handleRefreshReferenceCodeAudit();
+      return res.code;
+    },
+    [
+      isSignedIn,
+      verifiedAdmin,
+      getCurrentRefActor,
+      activeSchoolId,
+      user,
+      schoolMembers,
+      refCodeBundle,
+      isEmailVerified,
+      handleRefreshReferenceCodeAudit,
+    ],
+  );
+
+  const reserveEntityReferenceCode = useCallback(
+    async (
+      entityType: ReferenceEntityType,
+      input: ReferenceCodeEntityInput,
+    ): Promise<{ code: string; expiresAt: string }> => {
+      const res = await refCodeServiceRef.current.reserveCode(
+        entityType,
+        {
+          academicYear: workspaceRef.current.school.academicYear,
+          semester: workspaceRef.current.school.semester,
+          ...input,
+        },
+        getCurrentRefActor(),
+      );
+      refCodeBundle.persistLocal();
+      return res;
+    },
+    [getCurrentRefActor, refCodeBundle],
+  );
+
   const handleGoogleAuth = async () => {
     if (user) {
       await handleSignOutOnly();
@@ -2656,6 +3347,15 @@ export const WorkspaceProvider: React.FC<WorkspaceProviderProps> = ({
     handleDiscardOfflineItem,
     handleResetDemo,
     handleResetAllSchoolData,
+    referenceCodeConfig,
+    referenceCodeAuditLogs,
+    isMigratingReferenceCodes,
+    handleRefreshReferenceCodeAudit,
+    handleUpdateReferenceCodeConfig,
+    handleResetReferenceSequence,
+    handleRunReferenceCodeMigration,
+    handleRegenerateReferenceCode,
+    reserveEntityReferenceCode,
     handleSignOutOnly,
     handleGoogleSignInForLogin,
     handleEmailSignIn,

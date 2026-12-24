@@ -48,6 +48,7 @@ export {
 export { ErrorBoundary } from './ErrorBoundary';
 export { GlobalTooltipEnhancer } from './GlobalTooltipEnhancer';
 export { NotificationViewport } from './NotificationViewport';
+export { ReferenceCodeAutoField, ReferenceCodeBadge } from './ReferenceCodeBadge';
 export { SelectDropdownEnhancer } from './SelectDropdownEnhancer';
 export { TableTooltipProvider, TooltipTh } from './TableTooltip';
 export { TooltipBubble, type TooltipBubbleProps } from './TooltipBubble';

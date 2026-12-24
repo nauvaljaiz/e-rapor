@@ -315,10 +315,19 @@ function normalizeSubjectInfo(raw: Partial<SubjectInfo>, idx: number): SubjectIn
     typeof raw.cpReference === 'string' && raw.cpReference.trim()
       ? raw.cpReference.trim().slice(0, 1500)
       : undefined;
+  const referenceCode =
+    typeof raw.referenceCode === 'string' && raw.referenceCode.trim()
+      ? raw.referenceCode.trim().toUpperCase().slice(0, 40)
+      : undefined;
+  const previousReferenceCodes = Array.isArray(raw.previousReferenceCodes)
+    ? raw.previousReferenceCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean).slice(0, 20)
+    : undefined;
 
   return {
     id: cleanId,
     code,
+    ...(referenceCode ? { referenceCode } : {}),
+    ...(previousReferenceCodes && previousReferenceCodes.length > 0 ? { previousReferenceCodes } : {}),
     name,
     shortName,
     ...(group ? { group } : {}),
@@ -868,7 +877,17 @@ export async function ensureCloudSchoolDoc(
       npsn: typeof data.npsn === 'string' ? data.npsn : school.npsn,
       address: typeof data.address === 'string' ? data.address : school.address,
       academicYear: typeof data.academicYear === 'string' ? data.academicYear : school.academicYear,
+      ...(typeof data.academicYearCode === 'string' && data.academicYearCode.trim()
+        ? { academicYearCode: data.academicYearCode.trim().toUpperCase().slice(0, 40) }
+        : school.academicYearCode
+          ? { academicYearCode: school.academicYearCode }
+          : {}),
       semester: data.semester === '2' ? '2' : '1',
+      ...(typeof data.semesterCode === 'string' && data.semesterCode.trim()
+        ? { semesterCode: data.semesterCode.trim().toUpperCase().slice(0, 40) }
+        : school.semesterCode
+          ? { semesterCode: school.semesterCode }
+          : {}),
       headmasterName:
         typeof data.headmasterName === 'string' ? data.headmasterName : school.headmasterName,
       headmasterNip:
@@ -991,6 +1010,12 @@ export async function loadCloudOverrides(
         subject: {
           id: docSnap.id,
           code: String(d.code || docSnap.id.toUpperCase()).slice(0, 16),
+          ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+            ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+            : {}),
+          ...(Array.isArray(d.previousReferenceCodes) && d.previousReferenceCodes.length > 0
+            ? { previousReferenceCodes: d.previousReferenceCodes.map((c) => String(c)) }
+            : {}),
           name: String(d.name || docSnap.id).slice(0, 100),
           shortName: String(d.shortName || d.name || docSnap.id).slice(0, 40),
           ...(typeof d.group === 'string' ? { group: d.group as SubjectGroup } : {}),
@@ -1040,6 +1065,12 @@ export async function loadCloudOverrides(
       const d = docSnap.data();
       students.push({
         id: docSnap.id,
+        ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+          ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
+        ...(Array.isArray(d.previousReferenceCodes) && d.previousReferenceCodes.length > 0
+          ? { previousReferenceCodes: d.previousReferenceCodes.map((c) => String(c)) }
+          : {}),
         nis: String(d.nis || ''),
         ...(typeof d.nik === 'string' && d.nik ? { nik: d.nik } : {}),
         name: String(d.name || ''),
@@ -1148,6 +1179,9 @@ export async function loadCloudOverrides(
         const d = docSnap.data();
         notes[docSnap.id] = {
           id: docSnap.id,
+          ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+            ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+            : {}),
           studentId: String(d.studentId || ''),
           rombel: (d.rombel || '1A') as RombelId,
           semester: d.semester === '2' ? '2' : '1',
@@ -1176,6 +1210,9 @@ export async function loadCloudOverrides(
     const normalized = normalizeClassAttendanceSession(
       {
         id: docId,
+        ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+          ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         rombel: typeof d.rombel === 'string' ? d.rombel : '',
         semester: d.semester === '2' ? '2' : '1',
         academicYear: typeof d.academicYear === 'string' ? d.academicYear : undefined,
@@ -1218,6 +1255,9 @@ export async function loadCloudOverrides(
     const normalized = normalizeTeachingSchedule(
       {
         id: docId,
+        ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+          ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         rombel: typeof d.rombel === 'string' ? d.rombel : '',
         subjectId: typeof d.subjectId === 'string' ? d.subjectId : '',
         teacherUid: typeof d.teacherUid === 'string' ? d.teacherUid : '',
@@ -1281,6 +1321,9 @@ export async function loadCloudOverrides(
     const normalized = normalizeSubjectAttendanceSession(
       {
         id: docId,
+        ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+          ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         rombel: typeof d.rombel === 'string' ? d.rombel : '',
         subjectId: typeof d.subjectId === 'string' ? d.subjectId : '',
         scheduleId: typeof d.scheduleId === 'string' ? d.scheduleId : '',
@@ -1386,6 +1429,9 @@ export async function loadCloudOverrides(
         if (!d.teacherUid || !d.subjectId || !isValidRombelId(d.rombel)) return;
         teachingAssignments[docSnap.id] = {
           id: docSnap.id,
+          ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+            ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+            : {}),
           teacherUid: String(d.teacherUid),
           teacherName: String(d.teacherName || ''),
           subjectId: String(d.subjectId),
@@ -1731,6 +1777,12 @@ export async function saveCloudSubjects(
 
     const basePayload: Record<string, unknown> = {
       code: (sub.code.trim() || `MP${idx + 1}`).toUpperCase().slice(0, 16),
+      ...(sub.referenceCode?.trim()
+        ? { referenceCode: sub.referenceCode.trim().toUpperCase().slice(0, 40) }
+        : {}),
+      ...(Array.isArray(sub.previousReferenceCodes) && sub.previousReferenceCodes.length > 0
+        ? { previousReferenceCodes: sub.previousReferenceCodes.slice(0, 20) }
+        : {}),
       name: (sub.name.trim() || 'Mata Pelajaran').slice(0, 100),
       shortName: (sub.shortName.trim() || sub.name.trim() || 'Mapel').slice(0, 40),
       group: sub.group || 'Wajib',
@@ -1807,7 +1859,13 @@ export async function saveCloudSchoolSettings(
       npsn: school.npsn.slice(0, 32),
       address: school.address.slice(0, 240),
       academicYear: (school.academicYear.trim() || '2025/2026').slice(0, 20),
+      ...(school.academicYearCode?.trim()
+        ? { academicYearCode: school.academicYearCode.trim().toUpperCase().slice(0, 40) }
+        : {}),
       semester: school.semester === '2' ? '2' : '1',
+      ...(school.semesterCode?.trim()
+        ? { semesterCode: school.semesterCode.trim().toUpperCase().slice(0, 40) }
+        : {}),
       headmasterName: school.headmasterName.slice(0, 120),
       headmasterNip: school.headmasterNip.slice(0, 40),
       reportDate: school.reportDate.slice(0, 40),
@@ -1843,6 +1901,9 @@ export async function saveCloudStudent(targetSchoolIdRaw: string, student: Stude
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
+        ...(student.referenceCode?.trim()
+          ? { referenceCode: student.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         nis: sanitizeId(student.nis).slice(0, 32),
         ...(student.nik ? { nik: student.nik.trim().slice(0, 40) } : {}),
         name: student.name.trim().slice(0, 120),
@@ -1854,6 +1915,12 @@ export async function saveCloudStudent(targetSchoolIdRaw: string, student: Stude
       });
     } else {
       await updateDoc(ref, {
+        ...(student.referenceCode?.trim() && !snap.data()?.referenceCode
+          ? { referenceCode: student.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
+        ...(Array.isArray(student.previousReferenceCodes) && student.previousReferenceCodes.length > 0
+          ? { previousReferenceCodes: student.previousReferenceCodes.slice(0, 20) }
+          : {}),
         nis: sanitizeId(student.nis).slice(0, 32),
         ...(student.nik !== undefined ? { nik: student.nik.trim().slice(0, 40) } : {}),
         name: student.name.trim().slice(0, 120),
@@ -1923,6 +1990,9 @@ export async function syncCloudStudentsRoster(
         const cleanGender = s.gender === 'L' ? 'L' : 'P';
         if (item.type === 'set') {
           batch.set(ref, {
+            ...(s.referenceCode?.trim()
+              ? { referenceCode: s.referenceCode.trim().toUpperCase().slice(0, 40) }
+              : {}),
             nis: cleanNis,
             ...(cleanNik ? { nik: cleanNik } : {}),
             name: cleanName,
@@ -1934,6 +2004,9 @@ export async function syncCloudStudentsRoster(
           });
         } else {
           batch.update(ref, {
+            ...(s.referenceCode?.trim()
+              ? { referenceCode: s.referenceCode.trim().toUpperCase().slice(0, 40) }
+              : {}),
             nis: cleanNis,
             ...(cleanNik ? { nik: cleanNik } : {}),
             name: cleanName,
@@ -1967,6 +2040,12 @@ export function subscribeCloudStudents(
         const d = docSnap.data();
         next.push({
           id: docSnap.id,
+          ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+            ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+            : {}),
+          ...(Array.isArray(d.previousReferenceCodes) && d.previousReferenceCodes.length > 0
+            ? { previousReferenceCodes: d.previousReferenceCodes.map((c) => String(c)) }
+            : {}),
           nis: String(d.nis || ''),
           ...(typeof d.nik === 'string' && d.nik ? { nik: d.nik } : {}),
           name: String(d.name || ''),
@@ -2022,6 +2101,12 @@ export function subscribeCloudSubjects(
           subject: {
             id: docSnap.id,
             code: String(d.code || docSnap.id.toUpperCase()).slice(0, 16),
+            ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+              ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+              : {}),
+            ...(Array.isArray(d.previousReferenceCodes) && d.previousReferenceCodes.length > 0
+              ? { previousReferenceCodes: d.previousReferenceCodes.map((c) => String(c)) }
+              : {}),
             name: String(d.name || docSnap.id).slice(0, 100),
             shortName: String(d.shortName || d.name || docSnap.id).slice(0, 40),
             ...(typeof d.group === 'string' ? { group: d.group as SubjectGroup } : {}),
@@ -2079,6 +2164,12 @@ function parseMemberRecord(id: string, d: Record<string, unknown>): SchoolMember
     : [];
   return {
     uid: String(d.uid || id),
+    ...(typeof d.referenceCode === 'string' && d.referenceCode.trim()
+      ? { referenceCode: d.referenceCode.trim().toUpperCase().slice(0, 40) }
+      : {}),
+    ...(Array.isArray(d.previousReferenceCodes) && d.previousReferenceCodes.length > 0
+      ? { previousReferenceCodes: d.previousReferenceCodes.map((c) => String(c)) }
+      : {}),
     email: typeof d.email === 'string' ? d.email : undefined,
     displayName: String(d.displayName || d.email || d.uid || id),
     role: d.role === 'admin' ? 'admin' : 'teacher',
@@ -3124,6 +3215,9 @@ export async function saveCloudRaporNote(
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
+        ...(note.referenceCode?.trim()
+          ? { referenceCode: note.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         studentId: sanitizeId(note.studentId),
         rombel: note.rombel,
         semester,
@@ -3343,6 +3437,9 @@ export async function saveCloudAttendanceSession(
         semester: cleanSemester,
         ...(cleanAcademicYear ? { academicYear: cleanAcademicYear } : {}),
         date: cleanDate,
+        ...(session.referenceCode?.trim()
+          ? { referenceCode: session.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         records: cleanRecords,
         authorId: actorUid,
         updatedBy: actorUid,
@@ -3395,6 +3492,9 @@ export async function saveCloudAttendanceSession(
 
   return {
     id: sessionId,
+    ...(session.referenceCode?.trim()
+      ? { referenceCode: session.referenceCode.trim().toUpperCase().slice(0, 40) }
+      : {}),
     rombel: session.rombel,
     semester: cleanSemester,
     ...(cleanAcademicYear ? { academicYear: cleanAcademicYear } : {}),
@@ -3579,6 +3679,9 @@ export async function saveCloudSchedule(
   }
 
   const commonFields = {
+    ...(normalized.referenceCode?.trim()
+      ? { referenceCode: normalized.referenceCode.trim().toUpperCase().slice(0, 40) }
+      : {}),
     rombel: normalized.rombel,
     subjectId: normalized.subjectId,
     teacherUid: normalized.teacherUid,
@@ -3749,6 +3852,9 @@ export async function saveCloudSubjectAttendanceSession(
   if (!snap.exists()) {
     try {
       await setDoc(ref, {
+        ...(normalized.referenceCode?.trim()
+          ? { referenceCode: normalized.referenceCode.trim().toUpperCase().slice(0, 40) }
+          : {}),
         rombel: normalized.rombel,
         subjectId: normalized.subjectId,
         scheduleId: normalized.scheduleId,
@@ -3959,6 +4065,11 @@ export async function saveCloudTeachingAssignment(
 
   const cleanAssignment: TeachingAssignment = {
     id: assignmentId,
+    ...(assignmentInput.referenceCode?.trim()
+      ? { referenceCode: assignmentInput.referenceCode.trim().toUpperCase().slice(0, 40) }
+      : typeof existingSnap?.data()?.referenceCode === 'string' && existingSnap.data()?.referenceCode
+        ? { referenceCode: String(existingSnap.data()?.referenceCode).trim().toUpperCase().slice(0, 40) }
+        : {}),
     teacherUid: sanitizeId(assignmentInput.teacherUid),
     teacherName: assignmentInput.teacherName.trim().slice(0, 100) || assignmentInput.teacherUid,
     subjectId: sanitizeSubjectId(assignmentInput.subjectId),
@@ -3992,6 +4103,7 @@ export async function saveCloudTeachingAssignment(
   };
 
   const firestorePayload: Record<string, unknown> = {
+    ...(cleanAssignment.referenceCode ? { referenceCode: cleanAssignment.referenceCode } : {}),
     teacherUid: cleanAssignment.teacherUid,
     teacherName: cleanAssignment.teacherName,
     subjectId: cleanAssignment.subjectId,

@@ -21,6 +21,8 @@ import {
   AnimatedTabPanel,
   BTN_SECONDARY,
   PageHeader,
+  ReferenceCodeAutoField,
+  ReferenceCodeBadge,
   SlidingTabIndicator,
   StatusBadge,
 } from '../../shared/components';
@@ -1462,14 +1464,30 @@ export const SubjectSetupPage: React.FC<SubjectSetupPageProps> = ({
             <AnimatedTabPanel panelKey={activeDraft.id} className="space-y-6 sm:space-y-7">
               {/* 1. Identitas Mapel */}
               <div className="space-y-4">
-                <div>
-                  <h3 className="text-base font-semibold text-slate-900">
-                    1. Identitas Mata Pelajaran
-                  </h3>
-                  <p className="text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
-                    Nama mapel, kode singkat di tabel nilai, dan nama guru mata pelajaran utama.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-slate-900">
+                      1. Identitas Mata Pelajaran
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
+                      Nama mapel, kode singkat di tabel nilai, dan identitas kode referensi otomatis sekolah.
+                    </p>
+                  </div>
+                  {activeDraft.referenceCode && (
+                    <ReferenceCodeBadge
+                      code={activeDraft.referenceCode}
+                      label="Kode Mapel"
+                      size="md"
+                      showPrefixLabel
+                    />
+                  )}
                 </div>
+                {!activeDraft.referenceCode && (
+                  <ReferenceCodeAutoField
+                    label="Kode Referensi Mata Pelajaran"
+                    helperText="Kode unik (mis. MPL-MAT-001) dibuat otomatis berdasarkan nama mapel saat disimpan."
+                  />
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                   <div className="sm:col-span-8">

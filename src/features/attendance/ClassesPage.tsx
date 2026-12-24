@@ -27,6 +27,7 @@ import {
   AnimatedSection,
   AnimatedTabPanel,
   PageHeader,
+  ReferenceCodeBadge,
   SlidingTabIndicator,
   StatusBadge,
 } from '../../shared/components';
@@ -1340,6 +1341,21 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                         )}
                       </div>
                       <p className="mt-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-[13px] text-slate-600 leading-relaxed tabular-nums">
+                        {activeProfile.referenceCode && (
+                          <ReferenceCodeBadge
+                            code={activeProfile.referenceCode}
+                            label="Kode Rombel"
+                            size="xs"
+                          />
+                        )}
+                        {activeProfile.gradeLevelCode && (
+                          <ReferenceCodeBadge
+                            code={activeProfile.gradeLevelCode}
+                            label="Kode Tingkat"
+                            size="xs"
+                            copyable={false}
+                          />
+                        )}
                         <span className="font-medium text-slate-800">
                           {activeSummary.phaseLabel}
                         </span>

@@ -27,6 +27,8 @@ export type SubjectGroup =
 export interface SubjectInfo {
   id: string;
   code: string;
+  referenceCode?: string;
+  previousReferenceCodes?: string[];
   name: string;
   shortName: string;
   group?: SubjectGroup;
@@ -55,6 +57,7 @@ export type TeachingAssignmentStatus = 'active' | 'inactive' | 'ended';
 
 export interface TeachingAssignment {
   id: string;
+  referenceCode?: string;
   teacherUid: string;
   teacherName: string;
   subjectId: string;
@@ -103,6 +106,7 @@ export interface TeachingAssignmentHistoryEntry {
 
 export interface LearningTargetCriterion {
   id: string;
+  referenceCode?: string;
   order: number;
   title: string;
   description: string;
@@ -115,6 +119,7 @@ export interface LearningTargetItem {
   id: string;
   order: number;
   code: string;
+  referenceCode?: string;
   title: string;
   description: string;
   unitOrTopic: string;
@@ -163,6 +168,8 @@ export interface AssignmentLearningPlan {
 
 export interface Student {
   id: string;
+  referenceCode?: string;
+  previousReferenceCodes?: string[];
   nis: string;
   nik?: string;
   name: string;
@@ -185,6 +192,7 @@ export interface DailyStudentAttendanceEntry {
 
 export interface ClassAttendanceSession {
   id: string; // `${semester}_${rombel}_${date}` or `${academicYearSanitized}_${semester}_${rombel}_${date}`
+  referenceCode?: string;
   rombel: RombelId;
   semester: Semester;
   academicYear?: string;
@@ -201,6 +209,7 @@ export type SubjectAttendanceSessionStatus = 'draft' | 'submitted' | 'locked';
 
 export interface TeachingSchedule {
   id: string;
+  referenceCode?: string;
   rombel: RombelId;
   subjectId: string;
   teacherUid: string;
@@ -222,6 +231,7 @@ export interface TeachingSchedule {
 
 export interface SubjectAttendanceSession {
   id: string; // `${semester}_${rombel}_${subjectId}_${scheduleId}_${date}`
+  referenceCode?: string;
   rombel: RombelId;
   subjectId: string;
   scheduleId: string;
@@ -330,6 +340,7 @@ export interface StudentSubjectGrade {
 
 export interface StudentRaporNote {
   id: string; // `${semester}_${studentId}`
+  referenceCode?: string;
   studentId: string;
   rombel: RombelId;
   semester: Semester;
@@ -355,6 +366,9 @@ export interface GradingConfig {
 
 export interface ClassProfile {
   rombel: RombelId;
+  referenceCode?: string;
+  gradeLevelCode?: string;
+  homeroomAssignmentCode?: string;
   homeroomTeacher: string;
   homeroomTeacherUid?: string;
   homeroomTeacherNip?: string;
@@ -371,7 +385,9 @@ export interface SchoolProfile {
   npsn: string;
   address: string;
   academicYear: string;
+  academicYearCode?: string;
   semester: Semester;
+  semesterCode?: string;
   headmasterName: string;
   headmasterNip: string;
   reportDate: string;
@@ -400,6 +416,8 @@ export interface AdminUserRecord {
 
 export interface SchoolMemberRecord {
   uid: string;
+  referenceCode?: string;
+  previousReferenceCodes?: string[];
   email?: string;
   displayName: string;
   role: 'admin' | 'teacher';

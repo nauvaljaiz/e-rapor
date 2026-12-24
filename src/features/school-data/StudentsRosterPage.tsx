@@ -9,6 +9,8 @@ import {
   BTN_PRIMARY,
   BTN_SECONDARY,
   PageHeader,
+  ReferenceCodeAutoField,
+  ReferenceCodeBadge,
   StatusBadge,
 } from '../../shared/components';
 import type {
@@ -137,7 +139,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       (s) =>
         s.name.toLowerCase().includes(q) ||
         s.nis.toLowerCase().includes(q) ||
-        Boolean(s.nik && s.nik.toLowerCase().includes(q)),
+        Boolean(s.nik && s.nik.toLowerCase().includes(q)) ||
+        Boolean(s.referenceCode && s.referenceCode.toLowerCase().includes(q)),
     );
   }, [classStudents, searchQuery]);
 
@@ -565,6 +568,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   </button>
                 </div>
               </div>
+              <ReferenceCodeAutoField
+                label="Kode Referensi Siswa"
+                helperText="Kode unik (mis. SIS-2026-0001) dibuat otomatis saat murid disimpan dan tetap melekat walau naik kelas."
+                className="mt-2.5"
+              />
             </form>
           )}
 
@@ -579,7 +587,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Cari nama atau NIS di Kelas ${selectedRombel}...`}
+                placeholder={`Cari nama, kode siswa, atau NIS di Kelas ${selectedRombel}...`}
                 aria-label="Cari siswa di daftar rombel"
                 className="w-full h-10 sm:h-9 pl-9 pr-3 text-sm sm:text-xs bg-white border border-slate-200 hover:border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-700"
               />
@@ -619,7 +627,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                         {idx + 1}
                       </td>
                       <td className="px-3 py-2 font-mono tabular-nums text-slate-700">
-                        {student.nik ? `${student.nik} / ${student.nis}` : student.nis}
+                        <div>{student.nik ? `${student.nik} / ${student.nis}` : student.nis}</div>
+                        {student.referenceCode && (
+                          <div className="mt-0.5">
+                            <ReferenceCodeBadge
+                              code={student.referenceCode}
+                              label="Kode Siswa"
+                              size="xs"
+                            />
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2 font-medium text-slate-900">{student.name}</td>
                       <td className="px-3 py-2 text-center text-slate-600">{student.gender}</td>
@@ -677,11 +694,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-sky-200">
                   <div>
-                    <div className="font-semibold text-sky-950">
-                      Edit Data Siswa · {editingStudent.name}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sky-950">
+                        Edit Data Siswa · {editingStudent.name}
+                      </span>
+                      {editingStudent.referenceCode && (
+                        <ReferenceCodeBadge
+                          code={editingStudent.referenceCode}
+                          label="Kode Siswa"
+                          size="xs"
+                          showPrefixLabel
+                        />
+                      )}
                     </div>
-                    <div className="text-[11px] text-slate-600">
-                      Ubah NIK, NIS, nama lengkap, jenis kelamin, atau kelas/rombel siswa.
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      Ubah NIK, NIS, nama lengkap, jenis kelamin, atau kelas/rombel siswa. Kode referensi tetap tidak berubah.
                     </div>
                   </div>
                   <button

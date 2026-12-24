@@ -119,8 +119,14 @@ export function normalizeTeachingSchedule(
     ? raw.effectiveTo.trim()
     : undefined;
 
+  const referenceCode =
+    typeof raw.referenceCode === 'string' && raw.referenceCode.trim()
+      ? raw.referenceCode.trim().toUpperCase().slice(0, 40)
+      : undefined;
+
   return {
     id,
+    ...(referenceCode ? { referenceCode } : {}),
     rombel,
     subjectId,
     teacherUid,
@@ -200,9 +206,14 @@ export function normalizeSubjectAttendanceSession(
   const statusRaw = raw.status;
   const status: SubjectAttendanceSessionStatus =
     statusRaw === 'locked' ? 'locked' : statusRaw === 'draft' ? 'draft' : 'submitted';
+  const referenceCode =
+    typeof raw.referenceCode === 'string' && raw.referenceCode.trim()
+      ? raw.referenceCode.trim().toUpperCase().slice(0, 40)
+      : undefined;
 
   return {
     id,
+    ...(referenceCode ? { referenceCode } : {}),
     rombel,
     subjectId,
     scheduleId,

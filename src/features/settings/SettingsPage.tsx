@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Building2, RotateCcw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { ConfirmModal } from '../../shared/components/ConfirmModal';
+import { ReferenceCodeSettingsPanel } from './ReferenceCodeSettingsPanel';
 import {
   AnimatedBanner,
   AnimatedCard,
@@ -1010,6 +1011,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </AnimatedCard>
       </section>
       </div>
+      {isAdmin && <ReferenceCodeSettingsPanel />}
     </div>
   );
 };

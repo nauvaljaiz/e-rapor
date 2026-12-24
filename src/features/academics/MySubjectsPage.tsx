@@ -42,6 +42,7 @@ import {
   INPUT_CLS,
   PageContainer,
   PageHeader,
+  ReferenceCodeBadge,
   SELECT_CLS,
   StatusBadge,
   TEXTAREA_CLS,
@@ -232,6 +233,24 @@ export const MySubjectsPage: React.FC<MySubjectsPageProps> = ({
                         </span>
                         <StatusBadge tone="emerald">Aktif</StatusBadge>
                       </div>
+                      {(asg.referenceCode || master?.referenceCode) && (
+                        <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                          {asg.referenceCode && (
+                            <ReferenceCodeBadge
+                              code={asg.referenceCode}
+                              label="Kode Penugasan"
+                              size="xs"
+                            />
+                          )}
+                          {master?.referenceCode && (
+                            <ReferenceCodeBadge
+                              code={master.referenceCode}
+                              label="Kode Mapel"
+                              size="xs"
+                            />
+                          )}
+                        </div>
+                      )}
                       <h2 className="text-base font-semibold text-slate-900 mt-2 leading-snug">
                         {master?.name || asg.subjectId}
                       </h2>
@@ -751,10 +770,13 @@ const AssignmentLearningWorkspace: React.FC<AssignmentLearningWorkspaceProps> = 
                 className="bg-white border border-slate-200/80 rounded-xl p-4 sm:p-5 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-900 font-mono text-xs font-semibold">
                       TP {idx + 1}
                     </span>
+                    {tp.referenceCode && (
+                      <ReferenceCodeBadge code={tp.referenceCode} label="Kode TP" size="xs" />
+                    )}
                     <span className="text-xs text-slate-500">
                       {tp.kktpItems.length} KKTP terhubung
                     </span>

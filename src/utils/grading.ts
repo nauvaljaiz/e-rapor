@@ -1467,7 +1467,7 @@ export function getSubjectTeacherSearchNames(
 }
 
 export function filterSubjectsByQuery<
-  T extends Pick<SubjectInfo, 'code' | 'name' | 'shortName' | 'teacherName' | 'gradeConfigs'>,
+  T extends Pick<SubjectInfo, 'code' | 'referenceCode' | 'name' | 'shortName' | 'teacherName' | 'gradeConfigs'>,
 >(subjects: T[], query: string): T[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return subjects;
@@ -1476,6 +1476,7 @@ export function filterSubjectsByQuery<
     const teacherNames = getSubjectTeacherSearchNames(subject);
     const haystack = [
       subject.code || '',
+      subject.referenceCode || '',
       subject.name || '',
       subject.shortName || '',
       ...teacherNames,
@@ -1600,9 +1601,24 @@ export function normalizeClassProfile(
   const room = typeof raw?.room === 'string' ? raw.room.trim().slice(0, 60) : '';
   const capacity = clampClassCapacity(raw?.capacity);
   const notes = typeof raw?.notes === 'string' ? raw.notes.trim().slice(0, 300) : '';
+  const referenceCode =
+    typeof raw?.referenceCode === 'string' && raw.referenceCode.trim()
+      ? raw.referenceCode.trim().toUpperCase().slice(0, 40)
+      : '';
+  const gradeLevelCode =
+    typeof raw?.gradeLevelCode === 'string' && raw.gradeLevelCode.trim()
+      ? raw.gradeLevelCode.trim().toUpperCase().slice(0, 24)
+      : '';
+  const homeroomAssignmentCode =
+    typeof raw?.homeroomAssignmentCode === 'string' && raw.homeroomAssignmentCode.trim()
+      ? raw.homeroomAssignmentCode.trim().toUpperCase().slice(0, 40)
+      : '';
 
   return {
     rombel,
+    ...(referenceCode ? { referenceCode } : {}),
+    ...(gradeLevelCode ? { gradeLevelCode } : {}),
+    ...(homeroomAssignmentCode ? { homeroomAssignmentCode } : {}),
     homeroomTeacher,
     ...(homeroomTeacherUid ? { homeroomTeacherUid } : {}),
     ...(homeroomTeacherNip ? { homeroomTeacherNip } : {}),

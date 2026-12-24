@@ -10,6 +10,7 @@ import {
   BTN_SECONDARY,
   EASE_SMOOTH,
   PageHeader,
+  ReferenceCodeBadge,
   StatusBadge,
 } from '../../shared/components';
 import { formatCloudErrorMessage } from '../../services/raporStorage';
@@ -351,6 +352,27 @@ export const RaporPreviewView: React.FC<RaporPreviewViewProps> = ({
                 <span className="font-medium text-slate-700">
                   Kelas {selectedRombel} ({classStudents.length} siswa)
                 </span>
+              </>
+            )}
+            {activeNote?.referenceCode && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <ReferenceCodeBadge
+                  code={activeNote.referenceCode}
+                  label="Kode Rapor"
+                  size="xs"
+                  showPrefixLabel
+                />
+              </>
+            )}
+            {activeStudent?.referenceCode && (
+              <>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <ReferenceCodeBadge
+                  code={activeStudent.referenceCode}
+                  label="Kode Siswa"
+                  size="xs"
+                />
               </>
             )}
           </>

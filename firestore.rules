@@ -56,6 +56,21 @@ service cloud.firestore {
       return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
     }
 
+    function isValidOptionalRefCode(data) {
+      return !('referenceCode' in data) ||
+        data.referenceCode == null ||
+        (data.referenceCode is string &&
+          data.referenceCode.size() >= 3 &&
+          data.referenceCode.size() <= 40 &&
+          data.referenceCode.matches('^[A-Z0-9][A-Z0-9\\-_/]+$'));
+    }
+
+    function isValidOptionalRefCodesList(data) {
+      return !('previousReferenceCodes' in data) ||
+        data.previousReferenceCodes == null ||
+        (data.previousReferenceCodes is list && data.previousReferenceCodes.size() <= 20);
+    }
+
     function isAdmin() {
       return isVerified() && (
         ('email' in request.auth.token &&
@@ -282,7 +297,9 @@ service cloud.firestore {
       (!('npsn' in data) || (data.npsn is string && data.npsn.size() <= 32)) &&
       (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
       (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
+      (!('academicYearCode' in data) || data.academicYearCode == null || (data.academicYearCode is string && data.academicYearCode.size() <= 40)) &&
       (!('semester' in data) || isValidSemester(data.semester)) &&
+      (!('semesterCode' in data) || data.semesterCode == null || (data.semesterCode is string && data.semesterCode.size() <= 40)) &&
       (!('headmasterName' in data) || (data.headmasterName is string && data.headmasterName.size() <= 120)) &&
       (!('headmasterNip' in data) || (data.headmasterNip is string && data.headmasterNip.size() <= 40)) &&
       (!('reportDate' in data) || (data.reportDate is string && data.reportDate.size() <= 40)) &&
@@ -313,7 +330,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'ownerId', 'ownerEmail', 'ownerName',
-        'schoolName', 'npsn', 'address', 'academicYear', 'semester',
+        'schoolName', 'npsn', 'address', 'academicYear', 'academicYearCode', 'semester', 'semesterCode',
         'headmasterName', 'headmasterNip', 'reportDate',
         'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
         'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
@@ -331,7 +348,9 @@ service cloud.firestore {
       (!('npsn' in data) || data.npsn == null || (data.npsn is string && data.npsn.size() <= 32)) &&
       (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 240)) &&
       (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
+      (!('academicYearCode' in data) || data.academicYearCode == null || (data.academicYearCode is string && data.academicYearCode.size() <= 40)) &&
       (!('semester' in data) || isValidSemester(data.semester)) &&
+      (!('semesterCode' in data) || data.semesterCode == null || (data.semesterCode is string && data.semesterCode.size() <= 40)) &&
       (!('headmasterName' in data) || data.headmasterName == null || (data.headmasterName is string && data.headmasterName.size() <= 120)) &&
       (!('headmasterNip' in data) || data.headmasterNip == null || (data.headmasterNip is string && data.headmasterNip.size() <= 40)) &&
       (!('reportDate' in data) || data.reportDate == null || (data.reportDate is string && data.reportDate.size() <= 40)) &&
@@ -366,15 +385,19 @@ service cloud.firestore {
     function isValidSchoolMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt']) &&
       data.keys().hasOnly([
-        'uid', 'email', 'displayName', 'role',
+        'uid', 'referenceCode', 'previousReferenceCodes', 'email', 'displayName', 'role',
         'assignedSubjectIds', 'assignedRombels', 'homeroomRombels', 'inviteId',
         'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
+      isValidOptionalRefCodesList(data) &&
       isValidSchoolMemberCore(data);
     }
 
     function isValidSchoolMemberUpdate(data) {
-      return (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
+      return isValidOptionalRefCode(data) &&
+      isValidOptionalRefCodesList(data) &&
+      (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
       (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100)) &&
       (!('role' in data) || (data.role == 'admin' || data.role == 'teacher')) &&
       (!('assignedSubjectIds' in data) || data.assignedSubjectIds == null || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 100 && (data.assignedSubjectIds.size() == 0 || isValidSubjectId(data.assignedSubjectIds[0])))) &&
@@ -418,13 +441,17 @@ service cloud.firestore {
 
     function isValidStudent(data) {
       return data.keys().hasAll(['nis', 'name', 'gender', 'rombel', 'authorId', 'createdAt', 'updatedAt']) &&
-      data.keys().hasOnly(['nis', 'nik', 'name', 'gender', 'rombel', 'authorId', 'updatedBy', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['referenceCode', 'previousReferenceCodes', 'nis', 'nik', 'name', 'gender', 'rombel', 'authorId', 'updatedBy', 'createdAt', 'updatedAt']) &&
+      isValidOptionalRefCode(data) &&
+      isValidOptionalRefCodesList(data) &&
       isValidStudentCore(data);
     }
 
     function isValidStudentUpdate(data) {
       return ('updatedAt' in data) &&
       data.updatedAt is timestamp &&
+      isValidOptionalRefCode(data) &&
+      isValidOptionalRefCodesList(data) &&
       (!('nis' in data) || (data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40)) &&
       (!('nik' in data) || data.nik == null || (data.nik is string && data.nik.size() <= 40)) &&
       (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 120)) &&
@@ -593,18 +620,22 @@ service cloud.firestore {
         'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'code', 'name', 'shortName', 'group', 'jenjang', 'curriculum', 'jpPerWeek',
+        'code', 'referenceCode', 'previousReferenceCodes', 'name', 'shortName', 'group', 'jenjang', 'curriculum', 'jpPerWeek',
         'isActive', 'description', 'officialReferenceCode', 'cpReference',
         'teacherName', 'kkm', 'rombels',
         'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'tpKktpLabels', 'gradeConfigs', 'sortOrder',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
+      isValidOptionalRefCodesList(data) &&
       isValidSubjectConfigCore(data);
     }
 
     function isValidSubjectConfigUpdate(data) {
       return ('updatedAt' in data) &&
       data.updatedAt is timestamp &&
+      isValidOptionalRefCode(data) &&
+      isValidOptionalRefCodesList(data) &&
       (!('code' in data) || (data.code is string && data.code.size() >= 1 && data.code.size() <= 16)) &&
       (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 100)) &&
       (!('shortName' in data) || (data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 40)) &&
@@ -636,11 +667,12 @@ service cloud.firestore {
         'startDate', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'teacherUid', 'teacherName', 'subjectId', 'rombel',
+        'referenceCode', 'teacherUid', 'teacherName', 'subjectId', 'rombel',
         'curriculum', 'academicYear', 'semester', 'jpPerWeek', 'status',
         'startDate', 'endDate', 'assignedByUid', 'assignedByName',
         'allowCoTeaching', 'notes', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
       isValidId(data.teacherUid) &&
       data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100 &&
       isValidSubjectId(data.subjectId) &&
@@ -730,16 +762,18 @@ service cloud.firestore {
         'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'studentId', 'rombel', 'semester',
+        'referenceCode', 'studentId', 'rombel', 'semester',
         'catatanWali', 'ekstrakurikuler', 'predikatEkskul',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
       isValidRaporNoteCore(data);
     }
 
     function isValidRaporNoteUpdate(data) {
       return ('updatedAt' in data) &&
       data.updatedAt is timestamp &&
+      isValidOptionalRefCode(data) &&
       (!('studentId' in data) || data.studentId == null || (data.studentId is string && data.studentId.size() <= 128)) &&
       (!('rombel' in data) || data.rombel == null || isValidRombel(data.rombel)) &&
       (!('semester' in data) || data.semester == null || isValidSemester(data.semester)) &&
@@ -792,15 +826,17 @@ service cloud.firestore {
         'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'rombel', 'semester', 'academicYear', 'date', 'records',
+        'referenceCode', 'rombel', 'semester', 'academicYear', 'date', 'records',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
       isValidClassAttendanceCore(data);
     }
 
     function isValidClassAttendanceUpdate(data) {
       return ('updatedAt' in data) &&
       data.updatedAt is timestamp &&
+      isValidOptionalRefCode(data) &&
       (!('rombel' in data) || isValidRombel(data.rombel)) &&
       (!('semester' in data) || isValidSemester(data.semester)) &&
       (!('academicYear' in data) || data.academicYear == null || (data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20)) &&
@@ -836,17 +872,19 @@ service cloud.firestore {
         'isActive', 'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'rombel', 'subjectId', 'teacherUid', 'teacherName',
+        'referenceCode', 'rombel', 'subjectId', 'teacherUid', 'teacherName',
         'dayOfWeek', 'startTime', 'endTime', 'semester', 'academicYear',
         'effectiveFrom', 'effectiveTo', 'isActive', 'notes',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
       isValidTeachingScheduleCore(data);
     }
 
     function isValidTeachingScheduleUpdate(data) {
       return ('updatedAt' in data) &&
       data.updatedAt is timestamp &&
+      isValidOptionalRefCode(data) &&
       (!('rombel' in data) || isValidRombel(data.rombel)) &&
       (!('subjectId' in data) || isValidSubjectId(data.subjectId)) &&
       (!('teacherUid' in data) || isValidId(data.teacherUid)) &&
@@ -870,11 +908,12 @@ service cloud.firestore {
         'dayOfWeek', 'status', 'records', 'authorId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'rombel', 'subjectId', 'scheduleId', 'teacherUid', 'teacherName',
+        'referenceCode', 'rombel', 'subjectId', 'scheduleId', 'teacherUid', 'teacherName',
         'semester', 'academicYear', 'date', 'dateYear', 'dateMonth', 'dateDay',
         'dayOfWeek', 'startTime', 'endTime', 'status', 'records',
         'authorId', 'updatedBy', 'createdAt', 'updatedAt'
       ]) &&
+      isValidOptionalRefCode(data) &&
       isValidRombel(data.rombel) &&
       isValidSubjectId(data.subjectId) &&
       isValidId(data.scheduleId) &&
@@ -897,6 +936,7 @@ service cloud.firestore {
     function isValidSubjectAttendanceSessionUpdate(data) {
       return ('updatedAt' in data) &&
       data.updatedAt is timestamp &&
+      isValidOptionalRefCode(data) &&
       (!('rombel' in data) || isValidRombel(data.rombel)) &&
       (!('subjectId' in data) || isValidSubjectId(data.subjectId)) &&
       (!('scheduleId' in data) || isValidId(data.scheduleId)) &&
@@ -991,7 +1031,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'ownerEmail', 'ownerName',
-          'schoolName', 'npsn', 'address', 'academicYear', 'semester',
+          'schoolName', 'npsn', 'address', 'academicYear', 'academicYearCode', 'semester', 'semesterCode',
           'headmasterName', 'headmasterNip', 'reportDate',
           'hariEfektif', 'potonganSakit', 'potonganIjin', 'potonganAlfa',
           'bobotKehadiran', 'bobotKeaktifan', 'bobotSikap', 'bobotFormatif', 'bobotSumatif', 'bobotSas', 'kkm',
@@ -1048,7 +1088,7 @@ service cloud.firestore {
             (
               (isSchoolOwner(schoolId) || isAdmin()) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'email', 'role', 'assignedSubjectIds', 'assignedRombels', 'homeroomRombels', 'updatedAt'
+                'referenceCode', 'previousReferenceCodes', 'displayName', 'email', 'role', 'assignedSubjectIds', 'assignedRombels', 'homeroomRombels', 'updatedAt'
               ])
             ) ||
             (
@@ -1087,7 +1127,7 @@ service cloud.firestore {
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'nis', 'nik', 'name', 'gender', 'rombel', 'updatedBy', 'updatedAt'
+            'referenceCode', 'previousReferenceCodes', 'nis', 'nik', 'name', 'gender', 'rombel', 'updatedBy', 'updatedAt'
           ]);
 
         allow delete: if isValidId(schoolId) && isValidId(studentId) && isSchoolAdminOrCustomOwner(schoolId);
@@ -1118,7 +1158,7 @@ service cloud.firestore {
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'code', 'name', 'shortName', 'group', 'jenjang', 'curriculum', 'jpPerWeek',
+            'code', 'referenceCode', 'previousReferenceCodes', 'name', 'shortName', 'group', 'jenjang', 'curriculum', 'jpPerWeek',
             'isActive', 'description', 'officialReferenceCode', 'cpReference',
             'teacherName', 'kkm', 'rombels',
             'tpCount', 'slmCount', 'tpLabels', 'tpKktpCounts', 'tpKktpLabels', 'gradeConfigs', 'sortOrder', 'updatedBy', 'updatedAt'
@@ -1274,7 +1314,7 @@ service cloud.firestore {
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'studentId', 'rombel', 'semester',
+            'referenceCode', 'studentId', 'rombel', 'semester',
             'catatanWali', 'ekstrakurikuler', 'predikatEkskul', 'updatedBy', 'updatedAt'
           ]);
 
@@ -1348,7 +1388,7 @@ service cloud.firestore {
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'records', 'academicYear', 'updatedBy', 'updatedAt'
+            'referenceCode', 'records', 'academicYear', 'updatedBy', 'updatedAt'
           ]);
 
         allow delete: if isValidId(schoolId) && isValidId(attendanceId) && isVerified() && (
@@ -1390,7 +1430,7 @@ service cloud.firestore {
           (!('updatedBy' in incoming().diff(existing()).affectedKeys()) || incoming().updatedBy == request.auth.uid || isAdmin()) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'rombel', 'subjectId', 'teacherUid', 'teacherName',
+            'referenceCode', 'rombel', 'subjectId', 'teacherUid', 'teacherName',
             'dayOfWeek', 'startTime', 'endTime', 'semester', 'academicYear',
             'effectiveFrom', 'effectiveTo', 'isActive', 'notes', 'updatedBy', 'updatedAt'
           ]);
@@ -1443,7 +1483,7 @@ service cloud.firestore {
             (
               isSchoolAdminOrCustomOwner(schoolId) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'records', 'status', 'startTime', 'endTime', 'teacherName', 'updatedBy', 'updatedAt'
+                'referenceCode', 'records', 'status', 'startTime', 'endTime', 'teacherName', 'updatedBy', 'updatedAt'
               ])
             ) ||
             (
@@ -1690,6 +1730,66 @@ service cloud.firestore {
           );
 
         allow delete: if isValidId(schoolId) && isValidId(notifId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      // --- Automatic Reference Code System (Tenant-Scoped, Atomic, RBAC Enforced) ---
+      match /referenceCodeConfig/{configId} {
+        allow get, list: if isValidId(schoolId) && canAccessSchool(schoolId);
+        allow create, update, delete: if isValidId(schoolId) && isValidId(configId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      match /referenceCodeCounters/{counterId} {
+        allow get, list: if isValidId(schoolId) && canAccessSchool(schoolId);
+        allow create: if isValidId(schoolId) &&
+          isValidId(counterId) &&
+          canAccessSchool(schoolId) &&
+          incoming().lastSequence is int &&
+          incoming().lastSequence >= 0;
+        allow update: if isValidId(schoolId) &&
+          isValidId(counterId) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            (
+              canAccessSchool(schoolId) &&
+              incoming().lastSequence is int &&
+              incoming().lastSequence > existing().lastSequence
+            )
+          );
+        allow delete: if isValidId(schoolId) && isValidId(counterId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      match /referenceCodeIndex/{codeId} {
+        allow get, list: if isValidId(schoolId) && canAccessSchool(schoolId);
+        allow create: if isValidId(schoolId) &&
+          isValidId(codeId) &&
+          canAccessSchool(schoolId) &&
+          incoming().schoolId == schoolId &&
+          incoming().code is string &&
+          incoming().code.size() >= 3 &&
+          incoming().code.size() <= 40;
+        allow update: if isValidId(schoolId) &&
+          isValidId(codeId) &&
+          (
+            isSchoolAdminOrCustomOwner(schoolId) ||
+            (
+              canAccessSchool(schoolId) &&
+              existing().status == 'reserved' &&
+              incoming().status == 'active' &&
+              incoming().code == existing().code &&
+              incoming().schoolId == existing().schoolId
+            )
+          );
+        allow delete: if isValidId(schoolId) && isValidId(codeId) && isSchoolAdminOrCustomOwner(schoolId);
+      }
+
+      match /referenceCodeAuditLogs/{logId} {
+        allow get, list: if isValidId(schoolId) && isSchoolAdminOrCustomOwner(schoolId);
+        allow create: if isValidId(schoolId) &&
+          isValidId(logId) &&
+          canAccessSchool(schoolId) &&
+          incoming().schoolId == schoolId &&
+          (incoming().actorUid == request.auth.uid || isSchoolAdminOrCustomOwner(schoolId));
+        allow update, delete: if false; // Strictly immutable audit trail
       }
     }
 

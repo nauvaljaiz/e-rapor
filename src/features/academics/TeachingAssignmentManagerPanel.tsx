@@ -30,6 +30,8 @@ import {
   FormField,
   INPUT_CLS,
   Modal,
+  ReferenceCodeAutoField,
+  ReferenceCodeBadge,
   SELECT_CLS,
   StatusBadge,
 } from '../../shared/components';
@@ -164,10 +166,13 @@ export const TeachingAssignmentManagerPanel: React.FC<
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (semesterFilter !== 'all' && a.semester !== semesterFilter) return false;
       if (!q) return true;
-      const subName = subjectById.get(a.subjectId)?.name || a.subjectId;
+      const sub = subjectById.get(a.subjectId);
+      const subName = sub?.name || a.subjectId;
       return (
         a.teacherName.toLowerCase().includes(q) ||
+        (a.referenceCode && a.referenceCode.toLowerCase().includes(q)) ||
         subName.toLowerCase().includes(q) ||
+        (sub?.referenceCode && sub.referenceCode.toLowerCase().includes(q)) ||
         a.rombel.toLowerCase().includes(q) ||
         a.academicYear.toLowerCase().includes(q)
       );
@@ -380,7 +385,7 @@ export const TeachingAssignmentManagerPanel: React.FC<
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari guru, mata pelajaran, atau rombel..."
+                placeholder="Cari kode penugasan, guru, mata pelajaran, atau rombel..."
                 className={`${INPUT_CLS} pl-9`}
               />
             </div>
@@ -451,7 +456,16 @@ export const TeachingAssignmentManagerPanel: React.FC<
                     return (
                       <tr key={asg.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{asg.teacherName}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-slate-900">{asg.teacherName}</span>
+                            {asg.referenceCode && (
+                              <ReferenceCodeBadge
+                                code={asg.referenceCode}
+                                label="Kode Penugasan"
+                                size="xs"
+                              />
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
                             <span>Mulai {asg.startDate || '-'}</span>
                             {asg.endDate && <span>· Selesai {asg.endDate}</span>}
@@ -748,6 +762,14 @@ export const TeachingAssignmentManagerPanel: React.FC<
                 className={INPUT_CLS}
               />
             </FormField>
+            {!editingId && (
+              <div className="sm:col-span-2">
+                <ReferenceCodeAutoField
+                  label="Kode Penugasan Guru"
+                  helperText="Kode unik (mis. TGS-2026-001) dibuat otomatis saat penugasan disimpan."
+                />
+              </div>
+            )}
           </div>
 
           <label className="flex items-start gap-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200/80 text-xs text-slate-700 cursor-pointer">
